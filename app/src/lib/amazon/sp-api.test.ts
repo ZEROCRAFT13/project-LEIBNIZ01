@@ -186,3 +186,41 @@ describe("出品数", () => {
     expect(calls).toHaveLength(0);
   });
 });
+
+describe("入金と取引を取る（Finances API）", () => {
+  it("入金のまとまりは v0、取引は v2024-06-19 でまとまりの ID を指定して取り、ページをたどる。2.1秒ずつあける", async () => {
+    const { f, calls } = fakeFetch([
+      token,
+      json({ payload: { FinancialEventGroupList: [{ FinancialEventGroupId: "G1" }], NextToken: "N1" } }),
+      json({ payload: { FinancialEventGroupList: [{ FinancialEventGroupId: "G2" }] } }),
+      json({ payload: { transactions: [{ transactionId: "T1" }], nextToken: "N2" } }),
+      json({ payload: { transactions: [{ transactionId: "T2" }] } }),
+    ]);
+    const waits: number[] = [];
+    const api = createSpApi(config, { fetch: f, sleep: async (ms) => void waits.push(ms) });
+    const groups = await api.listSettlementGroups(new Date("2026-09-01T00:00:00Z"));
+    expect(groups.map((g) => g.FinancialEventGroupId)).toEqual(["G1", "G2"]);
+    const g1 = new URL(calls[1].url);
+    expect(g1.pathname).toBe("/finances/v0/financialEventGroups");
+    expect(g1.searchParams.get("FinancialEventGroupStartedAfter")).toBe("2026-09-01T00:00:00.000Z");
+    expect(new URL(calls[2].url).searchParams.get("NextToken")).toBe("N1");
+
+    const txs = await api.listGroupTransactions("G1");
+    expect(txs.map((t) => t.transactionId)).toEqual(["T1", "T2"]);
+    const t1 = new URL(calls[3].url);
+    expect(t1.pathname).toBe("/finances/2024-06-19/transactions");
+    expect(t1.searchParams.get("relatedIdentifierName")).toBe("FINANCIAL_EVENT_GROUP_ID");
+    expect(t1.searchParams.get("relatedIdentifierValue")).toBe("G1");
+    expect(new URL(calls[4].url).searchParams.get("nextToken")).toBe("N2");
+    // 最初の1回のあとは、毎回あけてから問い合わせる（1秒に0.5回まで）
+    expect(waits.length).toBe(3);
+    expect(waits.every((ms) => ms > 2000 && ms <= 2100)).toBe(true);
+  });
+
+  it("まとまりの ID の形がちがえば問い合わせない", async () => {
+    const { f, calls } = fakeFetch([token]);
+    const api = createSpApi(config, { fetch: f, sleep: async () => {} });
+    await expect(api.listGroupTransactions("G1&x=1")).rejects.toBeInstanceOf(SpApiError);
+    expect(calls).toHaveLength(0);
+  });
+});
