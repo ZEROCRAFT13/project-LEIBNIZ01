@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { logoutAction } from "@/app/login/actions";
-import { canAssemble, canDocuments, canInspect, canManage, canPurchase, getViewer } from "@/lib/auth/session";
+import { canAssemble, canDocuments, canFinance, canInspect, canManage, canPurchase, getViewer } from "@/lib/auth/session";
 
 const linkClass = "rounded px-3 py-2 text-stone-300 hover:bg-stone-800 hover:text-white";
 
@@ -22,6 +22,7 @@ export async function AccountNav() {
           ...(canInspect(viewer) ? [{ href: "/inspection", label: "検品" }] : []),
           ...(canManage(viewer) ? [{ href: "/fba", label: "FBA納品" }] : []),
           ...(canManage(viewer) ? [{ href: "/fbm", label: "自社出荷" }] : []),
+          ...(canFinance(viewer) ? [{ href: "/finance", label: "売上・入金" }] : []),
           ...(canManage(viewer) ? [{ href: "/settings", label: "設定" }] : []),
         ];
 

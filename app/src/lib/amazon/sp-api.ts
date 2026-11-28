@@ -93,6 +93,48 @@ export type ShipConfirmApi = {
   confirmShipment(orderNo: string, pkg: ShipConfirmPackage): Promise<void>;
 };
 
+/** お金（Finances API v2024-06-19 の Currency。金額は数で来る） */
+export type FinanceMoney = { currencyCode?: string; currencyAmount?: number };
+/** お金（Finances API v0 の Currency。名前の先頭が大文字） */
+export type FinanceMoneyV0 = { CurrencyCode?: string; CurrencyAmount?: number };
+
+/** 入金のまとまり（Finances API v0 listFinancialEventGroups の FinancialEventGroup のうち、使う所だけ） */
+export type FinancialEventGroup = {
+  FinancialEventGroupId?: string;
+  ProcessingStatus?: string;
+  FundTransferStatus?: string;
+  OriginalTotal?: FinanceMoneyV0;
+  BeginningBalance?: FinanceMoneyV0;
+  FundTransferDate?: string;
+  FinancialEventGroupStart?: string;
+  FinancialEventGroupEnd?: string;
+};
+
+export type FinanceBreakdown = { breakdownType?: string; breakdownAmount?: FinanceMoney; breakdowns?: FinanceBreakdown[] };
+export type FinanceContext = { contextType?: string; sku?: string; quantityShipped?: number };
+
+/** 取引（Finances API v2024-06-19 listTransactions の Transaction のうち、使う所だけ。商品名などは読まない） */
+export type FinanceTransaction = {
+  transactionId?: string;
+  transactionType?: string;
+  transactionStatus?: string;
+  description?: string;
+  postedDate?: string;
+  totalAmount?: FinanceMoney;
+  relatedIdentifiers?: { relatedIdentifierName?: string; relatedIdentifierValue?: string }[];
+  breakdowns?: FinanceBreakdown[];
+  contexts?: FinanceContext[];
+  items?: { totalAmount?: FinanceMoney; breakdowns?: FinanceBreakdown[]; contexts?: FinanceContext[] }[];
+};
+
+/** Amazon の入金と取引（読むだけ。役割「財務会計」が要る） */
+export type FinanceApi = {
+  /** startedAfter 以降に始まった入金のまとまり（ページをたどって全部） */
+  listSettlementGroups(startedAfter: Date): Promise<FinancialEventGroup[]>;
+  /** 1つの入金のまとまりに入る取引（ページをたどって全部） */
+  listGroupTransactions(groupId: string): Promise<FinanceTransaction[]>;
+};
+
 type Fetch = typeof fetch;
 
 /** エラーの応答から、種類（code）だけを取る。本文の中身は使わない */
@@ -121,7 +163,8 @@ export function createSpApi(
 ): OrdersApi &
   ShipConfirmApi &
   FbaInventoryApi &
-  ListingQtyApi & {
+  ListingQtyApi &
+  FinanceApi & {
     getAccessToken(): Promise<string>;
   } {
   const doFetch = deps.fetch ?? fetch;
@@ -208,6 +251,18 @@ export function createSpApi(
   }
   const get = (path: string, query: URLSearchParams) => request("GET", path, query);
 
+  // Finances API は 1秒に0.5回まで。2.1秒あけて問い合わせる
+  let lastFinanceCall = 0;
+  async function financeGet(path: string, query: URLSearchParams): Promise<unknown> {
+    const gap = lastFinanceCall + 2100 - Date.now();
+    if (lastFinanceCall > 0 && gap > 0) await wait(gap);
+    try {
+      return await get(path, query);
+    } finally {
+      lastFinanceCall = Date.now();
+    }
+  }
+
   return {
     getAccessToken,
     async searchOrders({ lastUpdatedAfter, createdAfter, merchantOnly }) {
@@ -272,6 +327,37 @@ export function createSpApi(
         status: String(body?.status ?? ""),
         issues: (body?.issues ?? []).map((i) => ({ code: String(i.code ?? ""), severity: String(i.severity ?? "") })),
       };
+    },
+    async listSettlementGroups(startedAfter) {
+      const out: FinancialEventGroup[] = [];
+      let next: string | undefined;
+      for (let page = 0; page < 20; page++) {
+        const q = new URLSearchParams({ MaxResultsPerPage: "100", FinancialEventGroupStartedAfter: startedAfter.toISOString() });
+        if (next) q.set("NextToken", next);
+        const body = (await financeGet("/finances/v0/financialEventGroups", q)) as {
+          payload?: { NextToken?: string; FinancialEventGroupList?: FinancialEventGroup[] };
+        };
+        out.push(...(body.payload?.FinancialEventGroupList ?? []));
+        next = body.payload?.NextToken || undefined;
+        if (!next) return out;
+      }
+      throw new SpApiError("入金のまとまりのページが多すぎます。", null, null);
+    },
+    async listGroupTransactions(groupId) {
+      if (!/^[A-Za-z0-9._-]{1,120}$/.test(groupId)) throw new SpApiError("入金のまとまりの ID の形がちがいます。", null, null);
+      const out: FinanceTransaction[] = [];
+      let next: string | undefined;
+      for (let page = 0; page < 100; page++) {
+        const q = new URLSearchParams({ relatedIdentifierName: "FINANCIAL_EVENT_GROUP_ID", relatedIdentifierValue: groupId });
+        if (next) q.set("nextToken", next);
+        const body = (await financeGet("/finances/2024-06-19/transactions", q)) as {
+          payload?: { nextToken?: string; transactions?: FinanceTransaction[] };
+        };
+        out.push(...(body.payload?.transactions ?? []));
+        next = body.payload?.nextToken || undefined;
+        if (!next) return out;
+      }
+      throw new SpApiError("取引のページが多すぎます。", null, null);
     },
     async getOrder(orderNo) {
       if (!/^\d{3}-\d{7}-\d{7}$/.test(orderNo)) throw new SpApiError("注文番号の形がちがいます。", null, null);

@@ -5,7 +5,7 @@ import { BackupAlert } from "@/components/backup-alert";
 import { FbaRestockAlert } from "@/components/fba-restock-alert";
 import { Loading } from "@/components/ui";
 import { countOpenTasks } from "@/lib/tasks";
-import { canAssemble, canDocuments, canInspect, canManage, canPurchase, requireUser } from "@/lib/auth/session";
+import { canAssemble, canDocuments, canFinance, canInspect, canManage, canPurchase, requireUser } from "@/lib/auth/session";
 
 // 仮のトップページ。ホーム（コントロールパネル）はフェーズ1の最後に作る
 export default function Home({ searchParams }: PageProps<"/">) {
@@ -43,6 +43,15 @@ async function Menu({ searchParams }: { searchParams: PageProps<"/">["searchPara
             href: "/documents",
             title: "書類",
             text: "領収書・保証書・納品書を取り込みフォルダやアップロードから集め、仕入れにひもづけて保管する",
+          },
+        ]
+      : []),
+    ...(canFinance(viewer)
+      ? [
+          {
+            href: "/finance",
+            title: "売上・入金（Amazon）",
+            text: "Amazon の入金ごとに、売上・割引・手数料・広告費・返金を分けて見る。入金額と取引の合計の検算つき",
           },
         ]
       : []),
