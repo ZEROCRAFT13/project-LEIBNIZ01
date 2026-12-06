@@ -1,5 +1,5 @@
 // SP-API のコマンド（事務所の PC で、app/.env.local のキーを使って動かす）。
-//   npm run amazon:check      … つながるか確かめる。直近30日の自社出荷の注文の「件数」と、FBA の在庫の行数・合計だけを表示する（中身は出さない）
+//   npm run amazon:check      … つながるか確かめる。直近30日の自社出荷の注文の「件数」、FBA の在庫の行数・合計、直近90日の入金のまとまりの数だけを表示する（中身は出さない）
 //   npm run amazon:sync       … 取り込みを1回動かす（前回の続きから）
 //   npm run amazon:reconcile  … 直近7日を見直して取り込む
 //   npm run amazon:watch      … 5分ごとに取り込み、1日1回照合する（本番の定期実行ができるまで、事務所の PC で動かしておく）
@@ -40,6 +40,13 @@ async function main(cmd: string | undefined): Promise<number> {
       console.log(`✓ FBA の在庫：${inv.length}件の出品、販売できる数の合計 ${sum}台`);
     } catch (e) {
       console.log(`！ FBA の在庫を読めませんでした（${e instanceof SpApiError ? e.message : "不明なエラー"}）。アプリの役割に「Amazonから発送」があるか確かめてください`);
+    }
+    try {
+      const groups = await api.listSettlementGroups(new Date(Date.now() - 90 * 86_400_000));
+      const closed = groups.filter((g) => g.ProcessingStatus === "Closed").length;
+      console.log(`✓ 直近90日の入金のまとまり：${groups.length}件（締め済み ${closed}件）`);
+    } catch (e) {
+      console.log(`！ 入金を読めませんでした（${e instanceof SpApiError ? e.message : "不明なエラー"}）。アプリの役割に「財務会計」があるか確かめてください`);
     }
     return 0;
   }

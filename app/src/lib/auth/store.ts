@@ -31,6 +31,8 @@ export const PURCHASE_ROLES = ["ceo", "factory_manager"];
 export const INSPECTION_ROLES = ["ceo", "factory_manager", "inspector"];
 /** 書類（領収書・保証書など）を取り込み・整理できる役割 */
 export const DOCUMENT_ROLES = ["ceo", "admin_lead", "factory_manager"];
+/** 売上・入金・手数料（お金の情報）を見られる役割。工場長と組立担当は見ない（仕様書 F6） */
+export const FINANCE_ROLES = ["ceo", "admin_lead"];
 
 export type Viewer = {
   sessionId: number;

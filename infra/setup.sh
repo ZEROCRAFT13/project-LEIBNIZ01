@@ -316,7 +316,7 @@ fi
 ok "毎時7分"
 
 if [[ "$ENV_NAME" == prod ]]; then
-  say "Amazon からの定期の取り込み（Cloud Scheduler：注文は5分ごと、FBA の在庫と販売は1時間ごと）"
+  say "Amazon からの定期の取り込み（Cloud Scheduler：注文は5分ごと、FBA の在庫と販売は1時間ごと、入金は毎日）"
   JOB_SECRET=$(gcloud secrets versions access latest --secret=zb-job-secret)
   make_job() { # 名前 スケジュール 呼ぶ先（/api/jobs/… のあと）
     # 合言葉（Bearer）を入れる引数は、作るときは --headers、直すときは --update-headers（名前が違う）。
@@ -335,7 +335,8 @@ if [[ "$ENV_NAME" == prod ]]; then
   make_job amazon-orders "*/5 * * * *" "amazon-orders?mode=incremental"
   make_job amazon-orders-reconcile "40 4 * * *" "amazon-orders?mode=reconcile"
   make_job amazon-fba "17 * * * *" "amazon-fba"
-  ok "注文：5分ごと・毎日 4:40 の照合／FBA の在庫と販売：毎時17分"
+  make_job amazon-finance "52 5 * * *" "amazon-finance"
+  ok "注文：5分ごと・毎日 4:40 の照合／FBA の在庫と販売：毎時17分／入金と売上・手数料：毎日 5:52"
 fi
 
 cat <<DONE
