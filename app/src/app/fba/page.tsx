@@ -110,7 +110,7 @@ async function Restock() {
   return (
     <Card
       title="FBA の在庫と、組立を始める期限"
-      aside={health.lastSuccessAt ? `取り込み ${ymdHm(health.lastSuccessAt)}` : "まだ取り込んでいません"}
+      aside={`最終データ取得：${health.lastSuccessAt ? ymdHm(health.lastSuccessAt) : "—"}`}
     >
       <div className="flex flex-col gap-3 px-5 py-4">
         <p className="text-sm text-stone-600">

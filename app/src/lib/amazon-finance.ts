@@ -62,3 +62,19 @@ export async function listOtherLabels(since: Date = new Date(Date.now() - 90 * 8
     [since, limit],
   );
 }
+
+export type TransactionKind = { sid: number; type: string; description: string | null; status: string | null; count: number; amount: number };
+
+/** 入金ごとの、取引の種類・説明・状態ごとの件数と合計（検算が合わないときに、どの取引が多いかを見る） */
+export async function listTransactionKinds(settlementIds: number[]): Promise<TransactionKind[]> {
+  if (settlementIds.length === 0) return [];
+  return query<TransactionKind>(
+    `SELECT settlement_id AS sid, transaction_type AS type, description, status,
+            count(*)::int AS count, sum(total_amount)::bigint AS amount
+       FROM core.amazon_transactions
+      WHERE settlement_id = ANY($1::bigint[])
+      GROUP BY 1, 2, 3, 4
+      ORDER BY 1, 2, 3, 4`,
+    [settlementIds],
+  );
+}

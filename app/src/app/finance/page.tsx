@@ -5,7 +5,7 @@ import { Card, Loading, Tag } from "@/components/ui";
 import { FINANCE_CATEGORY_LABELS, type FinanceCategory } from "@/lib/amazon/finance-calc";
 import { getFinanceSyncHealth } from "@/lib/amazon/finance-sync";
 import { spApiConfigFromEnv } from "@/lib/amazon/sp-api";
-import { listOtherLabels, listSettlements, type SettlementRow } from "@/lib/amazon-finance";
+import { listOtherLabels, listSettlements, listTransactionKinds, type SettlementRow } from "@/lib/amazon-finance";
 import { requireFinance } from "@/lib/auth/session";
 import { ymd, ymdHm } from "@/lib/format";
 
@@ -46,6 +46,7 @@ async function Settlements() {
   await requireFinance("/finance");
   const configured = spApiConfigFromEnv() !== null;
   const [rows, health, others] = await Promise.all([listSettlements(12), getFinanceSyncHealth(configured), listOtherLabels()]);
+  const kinds = await listTransactionKinds(rows.map((r) => r.id));
 
   return (
     <>
@@ -117,6 +118,55 @@ async function Settlements() {
           <SyncFinanceButton disabled={!configured} />
         </div>
       </Card>
+
+      {kinds.length > 0 && (
+        <Card title="取引の種類ごと" aside="検算が合わないときの確認用">
+          <div className="flex flex-col gap-2 px-5 py-4">
+            <p className="text-sm text-stone-600">
+              入金ごとに、取引を種類・説明・状態で分けた件数と合計です。状態の DEFERRED は「保留中」、DEFERRED_RELEASED
+              は「保留されていたが解除済み」、RELEASED は「通常」です。
+            </p>
+            {rows.map((s) => {
+              const list = kinds.filter((k) => k.sid === s.id);
+              if (list.length === 0) return null;
+              return (
+                <details key={s.id} className="rounded-md border border-stone-200">
+                  <summary className="flex cursor-pointer flex-wrap items-center gap-3 px-3 py-2 text-sm">
+                    <span>
+                      {ymd(s.periodStart)} 〜 {s.periodEnd ? ymd(s.periodEnd) : "（集計中）"}
+                    </span>
+                    <Check s={s} />
+                  </summary>
+                  <div className="overflow-x-auto px-3 pb-3">
+                    <table className="w-full min-w-[36rem] text-sm">
+                      <thead>
+                        <tr className="border-b border-stone-300 text-left text-stone-600">
+                          <th className="py-1 pr-3 font-medium">種類</th>
+                          <th className="py-1 pr-3 font-medium">説明</th>
+                          <th className="py-1 pr-3 font-medium">状態</th>
+                          <th className="py-1 pr-3 text-right font-medium">件数</th>
+                          <th className="py-1 text-right font-medium">合計</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {list.map((k) => (
+                          <tr key={`${k.type}|${k.description}|${k.status}`} className="border-b border-stone-100 last:border-0">
+                            <td className="py-1.5 pr-3 font-mono text-xs">{k.type}</td>
+                            <td className="py-1.5 pr-3 font-mono text-xs">{k.description ?? "—"}</td>
+                            <td className="py-1.5 pr-3 font-mono text-xs">{k.status ?? "—"}</td>
+                            <td className="py-1.5 pr-3 text-right">{k.count}件</td>
+                            <td className="py-1.5 text-right whitespace-nowrap">{money(k.amount)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </details>
+              );
+            })}
+          </div>
+        </Card>
+      )}
 
       {others.length > 0 && (
         <Card title="区分が決まらなかった内訳（直近90日）" aside="「その他」に入れたもの">

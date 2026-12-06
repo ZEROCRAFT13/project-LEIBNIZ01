@@ -47,7 +47,7 @@ async function Orders() {
         <div className="flex flex-col gap-3 px-5 py-4 text-sm">
           {configured ? (
             <p className={health.stale ? "font-bold text-red-800" : "text-stone-700"}>
-              最後に成功：{health.lastSuccessAt ? ymdHm(health.lastSuccessAt) : "まだ一度もありません"}
+              最終データ取得：{health.lastSuccessAt ? ymdHm(health.lastSuccessAt) : "—"}
               {health.stale && "（30分以上成功していません）"}
               {health.lastError && `・最後のエラー：${health.lastError}`}
             </p>
