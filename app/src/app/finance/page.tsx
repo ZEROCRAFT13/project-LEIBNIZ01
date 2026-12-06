@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { Suspense } from "react";
 import { SyncFinanceButton } from "@/components/finance/sync-finance-button";
 import { Card, Loading, Tag } from "@/components/ui";
@@ -14,7 +15,12 @@ export const metadata: Metadata = { title: "売上・入金 | ZERO-BIT" };
 export default function FinancePage() {
   return (
     <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 px-4 py-8 sm:px-6">
-      <h1 className="text-2xl font-bold">売上・入金（Amazon）</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold">売上・入金（Amazon）</h1>
+        <Link href="/finance/profit" className="flex h-11 items-center rounded-md border border-blue-800 px-4 font-bold text-blue-800">
+          機種ごとの粗利 →
+        </Link>
+      </div>
       <Suspense fallback={<Loading />}>
         <Settlements />
       </Suspense>

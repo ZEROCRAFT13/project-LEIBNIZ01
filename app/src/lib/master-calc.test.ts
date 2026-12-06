@@ -25,6 +25,7 @@ describe("部品の型番の入力", () => {
     serialRequired: "on",
     keepBox: "on",
     makerWarrantyMonths: "２４",
+    provisionalCost: "98,000円",
   };
 
   it("そろえて返す（型番は大文字、全角数字は半角、JANのハイフンは取る）", () => {
@@ -39,14 +40,15 @@ describe("部品の型番の入力", () => {
         serialRequired: true,
         keepBox: true,
         makerWarrantyMonths: 24,
+        provisionalCost: 98000,
         active: true,
       },
     });
   });
 
   it("チェックボックスを外したものは false。空の項目は null", () => {
-    const r = parsePartModelInput({ ...good, serialRequired: undefined, keepBox: undefined, janCode: "", makerWarrantyMonths: "" });
-    expect(r.ok && r.value).toMatchObject({ serialRequired: false, keepBox: false, janCode: null, makerWarrantyMonths: null });
+    const r = parsePartModelInput({ ...good, serialRequired: undefined, keepBox: undefined, janCode: "", makerWarrantyMonths: "", provisionalCost: "" });
+    expect(r.ok && r.value).toMatchObject({ serialRequired: false, keepBox: false, janCode: null, makerWarrantyMonths: null, provisionalCost: null });
   });
 
   it("「使っている」を外すと使わないにできる（変更のとき）", () => {
@@ -64,6 +66,9 @@ describe("部品の型番の入力", () => {
     [{ janCode: "4006381333932" }, "JANコードが正しくありません（8桁か13桁。最後の1桁が合いません）。"],
     [{ makerWarrantyMonths: "1年" }, "メーカー保証は月数（0〜240）で入れてください。"],
     [{ makerWarrantyMonths: "300" }, "メーカー保証は月数（0〜240）で入れてください。"],
+    [{ provisionalCost: "-100" }, "仮の単価は税抜の円（0〜10,000,000）で入れてください。"],
+    [{ provisionalCost: "98000.5" }, "仮の単価は税抜の円（0〜10,000,000）で入れてください。"],
+    [{ provisionalCost: "20000000" }, "仮の単価は税抜の円（0〜10,000,000）で入れてください。"],
   ])("%o → 「%s」", (patch, message) => {
     const r = parsePartModelInput({ ...good, ...patch });
     expect(!r.ok && r.errors).toContain(message);
