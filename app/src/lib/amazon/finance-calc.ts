@@ -207,11 +207,15 @@ export function totalsByCategory(lines: { category: FinanceCategory; amount: num
 }
 
 /**
- * 検算：Amazon が示す入金額と、取り込んだ取引（振込・振替を除く）の合計の差。
+ * 検算：Amazon が示す入金額 −（前回からの繰越 ＋ 取り込んだ取引（振込・振替を除く）の合計）。
+ * Amazon の入金額には繰越が入っている（前回がマイナスなら、その分が差し引かれる）。
  * 締め前は比べない（null）。0 なら合っている
  */
-export function settlementDiff(s: { status: "Open" | "Closed"; total: number }, totals: SettlementTotals): number | null {
+export function settlementDiff(
+  s: { status: "Open" | "Closed"; total: number; beginningBalance?: number | null },
+  totals: SettlementTotals,
+): number | null {
   if (s.status !== "Closed") return null;
   const sum = FINANCE_CATEGORIES.filter((c) => c !== "transfer").reduce((a, c) => a + totals[c], 0);
-  return s.total - sum;
+  return s.total - (s.beginningBalance ?? 0) - sum;
 }

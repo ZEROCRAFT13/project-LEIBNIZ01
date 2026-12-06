@@ -2,7 +2,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { syncAmazonFinance, getFinanceSyncHealth } from "@/lib/amazon/finance-sync";
 import type { FinanceApi, FinanceTransaction, FinancialEventGroup } from "@/lib/amazon/sp-api";
-import { listOtherLabels, listSettlements } from "@/lib/amazon-finance";
+import { listOtherLabels, listSettlements, listTransactionKinds } from "@/lib/amazon-finance";
 import { getPool, query } from "@/lib/db";
 
 afterAll(async () => {
@@ -83,6 +83,9 @@ describe("入金と取引を取り込む（テスト用 DB）", () => {
     expect(o).toMatchObject({ status: "Open", complete: false, periodEnd: null, diff: null });
     expect(o.totals).toMatchObject({ ads: -5_000, other: 1_234 });
     expect((await listOtherLabels(new Date("2026-11-01T00:00:00Z"))).map((x) => x.label)).toContain("（内訳なし）Adjustment");
+    expect((await listTransactionKinds([c.id])).map(({ type, description, status, count, amount }) => ({ type, description, status, count, amount }))).toEqual([
+      { type: "Shipment", description: "Order Payment", status: "RELEASED", count: 2, amount: 150_000 },
+    ]);
 
     // 2回目：締まった入金は取り直さない。締め前は入れ替わる（消えた取引は消える）
     const second = fakeApi([closed, { ...open, OriginalTotal: jpy0(60_000) }], {

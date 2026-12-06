@@ -326,6 +326,9 @@ export function SyncFbaButton({ disabled }: { disabled: boolean }) {
       >
         {pending ? "取り込んでいます…" : "Amazon から今すぐ取り込む"}
       </button>
+      {disabled && (
+        <p className="text-sm text-stone-600">この環境には Amazon の鍵がないため取り込めません（取り込むのは本番だけです）。</p>
+      )}
       <Message state={state} />
     </form>
   );

@@ -210,4 +210,10 @@ describe("検算", () => {
     expect(settlementDiff({ status: "Closed", total: 296_500 }, totals)).toBe(100);
     expect(settlementDiff({ status: "Open", total: 1 }, totals)).toBeNull();
   });
+
+  it("前回からの繰越は入金額に入っている（前回がマイナスなら、その分が差し引かれて入金される）", () => {
+    const totals = { ...emptyTotals(), sales: 1_712, ads: -114 };
+    expect(settlementDiff({ status: "Closed", total: -114, beginningBalance: -1_712 }, totals)).toBe(0);
+    expect(settlementDiff({ status: "Closed", total: -114, beginningBalance: null }, totals)).toBe(-1_712);
+  });
 });
