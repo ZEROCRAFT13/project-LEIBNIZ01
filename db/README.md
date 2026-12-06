@@ -30,8 +30,9 @@ PostgreSQL 16 用の定義です。仕様書9章「主要データ」を表に�
 | `migrations/0022_fba_inventory_sync.sql` | FBA の在庫と販売ペースの取り込みの記録（integration_runs の `amazon_fba`）。組立から FBA 受領までを10日に、補充の目安（`fba_cover_days`＝30日分）と「もうすぐ」の日数（`fba_warn_days`＝3日）の設定 |
 | `migrations/0023_fbm_stock_policy.sql` | 自社出荷の作り方（`skus.fbm_policy`：作り置き／注文を受けてから組む、作り置きの台数、組める分を出す上限）。外に出る操作の記録に、出品数の反映（`amazon_listing_qty`・相手は機種）を足す |
 | `migrations/0024_amazon_finance.sql` | Amazon の入金のまとまり（0001 の `amazon_settlements` を使う：締め前／締め済み、入金日、繰越）と、取引（`amazon_transactions`：注文番号・セラー SKU・台数・金額だけ）と内訳（`amazon_transaction_lines`：名前と区分）。内訳の合計は取引の金額と必ず同じ（コミットのときに確かめる）。締まって取り込み終えた入金は変えられない。取り込みの記録（integration_runs の `amazon_finance`） |
+| `migrations/0025_amazon_finance_skip_deferred.sql` | 支払い保留の「元の取引」（状態 DEFERRED・DEFERRED_RELEASED）を取引から除き、入れられないようにする。入金に入るのは保留が解けたときの取引（RELEASED）なので、両方数えると二重になる |
 | `seeds/` | 開発用のダミーデータ（`npm run db:seed`） |
-| `tests/schema_test.sql` | 動作確認（234項目）。最後に `ALL TESTS PASSED` と出れば成功 |
+| `tests/schema_test.sql` | 動作確認（237項目）。最後に `ALL TESTS PASSED` と出れば成功 |
 
 ## 本番・検証でのマイグレーション
 

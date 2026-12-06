@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import {
   classifyLine,
+  countsInPayout,
   emptyTotals,
   mapGroup,
   mapTransaction,
@@ -166,6 +167,16 @@ describe("取引を読む", () => {
     expect(
       mapTransaction({ ...shipment, breakdowns: [{ breakdownType: "Sales", breakdownAmount: { currencyCode: "JPY", currencyAmount: 0.5 } }] }, 0),
     ).toEqual({ ok: false, reason: "内訳の金額が円で読めない" });
+  });
+});
+
+describe("入金に入る取引か", () => {
+  it("支払い保留の元の取引（DEFERRED・DEFERRED_RELEASED）は数えない。保留が解けたときの取引と通常の取引は数える", () => {
+    expect(countsInPayout({ transactionStatus: "RELEASED" })).toBe(true);
+    expect(countsInPayout({})).toBe(true);
+    expect(countsInPayout({ transactionStatus: "DEFERRED" })).toBe(false);
+    expect(countsInPayout({ transactionStatus: "DEFERRED_RELEASED" })).toBe(false);
+    expect(countsInPayout({ transactionStatus: "deferred_released" })).toBe(false);
   });
 });
 

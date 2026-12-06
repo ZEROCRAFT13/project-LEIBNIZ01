@@ -1,6 +1,6 @@
 import "server-only";
 import type { PoolClient } from "pg";
-import { mapGroup, mapTransaction, type MappedTransaction } from "@/lib/amazon/finance-calc";
+import { countsInPayout, mapGroup, mapTransaction, type MappedTransaction } from "@/lib/amazon/finance-calc";
 import { notifyOnce } from "@/lib/amazon/order-sync";
 import type { FinanceApi } from "@/lib/amazon/sp-api";
 import { query, withActor } from "@/lib/db";
@@ -9,6 +9,7 @@ import { completeTask, findOpenTask, type Actor } from "@/lib/tasks";
 // Amazon の入金と取引を SP-API（Finances API）から取り込む（Cloud Scheduler から毎日・画面の「今すぐ取り込む」）。
 //   1. 直近 WINDOW_DAYS 日に始まった入金のまとまりを取る（取り込み終えていない古いまとまりがあれば、そこからにする）
 //   2. まだ取り込み終えていないまとまりごとに、取引を全部取り直し、そのまとまりの取引と内訳を入れ替える
+//      支払い保留の「元の取引」（DEFERRED・DEFERRED_RELEASED）は入れない。入金に入るのは保留が解けたときの取引だけ
 //   3. 締まったまとまり（Closed）を、読めない取引なしで取り込めたら「取り込み終えた」にする。以後は変えない
 // 実行者は system（ルール7）。記録は integration_runs に件数だけ（注文番号や金額は残さない）。
 // 失敗したら ToDo に出し、次に成功したら自動で閉じる。
@@ -25,6 +26,8 @@ export type FinanceSyncSummary = {
   /** 今回、取り込み終えた（締まった）まとまり */
   completed: number;
   transactions: number;
+  /** 数えなかった、支払い保留の元の取引 */
+  deferred: number;
   /** 読めなかった取引（円でない・日時がないなど）。そのまとまりは取り込み終えたことにしない */
   skippedTransactions: number;
   /** 読めなかったまとまり（円でないなど） */
@@ -68,6 +71,7 @@ export async function syncAmazonFinance(api: FinanceApi, mode: "incremental" | "
       refreshed: 0,
       completed: 0,
       transactions: 0,
+      deferred: 0,
       skippedTransactions: 0,
       skippedGroups: groups.filter((g) => g === null).length,
     };
@@ -77,7 +81,9 @@ export async function syncAmazonFinance(api: FinanceApi, mode: "incremental" | "
 
     for (const g of groups) {
       if (!g || done.has(g.groupId)) continue;
-      const mapped = (await api.listGroupTransactions(g.groupId)).map((t, i) => mapTransaction(t, i));
+      const all = await api.listGroupTransactions(g.groupId);
+      const counted = all.filter(countsInPayout);
+      const mapped = counted.map((t, i) => mapTransaction(t, i));
       const txs = mapped.flatMap((m) => (m.ok ? [m.tx] : []));
       const skipped = mapped.length - txs.length;
       // 同じ ID の取引が2回来たら、あとのほうを使う
@@ -112,6 +118,7 @@ export async function syncAmazonFinance(api: FinanceApi, mode: "incremental" | "
       summary.refreshed++;
       if (complete) summary.completed++;
       summary.transactions += unique.length;
+      summary.deferred += all.length - counted.length;
       summary.skippedTransactions += skipped;
     }
 

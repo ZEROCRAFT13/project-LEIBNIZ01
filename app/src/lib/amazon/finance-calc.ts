@@ -63,6 +63,15 @@ export function classifyLine(label: string, transactionType: string, description
   return "other";
 }
 
+/**
+ * 入金に入る取引か。支払い保留の注文は「保留された元の取引」（DEFERRED、解除後は DEFERRED_RELEASED）と
+ * 「保留が解けたときの取引」（RELEASED）の2つで出る。入金に入るのは後者だけなので、元の取引は数えない
+ */
+export function countsInPayout(t: { transactionStatus?: string }): boolean {
+  const s = String(t.transactionStatus ?? "").trim().toUpperCase();
+  return s !== "DEFERRED" && s !== "DEFERRED_RELEASED";
+}
+
 export type FinanceLine = { label: string; category: FinanceCategory; amount: number };
 
 export type MappedTransaction = {
