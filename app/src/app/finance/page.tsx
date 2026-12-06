@@ -51,7 +51,7 @@ async function Settlements() {
     <>
       <Card
         title="入金ごとの売上と手数料"
-        aside={health.lastSuccessAt ? `取り込み ${ymdHm(health.lastSuccessAt)}` : "まだ取り込んでいません"}
+        aside={`最終データ取得：${health.lastSuccessAt ? ymdHm(health.lastSuccessAt) : "—"}`}
       >
         <div className="flex flex-col gap-3 px-5 py-4">
           <p className="text-sm text-stone-600">
@@ -64,7 +64,7 @@ async function Settlements() {
             </p>
           )}
           {rows.length === 0 ? (
-            <p className="text-sm text-stone-600">まだ入金の記録がありません。下のボタンで取り込めます。</p>
+            <p className="text-sm text-stone-600">まだ入金の記録がありません。</p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full min-w-[68rem] text-sm">
