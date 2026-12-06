@@ -123,8 +123,8 @@ async function Settlements() {
         <Card title="取引の種類ごと" aside="検算が合わないときの確認用">
           <div className="flex flex-col gap-2 px-5 py-4">
             <p className="text-sm text-stone-600">
-              入金ごとに、取引を種類・説明・状態で分けた件数と合計です。状態の DEFERRED は「保留中」、DEFERRED_RELEASED
-              は「保留されていたが解除済み」、RELEASED は「通常」です。
+              入金ごとに、取引を種類・説明・状態で分けた件数と合計です。支払い保留になった注文は、保留が解けたときの取引（RELEASED）で数えます（保留された元の取引は取り込みません）。Transfer
+              は前回の入金の振込で、検算には入れません。
             </p>
             {rows.map((s) => {
               const list = kinds.filter((k) => k.sid === s.id);

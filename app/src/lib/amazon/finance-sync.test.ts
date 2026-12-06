@@ -105,6 +105,18 @@ describe("入金と取引を取り込む（テスト用 DB）", () => {
     expect(t).toEqual({ order_no: "503-0000000-0001001", seller_sku: "ZB-G5070-R7-FBA", quantity: 1, total_amount: 144_000 });
   });
 
+  it("支払い保留の元の取引は数えず、保留が解けたときの取引だけで検算が合う", async () => {
+    const g: FinancialEventGroup = { ...closed, FinancialEventGroupId: "FIN-TEST-DEFERRED", OriginalTotal: jpy0(99_000) };
+    const released = sale("D-REL", "503-0000000-0003001", 110_000, -11_000);
+    const original = { ...sale("D-ORIG", "503-0000000-0003001", 110_000, -11_000), transactionStatus: "DEFERRED_RELEASED" };
+    const stillHeld = { ...sale("D-HELD", "503-0000000-0003002", 50_000, -5_000), transactionStatus: "DEFERRED" };
+    const r = await syncAmazonFinance(fakeApi([g], { "FIN-TEST-DEFERRED": [original, released, stillHeld] }).api, "manual", now);
+    expect(r.ok && r.summary).toMatchObject({ transactions: 1, deferred: 2, completed: 1, skippedTransactions: 0 });
+    const row = (await listSettlements(50)).find((x) => x.settlementId === "FIN-TEST-DEFERRED")!;
+    expect(row).toMatchObject({ transactions: 1, diff: 0, complete: true });
+    expect(row.totals).toMatchObject({ sales: 110_000, amazon_fees: -11_000 });
+  });
+
   it("読めない取引がある締まった入金は、取り込み終えたことにせず、次の回に取り直す", async () => {
     const g: FinancialEventGroup = { ...closed, FinancialEventGroupId: "FIN-TEST-PARTIAL", OriginalTotal: jpy0(9_000) };
     const bad = { ...sale("P-2", "503-0000000-0002002", 1, 0), totalAmount: { currencyCode: "USD", currencyAmount: 1 } };
