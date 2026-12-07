@@ -17,9 +17,14 @@ export default function FinancePage() {
     <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 px-4 py-8 sm:px-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold">売上・入金（Amazon）</h1>
-        <Link href="/finance/profit" className="flex h-11 items-center rounded-md border border-blue-800 px-4 font-bold text-blue-800">
-          機種ごとの粗利 →
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          <Link href="/finance/profit" className="flex h-11 items-center rounded-md border border-blue-800 px-4 font-bold text-blue-800">
+            機種ごとの粗利 →
+          </Link>
+          <Link href="/settings/freee" className="flex h-11 items-center rounded-md border border-blue-800 px-4 font-bold text-blue-800">
+            freee との接続 →
+          </Link>
+        </div>
       </div>
       <Suspense fallback={<Loading />}>
         <Settlements />
