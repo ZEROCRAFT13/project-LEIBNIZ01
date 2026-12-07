@@ -105,6 +105,7 @@ app.自社ドメイン.   A   （本番の IP）
    | `SP_API_SELLER_ID` | 本番だけ。出品者 ID（セラーセントラル → 設定 → 出品用アカウント情報 →「出品者トークン」）。自社出荷の出品数を反映するのに要る |
    | `ZB_BACKUP_BUCKET` | `zerobit-prod-123456-backup`（手順11。入れるまでバックアップは動かない） |
    | `GCP_BACKUP_SA` | `zb-backup@….iam.gserviceaccount.com`（手順11） |
+   | `FREEE_ENABLED` | `true`（手順13。freee の Client ID・Secret を `setup.sh` で入れてから） |
 
    どれも秘密の値ではありません（鍵は Google Cloud の中だけにあります）。チャットに貼ってもらえれば、こちらで入れることもできます。
 5. はじめの1回は、HTTPS の証明書ができる前に反映が終わることがあります。そのときは Variables に `ZB_SMOKE_TEST` = `off` を入れておき、証明書ができたら消します。
@@ -183,6 +184,26 @@ gcloud run jobs execute zerobit-migrate --region=asia-northeast1 --wait \
 四半期に1回の「自宅のバックアップから戻す訓練」は、自宅サーバーを用意してから足します。
 
 ---
+
+## 手順13　freee とつなぐ
+
+ZERO-BIT から freee の明細を読み、仕訳を登録するための接続です（仕様書 F8）。**検証は freee のテスト用の事業所、本番は本番の事業所**につなぎます。freee のアプリは1つで両方に使えます。
+
+- 鍵（Client Secret）は Secret Manager にだけ置きます。freee から受け取るトークンは、ZERO-BIT が暗号化して DB に保存します（暗号の鍵 `freee-token-key` は `setup.sh` が作り、Secret Manager にだけ置きます）。
+- freee のリフレッシュトークンは90日使わないと切れるので、毎日 4:41 に1回更新します。切れたとき・解除されたときは、代表に ToDo が出ます。
+
+1. freee のアプリ（freee アプリストア →「開発者向け」→ 作ったアプリ）の「コールバックURL」に、次の2つを入れて保存する
+   ```
+   https://app.自社ドメイン/settings/freee/callback
+   https://stg.自社ドメイン/settings/freee/callback
+   ```
+2. Cloud Shell で `setup.sh` をもう一度動かし（GitHub から新しい `infra/setup.sh` を保存し直してアップロード）、聞かれたら freee のアプリの **Client ID** と **Client Secret** を入れる（Secret は画面に出ません。チャットには貼らない）。検証・本番の両方で行う
+3. GitHub の Environment（`staging`／`production`）の Variables に `FREEE_ENABLED` = `true` を足す
+4. 反映する（検証は main に入ると自動。本番は「Run workflow」→ `production` → 承認）
+5. ZERO-BIT に代表か管理する人でログイン →「売上・入金」→「freee との接続 →」→「freee に接続」→ freee で事業所を選んで許可する
+6. 「接続を確かめる」を押し、勘定科目と口座の数が出れば完了
+
+つなぎ直すときも5と同じです（前の接続は自動で解除されます）。freee 側でアプリの連携を解除したときは、ZERO-BIT の画面に「つなぎ直してください」と出ます。
 
 ## 困ったとき
 

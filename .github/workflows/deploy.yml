@@ -68,6 +68,8 @@ jobs:
       BACKUP_IMAGE: asia-northeast1-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/zerobit/backup:${{ github.sha }}
       # バックアップは infra/setup.sh で大阪の置き場所を作り、Variables に ZB_BACKUP_BUCKET・GCP_BACKUP_SA を入れてから動く
       BACKUP_ON: ${{ vars.ZB_BACKUP_BUCKET != '' && vars.GCP_BACKUP_SA != '' }}
+      # freee は infra/setup.sh で鍵を Secret Manager に入れ、Variables に FREEE_ENABLED = true を入れてから使う
+      FREEE_ON: ${{ vars.FREEE_ENABLED == 'true' }}
     steps:
       - uses: actions/checkout@v4
       - uses: google-github-actions/auth@v2
@@ -105,6 +107,9 @@ jobs:
           SECRETS="DATABASE_URL=database-url:latest,GOOGLE_CLIENT_ID=google-client-id:latest,GOOGLE_CLIENT_SECRET=google-client-secret:latest,ZB_JOB_SECRET=zb-job-secret:latest"
           if [ "$TARGET" = production ]; then
             SECRETS="$SECRETS,SP_API_CLIENT_ID=sp-api-client-id:latest,SP_API_CLIENT_SECRET=sp-api-client-secret:latest,SP_API_REFRESH_TOKEN=sp-api-refresh-token:latest"
+          fi
+          if [ "$FREEE_ON" = true ]; then
+            SECRETS="$SECRETS,FREEE_CLIENT_ID=freee-client-id:latest,FREEE_CLIENT_SECRET=freee-client-secret:latest,FREEE_TOKEN_KEY=freee-token-key:latest"
           fi
           gcloud run deploy zerobit --project="${{ vars.GCP_PROJECT_ID }}" --region="$REGION" --image="$IMAGE" \
             --service-account="${{ vars.GCP_RUN_SA }}" --add-cloudsql-instances="${{ vars.GCP_SQL_CONNECTION }}" \

@@ -119,6 +119,29 @@ secret_exists zb-job-secret || put_secret zb-job-secret "$(rand 48)"
 ok "db-admin-url・zb-app-password・database-url・zb-backup-password・db-backup-url・zb-job-secret（自動で作った）"
 ask_secret google-client-id     "Google ログインのクライアント ID（docs/deploy.md の手順4で作ったもの）"
 ask_secret google-client-secret "Google ログインのクライアント シークレット"
+# freee（検証環境は freee のテスト用の事業所、本番は本番の事業所につなぐ。同じアプリでよい）。
+# 空のまま Enter で飛ばせる（あとでもう一度動かせば聞かれる）。トークンを暗号化する鍵はここで作る
+FREEE_READY=false
+if secret_exists freee-client-id && secret_exists freee-client-secret; then
+  ok "freee-client-id・freee-client-secret（もうある。変えるときは gcloud secrets versions add）"
+  FREEE_READY=true
+else
+  read -r -p "  freee のアプリの Client ID（まだなら空のまま Enter）： " FREEE_ID
+  if [[ -n "$FREEE_ID" ]]; then
+    read -r -s -p "  freee のアプリの Client Secret： " FREEE_SECRET; echo
+    [[ -n "$FREEE_SECRET" ]] || { echo "  空のままにはできません"; exit 1; }
+    put_secret freee-client-id "$FREEE_ID"; put_secret freee-client-secret "$FREEE_SECRET"
+    unset FREEE_SECRET
+    ok "freee-client-id・freee-client-secret"
+    FREEE_READY=true
+  else
+    ok "freee は飛ばしました（あとで setup.sh をもう一度動かせば聞かれます）"
+  fi
+fi
+if [[ "$FREEE_READY" == true ]]; then
+  secret_exists freee-token-key || put_secret freee-token-key "$(openssl rand -base64 32)"
+  ok "freee-token-key（トークンを暗号化する鍵。自動で作った）"
+fi
 if [[ "$ENV_NAME" == prod ]]; then
   # 検証環境には入れない（本物の注文を検証に入れないため。ルール1）
   ask_secret sp-api-client-id     "SP-API のクライアント ID（amzn1.application-oa2-client.…）"
@@ -235,6 +258,7 @@ fi
 say "権限"
 RUN_SECRETS=(database-url google-client-id google-client-secret zb-job-secret)
 [[ "$ENV_NAME" == prod ]] && RUN_SECRETS+=(sp-api-client-id sp-api-client-secret sp-api-refresh-token)
+[[ "$FREEE_READY" == true ]] && RUN_SECRETS+=(freee-client-id freee-client-secret freee-token-key)
 for s in "${RUN_SECRETS[@]}"; do
   gcloud secrets add-iam-policy-binding "$s" --member="serviceAccount:$RUN_SA" --role=roles/secretmanager.secretAccessor >/dev/null
 done
@@ -315,23 +339,29 @@ else
 fi
 ok "毎時7分"
 
+say "定期の処理の呼び出し（Cloud Scheduler → /api/jobs/…）"
+JOB_SECRET=$(gcloud secrets versions access latest --secret=zb-job-secret)
+make_job() { # 名前 スケジュール 呼ぶ先（/api/jobs/… のあと）
+  # 合言葉（Bearer）を入れる引数は、作るときは --headers、直すときは --update-headers（名前が違う）。
+  # 引数の間違いで gcloud が合言葉を画面に出さないよう、エラーの表示は捨てて、こちらの文だけを出す
+  local args=(--location="$REGION" --schedule="$2" --time-zone="Asia/Tokyo" --http-method=POST
+    --uri="https://${DOMAIN}/api/jobs/$3" --attempt-deadline=300s)
+  local header="Authorization=Bearer ${JOB_SECRET}"
+  if gcloud scheduler jobs describe "$1" --location="$REGION" >/dev/null 2>&1; then
+    gcloud scheduler jobs update http "$1" "${args[@]}" --update-headers="$header" >/dev/null 2>&1 ||
+      { echo "  ✗ $1 を直せませんでした（gcloud scheduler jobs update http）"; exit 1; }
+  else
+    gcloud scheduler jobs create http "$1" "${args[@]}" --headers="$header" >/dev/null 2>&1 ||
+      { echo "  ✗ $1 を作れませんでした（gcloud scheduler jobs create http）"; exit 1; }
+  fi
+}
+if [[ "$FREEE_READY" == true ]]; then
+  make_job freee-keepalive "41 4 * * *" "freee-keepalive"
+  ok "freee のトークンの更新：毎日 4:41"
+fi
+
 if [[ "$ENV_NAME" == prod ]]; then
   say "Amazon からの定期の取り込み（Cloud Scheduler：注文は5分ごと、FBA の在庫と販売は1時間ごと、入金は毎日）"
-  JOB_SECRET=$(gcloud secrets versions access latest --secret=zb-job-secret)
-  make_job() { # 名前 スケジュール 呼ぶ先（/api/jobs/… のあと）
-    # 合言葉（Bearer）を入れる引数は、作るときは --headers、直すときは --update-headers（名前が違う）。
-    # 引数の間違いで gcloud が合言葉を画面に出さないよう、エラーの表示は捨てて、こちらの文だけを出す
-    local args=(--location="$REGION" --schedule="$2" --time-zone="Asia/Tokyo" --http-method=POST
-      --uri="https://${DOMAIN}/api/jobs/$3" --attempt-deadline=300s)
-    local header="Authorization=Bearer ${JOB_SECRET}"
-    if gcloud scheduler jobs describe "$1" --location="$REGION" >/dev/null 2>&1; then
-      gcloud scheduler jobs update http "$1" "${args[@]}" --update-headers="$header" >/dev/null 2>&1 ||
-        { echo "  ✗ $1 を直せませんでした（gcloud scheduler jobs update http）"; exit 1; }
-    else
-      gcloud scheduler jobs create http "$1" "${args[@]}" --headers="$header" >/dev/null 2>&1 ||
-        { echo "  ✗ $1 を作れませんでした（gcloud scheduler jobs create http）"; exit 1; }
-    fi
-  }
   make_job amazon-orders "*/5 * * * *" "amazon-orders?mode=incremental"
   make_job amazon-orders-reconcile "40 4 * * *" "amazon-orders?mode=reconcile"
   make_job amazon-fba "17 * * * *" "amazon-fba"
