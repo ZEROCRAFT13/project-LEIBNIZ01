@@ -10,6 +10,7 @@ import { Card, Loading, Tag } from "@/components/ui";
 import { requirePurchaser } from "@/lib/auth/session";
 import { yen, ymd } from "@/lib/format";
 import { documentKindLabel, label, partCategoryLabel, paymentMethodLabel, purchaseStatusLabel } from "@/lib/labels";
+import { perUnitAlloc } from "@/lib/purchase-calc";
 import { getPurchase, type PurchaseLineView } from "@/lib/purchasing";
 
 export const metadata: Metadata = { title: "入荷 | ZERO-BIT" };
@@ -154,7 +155,7 @@ function LineCard({
     return (
       <Card>
         <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 text-sm text-stone-700">
-          <span>{line.description}（入荷なし）</span>
+          <span>{line.description}（入荷なし。部品の原価に振り分け）</span>
           <span className="font-mono">
             {line.qty} × {yen(line.unitPrice)} = {yen(subtotal)}
           </span>
@@ -184,6 +185,7 @@ function LineCard({
           <span className="font-mono">
             {yen(line.unitPrice)} × {line.qty} = {yen(subtotal)}
           </span>
+          {line.alloc > 0 && <AllocNote line={line} />}
           {line.model.keepBox && <Tag tone="blue">元箱を保管</Tag>}
           {!line.model.serialRequired && <Tag>シリアルなし</Tag>}
         </p>
@@ -202,5 +204,17 @@ function LineCard({
         )}
       </div>
     </Card>
+  );
+}
+
+/** 送料などの振り分けと、部品1個の原価（税抜）。1円の余りがある行は、先に入荷した部品が1円高い */
+function AllocNote({ line }: { line: PurchaseLineView }) {
+  const excl = line.unitPrice - line.unitTax;
+  const u = perUnitAlloc(line.alloc, line.qty);
+  const cost = u.highCount > 0 ? `${yen(excl + u.low)}〜${yen(excl + u.high)}` : yen(excl + u.low);
+  return (
+    <span className="font-mono" title="送料・手数料（税抜）を、部品の行に税抜の金額で振り分けた額">
+      送料など +{yen(line.alloc)} → 原価 1個 {cost}（税抜）
+    </span>
   );
 }

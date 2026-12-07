@@ -32,6 +32,59 @@ export function purchaseTotals(lines: Pick<LineInput, "qty" | "unitPrice">[]): {
   return { total, tax: splitTax10(total).tax };
 }
 
+/**
+ * 金額 total を重み weights の比で振り分ける（仕様書 F7）。円未満は切り捨て、余った円は端数の大きい行から1円ずつ
+ * （端数が同じなら前の行から）。合計は total とぴったり合う。重みがすべて 0 なら均等に。
+ * 掛け算が大きくなっても狂わないよう BigInt で計算する。
+ */
+export function allocate(total: number, weights: number[]): number[] {
+  if (!Number.isSafeInteger(total) || total < 0) throw new Error("振り分ける額は0以上の整数");
+  if (weights.some((w) => !Number.isSafeInteger(w) || w < 0)) throw new Error("重みは0以上の整数");
+  if (weights.length === 0) return [];
+  const w = weights.every((x) => x === 0) ? weights.map(() => BigInt(1)) : weights.map(BigInt);
+  const sum = w.reduce((a, b) => a + b, BigInt(0));
+  const t = BigInt(total);
+  const base = w.map((x) => (t * x) / sum);
+  const rem = w.map((x) => (t * x) % sum);
+  let left = Number(t - base.reduce((a, b) => a + b, BigInt(0)));
+  const order = rem.map((r, i) => [r, i] as const).sort((a, b) => (a[0] === b[0] ? a[1] - b[1] : a[0] > b[0] ? -1 : 1));
+  const out = base.map(Number);
+  for (const [, i] of order) {
+    if (left <= 0) break;
+    out[i] += 1;
+    left -= 1;
+  }
+  return out;
+}
+
+/** 明細1行の税抜の額（単価から計算した消費税を引いて数を掛ける） */
+export function lineExclTax(l: Pick<LineInput, "qty" | "unitPrice">): number {
+  return l.qty * splitTax10(l.unitPrice).excl;
+}
+
+/**
+ * 送料・代引き手数料など（部品以外の行）の税抜の合計を、部品の行に税抜の金額で振り分ける（金額がすべて 0 なら数で）。
+ * 返すのは行ごとの振り分け額（部品以外の行は 0）。DB は合計が合わない仕入れを登録させない（0028）
+ */
+export function allocateExtras(lines: Pick<LineInput, "partModelId" | "qty" | "unitPrice">[]): number[] {
+  const extra = lines.filter((l) => l.partModelId === null).reduce((sum, l) => sum + lineExclTax(l), 0);
+  const parts = lines.flatMap((l, i) => (l.partModelId === null ? [] : [i]));
+  const out = lines.map(() => 0);
+  if (parts.length === 0) return out;
+  const byAmount = parts.map((i) => lineExclTax(lines[i]));
+  // 部品がすべて 0 円（無料の付属品など）なら数で分ける
+  const shares = allocate(extra, byAmount.some((w) => w > 0) ? byAmount : parts.map((i) => lines[i].qty));
+  parts.forEach((i, k) => (out[i] = shares[k]));
+  return out;
+}
+
+/** 行に振り分けた額を部品1個ずつに分けたときの額（安い方・高い方と、高い方の個数）。入荷のときに DB が同じ決まりで分ける */
+export function perUnitAlloc(alloc: number, qty: number): { low: number; high: number; highCount: number } {
+  const low = Math.floor(alloc / qty);
+  const highCount = alloc - low * qty;
+  return { low, high: highCount > 0 ? low + 1 : low, highCount };
+}
+
 export type PurchaseInput = {
   supplierId: number;
   /** 仕入先の注文番号（ないときは null） */

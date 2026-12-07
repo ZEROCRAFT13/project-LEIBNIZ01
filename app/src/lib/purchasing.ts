@@ -3,6 +3,7 @@ import { DatabaseError, type PoolClient } from "pg";
 import { normalizeCode } from "@/lib/codes";
 import { query, withActor } from "@/lib/db";
 import {
+  allocateExtras,
   CARRIERS,
   isTrackingNo,
   normalizeBoxLocation,
@@ -65,6 +66,8 @@ export async function insertPurchase(client: PoolClient, input: PurchaseInput): 
     [input.supplierId, input.orderNo, input.orderedOn, input.total, input.tax, input.paymentMethod],
   );
   const purchaseId = p.rows[0].id;
+  // 送料などは部品の行に振り分けて原価に含める（仕様書 F7）。合計は DB も確かめる（0028）
+  const allocs = allocateExtras(input.lines);
 
   for (const [i, line] of input.lines.entries()) {
     if (line.partModelId !== null && !modelName.has(line.partModelId)) {
@@ -72,9 +75,9 @@ export async function insertPurchase(client: PoolClient, input: PurchaseInput): 
     }
     const description = line.description || (line.partModelId !== null ? (modelName.get(line.partModelId) ?? "") : "");
     await client.query(
-      `INSERT INTO core.purchase_lines (purchase_id, part_model_id, description, qty, unit_price, unit_tax)
-       VALUES ($1, $2, $3, $4, $5, $6)`,
-      [purchaseId, line.partModelId, description, line.qty, line.unitPrice, splitTax10(line.unitPrice).tax],
+      `INSERT INTO core.purchase_lines (purchase_id, part_model_id, description, qty, unit_price, unit_tax, alloc_excl_tax)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [purchaseId, line.partModelId, description, line.qty, line.unitPrice, splitTax10(line.unitPrice).tax, allocs[i]],
     );
   }
   return purchaseId;
@@ -142,6 +145,8 @@ export type PurchaseLineView = {
   qty: number;
   unitPrice: number;
   unitTax: number;
+  /** この行に振り分けた送料など（税抜）。部品以外の行は 0 */
+  alloc: number;
   model: (PartModelOption & { janCode: string | null }) | null;
   items: ReceivedItem[];
 };
@@ -179,7 +184,7 @@ export async function getPurchase(id: number): Promise<PurchaseView | null> {
   if (!p) return null;
 
   const lines = await query<Omit<PurchaseLineView, "model" | "items"> & { model: PurchaseLineView["model"] }>(
-    `SELECT l.id, l.description, l.qty, l.unit_price AS "unitPrice", l.unit_tax AS "unitTax",
+    `SELECT l.id, l.description, l.qty, l.unit_price AS "unitPrice", l.unit_tax AS "unitTax", l.alloc_excl_tax AS alloc,
             CASE WHEN m.id IS NULL THEN NULL ELSE json_build_object(
               'id', m.id, 'category', m.category, 'maker', m.maker, 'modelNo', m.model_no, 'name', m.name,
               'serialRequired', m.serial_required, 'keepBox', m.keep_box, 'janCode', m.jan_code) END AS model

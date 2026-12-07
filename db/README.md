@@ -34,7 +34,8 @@ PostgreSQL 16 用の定義です。仕様書9章「主要データ」を表に�
 | `migrations/0026_part_provisional_cost.sql` | 部品の型番に「仮の単価（税抜）」。機種ごとの粗利の見積もりで、仕入れの記録がない型番に使う（在庫の評価額や記帳には使わない） |
 | `migrations/0027_freee_connection.sql` | freee との接続（`core.freee_connections`：事業所・状態・つないだ人。有効な接続は1つだけ）と、暗号化したリフレッシュトークン（`auth.freee_tokens`。監査ログに値を残さない）。トークンの更新の記録（integration_runs の `freee_keepalive`） |
 | `seeds/` | 開発用のダミーデータ（`npm run db:seed`） |
-| `tests/schema_test.sql` | 動作確認（245項目）。最後に `ALL TESTS PASSED` と出れば成功 |
+| `migrations/0028_purchase_cost_allocation.sql` | 国内の仕入れの送料・手数料を部品の原価に振り分ける。明細の行の振り分け額（`purchase_lines.alloc_excl_tax`。合計が送料などの税抜と合わないと止める）と、入荷のときに DB が決める1個分（`part_items.alloc_cost`）。すでにある仕入れ・入荷済みの部品にも振り分ける |
+| `tests/schema_test.sql` | 動作確認（253項目）。最後に `ALL TESTS PASSED` と出れば成功 |
 
 ## 本番・検証でのマイグレーション
 

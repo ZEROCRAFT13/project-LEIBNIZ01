@@ -1,10 +1,13 @@
 // 仕入れの金額の計算と入力の確かめ（お金の計算なので必ずテストする: CLAUDE.md ルール10）
 import { describe, expect, it } from "vitest";
 import {
+  allocate,
+  allocateExtras,
   isTrackingNo,
   normalizeBoxLocation,
   normalizeTracking,
   parsePurchaseInput,
+  perUnitAlloc,
   purchaseTotals,
   splitTax10,
 } from "./purchase-calc";
@@ -159,5 +162,60 @@ describe("追跡番号をそろえる", () => {
     expect(isTrackingNo("123456789012")).toBe(true);
     expect(isTrackingNo("12345")).toBe(false);
     expect(isTrackingNo("1234-5678")).toBe(false);
+  });
+});
+
+describe("送料などを部品の原価に振り分ける", () => {
+  it("比で分け、円未満は切り捨て、余りは端数の大きい行から1円ずつ。合計はぴったり合う", () => {
+    expect(allocate(1000, [1, 1, 1])).toEqual([334, 333, 333]); // 端数が同じなら前の行から
+    expect(allocate(800, [179600, 24492, 11800])).toEqual([665, 91, 44]); // 端数 .52 / .75 / .72
+    expect(allocate(0, [5, 3])).toEqual([0, 0]);
+    expect(allocate(7, [0, 0])).toEqual([4, 3]); // 重みがすべて 0 なら均等
+    expect(allocate(5, [])).toEqual([]);
+  });
+
+  it("大きな額でも合計がずれない", () => {
+    const w = [987654321, 123456789, 555555555, 1];
+    const r = allocate(9_999_999, w);
+    expect(r.reduce((a, b) => a + b, 0)).toBe(9_999_999);
+    expect(r[3]).toBeLessThanOrEqual(1);
+  });
+
+  it("マイナスや小数は受けつけない", () => {
+    expect(() => allocate(-1, [1])).toThrow();
+    expect(() => allocate(1.5, [1])).toThrow();
+    expect(() => allocate(1, [-1])).toThrow();
+  });
+
+  it("送料・手数料（部品以外の行）の税抜の合計を、部品の行に税抜の金額で振り分ける", () => {
+    const lines = [
+      { partModelId: 1, qty: 2, unitPrice: 98780 }, // 税抜 89,800 × 2
+      { partModelId: null, qty: 1, unitPrice: 880 }, // 送料：税抜 800
+      { partModelId: 2, qty: 3, unitPrice: 8980 }, // 税抜 8,164 × 3
+      { partModelId: null, qty: 1, unitPrice: 330 }, // 代引き手数料：税抜 300
+      { partModelId: 3, qty: 1, unitPrice: 12980 }, // 税抜 11,800
+    ];
+    const r = allocateExtras(lines);
+    expect(r[1]).toBe(0);
+    expect(r[3]).toBe(0);
+    expect(r[0] + r[2] + r[4]).toBe(1100);
+    expect(r).toEqual([915, 0, 125, 0, 60]);
+  });
+
+  it("送料がなければ 0、部品の単価が 0 円（無料の付属品）だけなら数で分ける", () => {
+    expect(allocateExtras([{ partModelId: 1, qty: 1, unitPrice: 1000 }])).toEqual([0]);
+    expect(
+      allocateExtras([
+        { partModelId: 1, qty: 1, unitPrice: 0 },
+        { partModelId: 2, qty: 3, unitPrice: 0 },
+        { partModelId: null, qty: 1, unitPrice: 440 },
+      ]),
+    ).toEqual([100, 300, 0]);
+  });
+
+  it("1個ずつに分けると、余りの個数だけ1円高い（DB の入荷と同じ決まり）", () => {
+    expect(perUnitAlloc(665, 2)).toEqual({ low: 332, high: 333, highCount: 1 });
+    expect(perUnitAlloc(91, 3)).toEqual({ low: 30, high: 31, highCount: 1 });
+    expect(perUnitAlloc(90, 3)).toEqual({ low: 30, high: 30, highCount: 0 });
   });
 });
