@@ -187,17 +187,17 @@ gcloud run jobs execute zerobit-migrate --region=asia-northeast1 --wait \
 
 ## 手順13　freee とつなぐ
 
-ZERO-BIT から freee の明細を読み、仕訳を登録するための接続です（仕様書 F8）。**検証は freee のテスト用の事業所、本番は本番の事業所**につなぎます。freee のアプリは1つで両方に使えます。
+ZERO-BIT から freee の明細を読み、仕訳を登録するための接続です（仕様書 F8）。**検証は freee のテスト用の事業所、本番は本番の事業所**につなぎます。freee のアプリのコールバック URL は1つしか入れられないので、**アプリを環境ごとに1つずつ**作ります（本番用 `ZERO-BIT 基幹`、検証用 `ZERO-BIT 基幹（検証）`。権限は同じにする）。
 
 - 鍵（Client Secret）は Secret Manager にだけ置きます。freee から受け取るトークンは、ZERO-BIT が暗号化して DB に保存します（暗号の鍵 `freee-token-key` は `setup.sh` が作り、Secret Manager にだけ置きます）。
 - freee のリフレッシュトークンは90日使わないと切れるので、毎日 4:41 に1回更新します。切れたとき・解除されたときは、代表に ToDo が出ます。
 
-1. freee のアプリ（freee アプリストア →「開発者向け」→ 作ったアプリ）の「コールバックURL」に、次の2つを入れて保存する
-   ```
-   https://app.自社ドメイン/settings/freee/callback
-   https://stg.自社ドメイン/settings/freee/callback
-   ```
-2. Cloud Shell で `setup.sh` をもう一度動かし（GitHub から新しい `infra/setup.sh` を保存し直してアップロード）、聞かれたら freee のアプリの **Client ID** と **Client Secret** を入れる（Secret は画面に出ません。チャットには貼らない）。検証・本番の両方で行う
+1. freee のアプリ（freee アプリストア →「開発者向け」→ 作ったアプリ）の「コールバックURL」に、その環境の URL を入れて保存する
+   | アプリ | コールバックURL |
+   | --- | --- |
+   | 本番用 | `https://app.自社ドメイン/settings/freee/callback` |
+   | 検証用 | `https://stg.自社ドメイン/settings/freee/callback` |
+2. Cloud Shell で `setup.sh` をもう一度動かし（GitHub から新しい `infra/setup.sh` を保存し直してアップロード）、聞かれたら**その環境のアプリの** **Client ID** と **Client Secret** を入れる（Secret は画面に出ません。チャットには貼らない）。検証は検証用、本番は本番用
 3. GitHub の Environment（`staging`／`production`）の Variables に `FREEE_ENABLED` = `true` を足す
 4. 反映する（検証は main に入ると自動。本番は「Run workflow」→ `production` → 承認）
 5. ZERO-BIT に代表か管理する人でログイン →「売上・入金」→「freee との接続 →」→「freee に接続」→ freee で事業所を選んで許可する

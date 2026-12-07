@@ -119,7 +119,7 @@ secret_exists zb-job-secret || put_secret zb-job-secret "$(rand 48)"
 ok "db-admin-url・zb-app-password・database-url・zb-backup-password・db-backup-url・zb-job-secret（自動で作った）"
 ask_secret google-client-id     "Google ログインのクライアント ID（docs/deploy.md の手順4で作ったもの）"
 ask_secret google-client-secret "Google ログインのクライアント シークレット"
-# freee（検証環境は freee のテスト用の事業所、本番は本番の事業所につなぐ。同じアプリでよい）。
+# freee（検証環境は freee のテスト用の事業所、本番は本番の事業所につなぐ。コールバック URL は1つのアプリに1つだけなので、環境ごとにアプリを作り、その環境のアプリの ID・Secret を入れる）。
 # 空のまま Enter で飛ばせる（あとでもう一度動かせば聞かれる）。トークンを暗号化する鍵はここで作る
 FREEE_READY=false
 if secret_exists freee-client-id && secret_exists freee-client-secret; then
