@@ -47,6 +47,8 @@ export type PartModelInput = {
   serialRequired: boolean;
   keepBox: boolean;
   makerWarrantyMonths: number | null;
+  /** 仮の単価（税抜・円）。粗利の見積もりで、仕入れの記録がないときに使う */
+  provisionalCost: number | null;
   active: boolean;
 };
 
@@ -79,6 +81,13 @@ export function parsePartModelInput(raw: Raw): Parsed<PartModelInput> {
     else makerWarrantyMonths = Number(w);
   }
 
+  const pc = text(raw.provisionalCost).replace(/[,，¥￥円\s]/g, "");
+  let provisionalCost: number | null = null;
+  if (pc !== "") {
+    if (!/^\d{1,8}$/.test(pc) || Number(pc) > 10_000_000) errors.push("仮の単価は税抜の円（0〜10,000,000）で入れてください。");
+    else provisionalCost = Number(pc);
+  }
+
   if (errors.length > 0) return { ok: false, errors };
   return {
     ok: true,
@@ -91,6 +100,7 @@ export function parsePartModelInput(raw: Raw): Parsed<PartModelInput> {
       serialRequired: checked(raw.serialRequired),
       keepBox: checked(raw.keepBox),
       makerWarrantyMonths,
+      provisionalCost,
       active: raw.active === undefined ? true : checked(raw.active),
     },
   };

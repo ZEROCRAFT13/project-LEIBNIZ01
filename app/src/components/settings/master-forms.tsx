@@ -62,6 +62,7 @@ export type PartModelValues = {
   serialRequired: boolean;
   keepBox: boolean;
   makerWarrantyMonths: number | null;
+  provisionalCost: number | null;
   active: boolean;
 };
 
@@ -77,6 +78,7 @@ export function PartModelForm({ initial }: { initial?: PartModelValues }) {
     serialRequired: initial?.serialRequired ?? true,
     keepBox: initial?.keepBox ?? false,
     makerWarrantyMonths: initial?.makerWarrantyMonths == null ? "" : String(initial.makerWarrantyMonths),
+    provisionalCost: initial?.provisionalCost == null ? "" : String(initial.provisionalCost),
     active: initial?.active ?? true,
   });
   const set = (patch: Partial<typeof v>) => setV((x) => ({ ...x, ...patch }));
@@ -153,6 +155,19 @@ export function PartModelForm({ initial }: { initial?: PartModelValues }) {
             onChange={(e) => set({ makerWarrantyMonths: e.target.value })}
             className={`${inputClass} w-32`}
           />
+        </label>
+        <label className="flex flex-col gap-1 text-sm font-medium">
+          仮の単価（税抜・円。分からなければ空）
+          <input
+            name="provisionalCost"
+            value={v.provisionalCost}
+            inputMode="numeric"
+            onChange={(e) => set({ provisionalCost: e.target.value })}
+            className={`${inputClass} w-40`}
+          />
+          <span className="text-xs font-normal text-stone-600">
+            機種ごとの粗利の見積もりに使います。直近90日に仕入れの記録があれば、そちらの平均を使います
+          </span>
         </label>
       </div>
       <div className="grid gap-2 sm:grid-cols-2">
