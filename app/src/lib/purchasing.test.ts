@@ -78,6 +78,8 @@ describe("仕入れを登録する", () => {
     expect(gpuLine).toMatchObject({ description: "GeForce RTX 5070 12GB", qty: 2, unitPrice: 98780, unitTax: 8980 });
     expect(caseLine).toMatchObject({ qty: 3, unitPrice: 8980, unitTax: 816 });
     expect(shipping).toMatchObject({ description: "送料", model: null, unitTax: 80 });
+    // 送料 880円（税抜 800円）を、部品の行に税抜の金額で振り分ける（179,600：24,492：11,800）
+    expect(p.lines.map((l) => l.alloc)).toEqual([665, 91, 44, 0]);
     expect((await listPurchases()).find((r) => r.id === purchaseId)).toMatchObject({
       status: "ordered",
       received: 0,
@@ -139,6 +141,8 @@ describe("入荷する", () => {
       "SELECT cost_excl_tax, cost_tax, box_kept, box_location, status FROM core.part_items WHERE serial_no = 'GPU-NEW-001'",
     );
     expect(item).toEqual({ cost_excl_tax: 89800, cost_tax: 8980, box_kept: true, box_location: "B-07", status: "in_stock" });
+    const [alloc] = await query<{ alloc_cost: number }>("SELECT alloc_cost FROM core.part_items WHERE serial_no = 'GPU-NEW-001'");
+    expect(alloc.alloc_cost).toBe(333); // 665円を2個で：先に入荷した方が 333円
     expect((await lines()).p.status).toBe("partially_received");
   });
 
@@ -163,6 +167,11 @@ describe("入荷する", () => {
     const items = (await lines()).caseLine.items;
     expect(items).toHaveLength(3);
     expect(items.every((i) => i.serialNo === null && i.boxLocation === null)).toBe(true);
+    const allocs = await query<{ alloc_cost: number }>(
+      "SELECT alloc_cost FROM core.part_items WHERE purchase_line_id = $1 ORDER BY id",
+      [caseLine.id],
+    );
+    expect(allocs.map((a) => a.alloc_cost)).toEqual([31, 30, 30]); // 91円を3個で
   });
 
   it("シリアルのある部品は、まとめて入荷できない", async () => {

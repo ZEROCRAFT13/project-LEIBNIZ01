@@ -111,7 +111,7 @@ export async function getMonthProfit(month: string): Promise<MonthProfit | null>
     orders.length === 0
       ? []
       : await query<{ skuId: number; cost: number }>(
-          `SELECT u.sku_id AS "skuId", sum(pi.cost_excl_tax)::bigint AS cost
+          `SELECT u.sku_id AS "skuId", sum(pi.cost_excl_tax + pi.alloc_cost)::bigint AS cost
              FROM core.orders o
              JOIN core.order_units ou ON ou.order_id = o.id AND ou.unlinked_at IS NULL
              JOIN core.units u ON u.id = ou.unit_id
@@ -145,7 +145,7 @@ export async function getMonthProfit(month: string): Promise<MonthProfit | null>
                              WHERE o.slot_id = s.id), '[]') AS options
              FROM core.sku_slots s
              LEFT JOIN LATERAL (
-               SELECT sum(l.qty) AS qty, sum(l.qty * (l.unit_price - l.unit_tax)) AS amount
+               SELECT sum(l.qty) AS qty, sum(l.qty * (l.unit_price - l.unit_tax) + l.alloc_excl_tax) AS amount
                  FROM core.purchase_lines l JOIN core.purchases p ON p.id = l.purchase_id
                 WHERE p.status <> 'cancelled'
                   AND p.ordered_on >= $2::date - 90 AND p.ordered_on < $2::date
