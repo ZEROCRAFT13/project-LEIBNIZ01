@@ -152,6 +152,46 @@ export async function freeeGet(accessToken: string, path: string, query: Record<
   return res.json();
 }
 
+/**
+ * freee に書く（取引の登録）。人が画面で確かめて押したときだけ呼ぶ（ルール4）。
+ * 送れたか分からない失敗（つながらない・5xx）は uncertain: true にして、二重に送らないようにする
+ */
+export async function freeePost(
+  accessToken: string,
+  path: string,
+  body: unknown,
+  f: Fetch = fetch,
+): Promise<{ ok: true; body: unknown } | { ok: false; status: number | null; uncertain: boolean; message: string }> {
+  if (!/^\/api\/1\/[a-z_/0-9]+$/.test(path)) throw new FreeeError("freee の呼び先の形がちがいます。", null, null);
+  let res: Response;
+  try {
+    res = await f(`${FREEE_API}${path}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    return { ok: false, status: null, uncertain: true, message: "freee につながりませんでした（登録されたか分かりません）。" };
+  }
+  if (res.ok) return { ok: true, body: await res.json() };
+  // freee のエラーの説明（messages）は短く添える。トークンなどは入らない
+  let detail = "";
+  try {
+    const j = (await res.json()) as { errors?: { messages?: unknown }[] };
+    const msgs = (j.errors ?? []).flatMap((e) => (Array.isArray(e.messages) ? e.messages : [])).filter((m): m is string => typeof m === "string");
+    detail = msgs.join(" ").slice(0, 200);
+  } catch {
+    detail = "";
+  }
+  const uncertain = res.status >= 500;
+  return {
+    ok: false,
+    status: res.status,
+    uncertain,
+    message: `freee に登録できませんでした（${res.status}${detail ? `：${detail}` : ""}）${uncertain ? "。登録されたか分かりません" : ""}。`,
+  };
+}
+
 /** 事業所の名前 */
 export async function getFreeeCompanyName(accessToken: string, companyId: number, f: Fetch = fetch): Promise<string> {
   const body = (await freeeGet(accessToken, `/api/1/companies/${companyId}`, {}, f)) as {

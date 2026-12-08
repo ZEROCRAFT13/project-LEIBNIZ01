@@ -210,17 +210,7 @@ UPDATE core.tasks SET status = 'done', completed_at = now(), completed_by_kind =
 INSERT INTO core.task_events (task_id, actor_kind, actor_user_id, event) VALUES (1, 'user', 1, 'completed');
 SELECT pg_temp.expect_error($$UPDATE core.task_events SET event = 'x'$$, 'タスクの記録を書き換え');
 
--- 記帳: 要確認には理由が必要。同じ元データから同じ科目を二重に作れない
-INSERT INTO core.deals (source_type, source_id, deal_date, amount, department, account_item)
-VALUES ('purchase', 1, '2026-10-01', 300000, 'manufacturing', '仕入高');
-SELECT pg_temp.expect_error(
-  $$INSERT INTO core.deals (source_type, source_id, deal_date, amount, department, account_item)
-    VALUES ('purchase', 1, '2026-10-01', 300000, 'manufacturing', '仕入高')$$,
-  '同じ仕入れを二重に記帳');
-SELECT pg_temp.expect_error(
-  $$INSERT INTO core.deals (source_type, deal_date, amount, department, account_item, status)
-    VALUES ('manual', '2026-10-02', 100, 'admin', '消耗品費', 'needs_review')$$,
-  '理由なしで要確認にする');
+-- 記帳（core.deals）の確かめは、0035 で core.freee_deals に作り直したので末尾へ移した
 
 -- ローカルLLMが仕事を取る: 優先度の高いものから、二重に取られない
 INSERT INTO core.ai_jobs (kind, route, subject_type, subject_id, priority) VALUES
@@ -1382,6 +1372,26 @@ SELECT pg_temp.expect_error(
   $$INSERT INTO core.purchase_lines (purchase_id, part_model_id, description, qty, unit_price, unit_tax, cost_kind)
       SELECT id, NULL, '送料', 1, 1000, 0, 'other' FROM core.purchases WHERE supplier_order_no = 'SO-MATCH'$$,
   '国内の仕入れに諸費用の種類を付ける');
+RESET ROLE;
+
+-- ---------- freee への記帳（0035_freee_purchase_deals） ----------
+SET ROLE zb_app;
+INSERT INTO core.freee_deals (source_type, source_id, company_id, status, issue_date, amount, settled, payload, created_by)
+SELECT 'purchase', id, 9000001, 'sending', ordered_on, total_amount, true, '{}', 1 FROM core.purchases WHERE supplier_order_no = 'SO-MATCH';
+SELECT pg_temp.expect_error(
+  $$INSERT INTO core.freee_deals (source_type, source_id, company_id, status, issue_date, amount, settled, payload, created_by)
+      SELECT 'purchase', id, 9000001, 'sending', ordered_on, total_amount, true, '{}', 1 FROM core.purchases WHERE supplier_order_no = 'SO-MATCH'$$,
+  '同じ仕入れから取引を2つ作る');
+SELECT pg_temp.expect_error(
+  $$UPDATE core.freee_deals SET status = 'registered' WHERE source_id = (SELECT id FROM core.purchases WHERE supplier_order_no = 'SO-MATCH')$$,
+  'freee の取引の番号なしで登録済みにする');
+UPDATE core.freee_deals SET status = 'registered', freee_deal_id = 777001, registered_at = now()
+ WHERE source_id = (SELECT id FROM core.purchases WHERE supplier_order_no = 'SO-MATCH');
+SELECT pg_temp.expect_error($$DELETE FROM core.freee_deals WHERE freee_deal_id = 777001$$, '登録した取引の記録を消す');
+SELECT pg_temp.expect_error($$UPDATE core.freee_deals SET amount = 1 WHERE freee_deal_id = 777001$$, '登録した取引の記録を変える');
+INSERT INTO core.freee_settings (company_id, key, value, label) VALUES (9000001, 'purchase_account_item', 101, '仕入高');
+SELECT pg_temp.expect_error(
+  $$INSERT INTO core.freee_settings (company_id, key, value, label) VALUES (9000001, 'favorite', 1, 'x')$$, '決めていない設定');
 RESET ROLE;
 
 \echo ALL TESTS PASSED

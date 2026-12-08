@@ -41,7 +41,8 @@ PostgreSQL 16 用の定義です。仕様書9章「主要データ」を表に�
 | `migrations/0032_statement_matching.sql` | 明細と仕入れの照合。仕入先ごとの「明細に出る名前」（`supplier_statement_names`）、明細の照合の状態（未照合・照合済み・対象外）。結びついた出金の合計が仕入れの合計になると支払い済み（明細と照合）。銀行の出金は名前に合うものだけにするので、これまでの銀行の明細は消す |
 | `migrations/0033_part_box_size.sql` | 型番ごとの1個分の箱の容積（`box_volume_ml`）と重さ（`box_weight_g`）。輸入の国際送料を振り分ける基準 |
 | `migrations/0034_import_purchases.sql` | 輸入の買い付けと代行業者への前払い。仕入先の種類「輸入代行」、前払い（`agent_prepayments`）、買い付け（`purchases.kind = 'import'`、支払いは前払い）、諸費用の種類（`cost_kind`）と書類の関税（`duty_amount`）。「原価を確定」（`cost_confirmed_at`）で輸入消費税以外の諸費用を振り分け、入荷済みの部品にも当て直す。確定後は明細を変えさせない |
-| `tests/schema_test.sql` | 動作確認（297項目）。最後に `ALL TESTS PASSED` と出れば成功 |
+| `migrations/0035_freee_purchase_deals.sql` | freee への記帳。事業所ごとの勘定科目・税区分・部門の選択（`freee_settings`）と、送った取引（`freee_deals`。同じ元データから1つだけ、送っている途中・分からないも残す、登録したものは変えない）。0001 の使っていない `core.deals` は作り直す |
+| `tests/schema_test.sql` | 動作確認（300項目）。最後に `ALL TESTS PASSED` と出れば成功 |
 
 ## 本番・検証でのマイグレーション
 
