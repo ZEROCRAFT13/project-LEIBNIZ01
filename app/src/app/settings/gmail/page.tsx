@@ -1,0 +1,129 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { Suspense } from "react";
+import { DisconnectGmailButton, ReadGmailButtons } from "@/components/gmail/gmail-buttons";
+import { Card, Loading, Tag } from "@/components/ui";
+import { requirePurchaser } from "@/lib/auth/session";
+import { ymdHm } from "@/lib/format";
+import { gmailConfigFromEnv, gmailRedirectUri } from "@/lib/gmail/client";
+import { getGmailConnection } from "@/lib/gmail/connection";
+import { listGmailLog } from "@/lib/gmail/import";
+import { SUPPORTED_SHOPS } from "@/lib/order-mail";
+
+export const metadata: Metadata = { title: "Gmail（仕入れのメール） | ZERO-BIT" };
+
+const ERRORS: Record<string, string> = {
+  not_configured: "Gmail の鍵がこの環境に設定されていません（docs/deploy.md 手順15）。",
+  cancelled: "Google の画面で取り消されました。",
+  expired: "時間が経ちすぎたか、別の画面から戻りました。もう一度「Gmail につなぐ」を押してください。",
+  wrong_address: "このアドレスはつなげません（会社のアドレスで、この環境で決めた仕入れ用のアドレスだけ）。Google の画面で正しいアカウントを選んでください。",
+  no_scope: "メールを読む権限が許可されませんでした。同意の画面で「メールの表示」にチェックを入れてください。",
+  failed: "Gmail につなげませんでした。少し待ってからもう一度押してください。",
+};
+
+const RESULT: Record<string, { label: string; tone: "green" | "gray" | "amber" | "red" }> = {
+  draft: { label: "下書きを作った", tone: "green" },
+  not_order: { label: "注文のメールではない", tone: "gray" },
+  duplicate: { label: "もうある", tone: "amber" },
+  error: { label: "読めない", tone: "red" },
+};
+
+export default function GmailPage({ searchParams }: PageProps<"/settings/gmail">) {
+  return (
+    <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-5 px-4 py-8 sm:px-6">
+      <Link href="/purchases" className="text-sm text-blue-800 hover:underline">
+        ← 仕入れ
+      </Link>
+      <h1 className="text-2xl font-bold">Gmail（仕入れのメール）</h1>
+      <Suspense fallback={<Loading />}>
+        <Gmail searchParams={searchParams} />
+      </Suspense>
+    </main>
+  );
+}
+
+async function Gmail({ searchParams }: { searchParams: PageProps<"/settings/gmail">["searchParams"] }) {
+  const [, q] = await Promise.all([requirePurchaser("/settings/gmail"), searchParams]);
+  const config = gmailConfigFromEnv();
+  const [conn, log] = await Promise.all([getGmailConnection(), listGmailLog()]);
+  const error = typeof q.error === "string" ? ERRORS[q.error] : undefined;
+
+  return (
+    <>
+      <Card title="接続の状態" aside={conn?.lastReadAt ? `最終データ取得：${ymdHm(conn.lastReadAt)}` : undefined}>
+        <div className="flex flex-col gap-4 px-5 py-4">
+          {q.connected === "1" && (
+            <p role="status" className="rounded-md bg-green-100 px-3 py-2 text-sm text-green-950">
+              Gmail につなぎました。10分ごとに新しいメールを読みます。
+            </p>
+          )}
+          {error && (
+            <p role="alert" className="rounded-md bg-red-100 px-3 py-2 text-sm text-red-900">
+              {error}
+            </p>
+          )}
+          <p className="text-sm text-stone-700">
+            仕入れ用のアドレスに届いた注文確認メール（{SUPPORTED_SHOPS.join("・")}）を10分ごとに読み、仕入れの下書きを作ります。Gmail は読むだけで、送ったり消したりはしません。メールの本文は保存しません（宛名・住所が入るため）。下書きは、仕入れ →「下書き」で確かめて確定してください。
+          </p>
+          {conn ? (
+            <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-sm">
+              <dt className="text-stone-600">アドレス</dt>
+              <dd className="font-bold">{conn.email}</dd>
+              <dt className="text-stone-600">状態</dt>
+              <dd>{conn.status === "active" ? <Tag tone="green">つながっている</Tag> : <Tag tone="red">つなぎ直しが必要</Tag>}</dd>
+              <dt className="text-stone-600">つないだ人</dt>
+              <dd>
+                {conn.connectedBy}（{ymdHm(conn.connectedAt)}）
+              </dd>
+              {conn.lastError && (
+                <>
+                  <dt className="text-stone-600">最後のエラー</dt>
+                  <dd className="text-red-800">{conn.lastError}</dd>
+                </>
+              )}
+            </dl>
+          ) : (
+            <p className="text-sm text-stone-600">まだ Gmail につないでいません。</p>
+          )}
+          {config && (
+            <p className="text-sm text-stone-600">
+              {config.allowedAddress ? `この環境でつなげるアドレス：${config.allowedAddress}` : `この環境でつなげるアドレス：@${config.domain} のアドレス（GitHub の Variables の GMAIL_ADDRESS で1つに決められます）`}
+            </p>
+          )}
+          {config ? (
+            <a href="/settings/gmail/start" className="flex h-11 items-center self-start rounded-md bg-blue-800 px-4 font-bold text-white">
+              {conn ? "Gmail につなぎ直す" : "Gmail につなぐ"}
+            </a>
+          ) : (
+            <p className="text-sm text-red-900">{ERRORS.not_configured}</p>
+          )}
+          {config && <p className="text-xs text-stone-500">Google の OAuth クライアントに登録する戻り先：{gmailRedirectUri(config)}</p>}
+          {conn?.status === "active" && <ReadGmailButtons />}
+          {conn && <DisconnectGmailButton />}
+        </div>
+      </Card>
+
+      <Card title="最近読んだメール" aside="新しい順、30件（本文・件名は持っていません）">
+        {log.length === 0 ? (
+          <p className="px-5 py-4 text-sm text-stone-600">まだありません。</p>
+        ) : (
+          <ul>
+            {log.map((m) => (
+              <li key={m.messageId} className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-stone-100 px-5 py-2 text-sm last:border-0">
+                <span className="text-stone-600">{m.receivedAt ? ymdHm(m.receivedAt) : "—"}</span>
+                <Tag tone={RESULT[m.result]?.tone ?? "gray"}>{RESULT[m.result]?.label ?? m.result}</Tag>
+                {m.draftId ? (
+                  <Link href={`/purchases/drafts/${m.draftId}`} className="text-blue-800 underline">
+                    下書き #{m.draftId}
+                  </Link>
+                ) : (
+                  <span className="text-stone-600">{m.detail}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+    </>
+  );
+}

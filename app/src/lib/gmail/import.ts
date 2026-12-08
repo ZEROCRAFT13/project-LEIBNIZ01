@@ -1,0 +1,154 @@
+import "server-only";
+import { notifyOnce } from "@/lib/amazon/order-sync";
+import { query, withActor, type Actor } from "@/lib/db";
+import { gmailGet, newMailQuery, type Fetch, type GmailConfig } from "@/lib/gmail/client";
+import { getGmailAccess, reportGmailHealth } from "@/lib/gmail/connection";
+import { extractMailText, type GmailPart } from "@/lib/gmail/mime";
+import { createDraftFromMail } from "@/lib/purchase-drafts";
+import { completeTask, findOpenTask } from "@/lib/tasks";
+
+// 仕入れ用のアドレスに届いた注文確認メールを Gmail から読み、仕入れの下書きを作る（仕様書 F3）。
+//   ・まだ読んでいないメールだけを読む。結果（下書き・注文のメールではない・もうある・読めない）と Gmail の ID だけを残す
+//   ・本文は読み取りに使うだけで、保存もログもしない（宛名・住所が入るため）。下書きは人が確かめて確定する
+//   ・下書きができたら、確かめる ToDo（工場長）を出す。確定待ちがなくなれば閉じる
+
+const KIND = "gmail_purchases";
+const MAX_MESSAGES = 200;
+const DRAFT_TODO = "purchase-drafts:open";
+
+export type GmailImportSummary = { listed: number; read: number; drafts: number; notOrder: number; duplicate: number; errors: number };
+export type GmailImportResult = { ok: true; summary: GmailImportSummary } | { ok: false; error: string; needsReauth?: boolean };
+
+type ListReply = { messages?: { id?: unknown }[]; nextPageToken?: unknown };
+type MessageReply = { id?: unknown; internalDate?: unknown; payload?: GmailPart };
+
+export async function importPurchaseMails(
+  config: GmailConfig,
+  actor: Actor,
+  mode: "manual" | "scheduled",
+  days: number,
+  f: Fetch = fetch,
+): Promise<GmailImportResult> {
+  const run = await withActor(actor, (c) =>
+    c.query<{ id: number }>(`INSERT INTO core.integration_runs (kind, mode) VALUES ($1, $2) RETURNING id`, [KIND, mode]),
+  );
+  const runId = run.rows[0].id;
+  const summary: GmailImportSummary = { listed: 0, read: 0, drafts: 0, notOrder: 0, duplicate: 0, errors: 0 };
+  const finish = async (ok: boolean, error: string | null) => {
+    await withActor(actor, async (c) => {
+      await c.query(`UPDATE core.integration_runs SET finished_at = now(), ok = $2, error = $3, summary = $4 WHERE id = $1`, [
+        runId,
+        ok,
+        error?.slice(0, 300) ?? null,
+        JSON.stringify(summary),
+      ]);
+    });
+    if (mode === "scheduled") await reportGmailHealth(ok, error);
+  };
+
+  const access = await getGmailAccess(config, actor, f);
+  if (!access.ok) {
+    await finish(false, access.error);
+    return { ok: false, error: access.error, needsReauth: access.needsReauth };
+  }
+
+  try {
+    // 新しいメールの ID（最近 days 日。多くても 200 通）
+    const ids: string[] = [];
+    let pageToken = "";
+    while (ids.length < MAX_MESSAGES) {
+      const q: Record<string, string> = { q: newMailQuery(days), maxResults: "100" };
+      if (pageToken) q.pageToken = pageToken;
+      const r = (await gmailGet(access.accessToken, "/messages", q, f)) as ListReply;
+      for (const m of r.messages ?? []) if (typeof m.id === "string" && /^[0-9a-f]{8,32}$/.test(m.id)) ids.push(m.id);
+      if (typeof r.nextPageToken !== "string" || r.nextPageToken === "") break;
+      pageToken = r.nextPageToken;
+    }
+    summary.listed = ids.length;
+    const done = new Set(
+      (await query<{ id: string }>(`SELECT message_id AS id FROM core.gmail_messages WHERE message_id = ANY($1)`, [ids])).map((r) => r.id),
+    );
+
+    for (const id of ids.filter((x) => !done.has(x))) {
+      let msg: MessageReply;
+      try {
+        msg = (await gmailGet(access.accessToken, `/messages/${id}`, { format: "full" }, f)) as MessageReply;
+      } catch {
+        summary.errors += 1; // 記録しない：次の読み込みでもう一度
+        continue;
+      }
+      summary.read += 1;
+      const receivedAt = typeof msg.internalDate === "string" && /^\d+$/.test(msg.internalDate) ? new Date(Number(msg.internalDate)) : null;
+      const text = msg.payload ? extractMailText(msg.payload) : null;
+      let result: "draft" | "not_order" | "duplicate" | "error";
+      let draftId: number | null = null;
+      let detail: string;
+      if (!text) {
+        result = "not_order";
+        detail = "本文がない";
+      } else {
+        const d = await createDraftFromMail(null, text, { kind: "email", ref: `gmail:${id}` });
+        if (d.ok) {
+          result = "draft";
+          draftId = d.id;
+          detail = "下書きを作った";
+        } else if (d.existingDraftId || d.existingPurchaseId) {
+          result = "duplicate";
+          detail = d.message.slice(0, 200);
+        } else if (d.message.includes("対応しているショップ")) {
+          result = "not_order";
+          detail = "注文確認メールではない（対応していないショップ）";
+        } else {
+          result = "error";
+          detail = d.message.slice(0, 200);
+        }
+      }
+      if (result === "draft") summary.drafts += 1;
+      else if (result === "duplicate") summary.duplicate += 1;
+      else if (result === "not_order") summary.notOrder += 1;
+      else summary.errors += 1;
+      await withActor(actor, (c) =>
+        c.query(
+          `INSERT INTO core.gmail_messages (message_id, connection_id, received_at, result, draft_id, detail)
+           VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (message_id) DO NOTHING`,
+          [id, access.connectionId, receivedAt, result, draftId, detail],
+        ),
+      );
+    }
+
+    await withActor(actor, async (c) => {
+      await c.query(`UPDATE core.gmail_connections SET last_read_at = now(), last_error = NULL WHERE id = $1`, [access.connectionId]);
+      // 確定待ちの下書きがあれば ToDo（工場長）、なくなれば閉じる
+      const open = await c.query<{ n: number }>(`SELECT count(*)::int AS n FROM core.purchase_drafts WHERE status = 'open'`);
+      if (open.rows[0].n > 0) {
+        await notifyOnce(
+          c,
+          DRAFT_TODO,
+          "仕入れの下書きを確かめてください",
+          "注文確認メールから仕入れの下書きができています。仕入れ →「下書き」で、部品の型番を選んで確定してください：/purchases/drafts",
+          "factory_manager",
+        );
+      } else {
+        const t = await findOpenTask(c, "system", DRAFT_TODO);
+        if (t) await completeTask(c, { kind: "system" }, t.id, null, { auto: true });
+      }
+    });
+  } catch (e) {
+    const message = e instanceof Error ? e.message : "不明なエラー";
+    await finish(false, message);
+    return { ok: false, error: message };
+  }
+  await finish(true, null);
+  return { ok: true, summary };
+}
+
+export type GmailLogRow = { messageId: string; receivedAt: Date | null; result: string; draftId: number | null; detail: string | null; processedAt: Date };
+
+/** 最近読んだメールの結果（本文・件名は持っていない） */
+export async function listGmailLog(limit = 30): Promise<GmailLogRow[]> {
+  return query<GmailLogRow>(
+    `SELECT message_id AS "messageId", received_at AS "receivedAt", result, draft_id AS "draftId", detail, processed_at AS "processedAt"
+       FROM core.gmail_messages ORDER BY processed_at DESC LIMIT $1`,
+    [limit],
+  );
+}

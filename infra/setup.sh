@@ -54,7 +54,7 @@ PROJECT_NUMBER=$(gcloud projects describe "$PROJECT" --format='value(projectNumb
 say "使う機能（API）を有効にする（数分かかることがある）"
 gcloud services enable run.googleapis.com sqladmin.googleapis.com secretmanager.googleapis.com \
   cloudscheduler.googleapis.com artifactregistry.googleapis.com iam.googleapis.com iamcredentials.googleapis.com \
-  sts.googleapis.com compute.googleapis.com storage.googleapis.com storagetransfer.googleapis.com
+  sts.googleapis.com compute.googleapis.com storage.googleapis.com storagetransfer.googleapis.com gmail.googleapis.com
 ok "有効にしました"
 
 say "コンテナの置き場所（Artifact Registry）"
@@ -138,6 +138,9 @@ else
     ok "freee は飛ばしました（あとで setup.sh をもう一度動かせば聞かれます）"
   fi
 fi
+# Gmail（仕入れ用のアドレスの注文確認メールを読む）のトークンを暗号化する鍵。いつも作っておく（使うのは GMAIL_ENABLED のとき）
+secret_exists gmail-token-key || put_secret gmail-token-key "$(openssl rand -base64 32)"
+ok "gmail-token-key（Gmail のトークンを暗号化する鍵。自動で作った）"
 if [[ "$FREEE_READY" == true ]]; then
   secret_exists freee-token-key || put_secret freee-token-key "$(openssl rand -base64 32)"
   ok "freee-token-key（トークンを暗号化する鍵。自動で作った）"
@@ -256,7 +259,7 @@ else
 fi
 
 say "権限"
-RUN_SECRETS=(database-url google-client-id google-client-secret zb-job-secret)
+RUN_SECRETS=(database-url google-client-id google-client-secret zb-job-secret gmail-token-key)
 [[ "$ENV_NAME" == prod ]] && RUN_SECRETS+=(sp-api-client-id sp-api-client-secret sp-api-refresh-token)
 [[ "$FREEE_READY" == true ]] && RUN_SECRETS+=(freee-client-id freee-client-secret freee-token-key)
 for s in "${RUN_SECRETS[@]}"; do
@@ -356,6 +359,8 @@ make_job() { # 名前 スケジュール 呼ぶ先（/api/jobs/… のあと）
   fi
 }
 make_job daily-checks "13 7 * * *" "daily-checks"
+make_job gmail-purchases "*/10 * * * *" "gmail-purchases"
+ok "仕入れの注文確認メールを読む（Gmail）：10分ごと（Gmail につなぐまでは何もしない）"
 ok "毎日の見回り（在庫反映が遅れている仕入れの ToDo）：毎日 7:13"
 if [[ "$FREEE_READY" == true ]]; then
   make_job freee-keepalive "41 4 * * *" "freee-keepalive"
