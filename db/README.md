@@ -43,7 +43,8 @@ PostgreSQL 16 用の定義です。仕様書9章「主要データ」を表に�
 | `migrations/0034_import_purchases.sql` | 輸入の買い付けと代行業者への前払い。仕入先の種類「輸入代行」、前払い（`agent_prepayments`）、買い付け（`purchases.kind = 'import'`、支払いは前払い）、諸費用の種類（`cost_kind`）と書類の関税（`duty_amount`）。「原価を確定」（`cost_confirmed_at`）で輸入消費税以外の諸費用を振り分け、入荷済みの部品にも当て直す。確定後は明細を変えさせない |
 | `migrations/0035_freee_purchase_deals.sql` | freee への記帳。事業所ごとの勘定科目・税区分・部門の選択（`freee_settings`）と、送った取引（`freee_deals`。同じ元データから1つだけ、送っている途中・分からないも残す、登録したものは変えない）。0001 の使っていない `core.deals` は作り直す |
 | `migrations/0036_freee_amazon_deals.sql` | Amazon の入金を freee に記帳する。送った取引の元データに入金のまとまり（`amazon_settlement`）、選択に売上・手数料・広告費の科目と税区分、販売・マーケティングの部門、入金先の口座を足す |
-| `tests/schema_test.sql` | 動作確認（302項目）。最後に `ALL TESTS PASSED` と出れば成功 |
+| `migrations/0037_freee_import_deals.sql` | 前払いと輸入の買い付けを freee に記帳する。送った取引の元データに前払い（`agent_prepayment`。freee の取引（振替）として `freee_kind = 'transfer'`）、選択に輸入の科目・税区分・前払いの口座・振込元。freee に登録した前払いは変えさせない |
+| `tests/schema_test.sql` | 動作確認（305項目）。最後に `ALL TESTS PASSED` と出れば成功 |
 
 ## 本番・検証でのマイグレーション
 

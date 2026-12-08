@@ -19,6 +19,9 @@ export default function FreeeDealsPage() {
           <Link href="/finance/freee-deals/amazon" className="flex h-11 items-center rounded-md border border-blue-800 px-4 font-bold text-blue-800">
             Amazon の入金 →
           </Link>
+          <Link href="/finance/freee-deals/imports" className="flex h-11 items-center rounded-md border border-blue-800 px-4 font-bold text-blue-800">
+            前払いと輸入 →
+          </Link>
           <Link href="/finance" className="flex h-11 items-center rounded-md border border-blue-800 px-4 font-bold text-blue-800">
             ← 売上・入金
           </Link>

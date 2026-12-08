@@ -4,6 +4,15 @@ import { freeeGet, freeePost, type Fetch, type FreeeConfig } from "@/lib/freee/c
 import { getFreeeAccess, getFreeeConnection } from "@/lib/freee/connection";
 import { listSettlements } from "@/lib/amazon-finance";
 import { buildAmazonDeal, type AmazonDealDraft, type AmazonDealSettings } from "@/lib/freee/amazon-deal-calc";
+import {
+  buildImportDeal,
+  buildPrepaymentTransfer,
+  type ImportDealDraft,
+  type ImportDealSettings,
+  type ImportForDeal,
+  type TransferBody,
+  type TransferDraft,
+} from "@/lib/freee/import-deal-calc";
 import { buildPurchaseDeal, type DealBody, type DealDraft, type DealSettings, type PurchaseForDeal } from "@/lib/freee/purchase-deal-calc";
 
 // 国内の仕入れを freee の取引（支出）として登録する（仕様書 F8）。
@@ -22,7 +31,15 @@ export const AMAZON_KEYS = [
   "section_marketing",
   "amazon_deposit_walletable",
 ] as const;
-type Key = (typeof PURCHASE_KEYS)[number] | (typeof AMAZON_KEYS)[number];
+export const IMPORT_KEYS = [
+  "import_goods_account",
+  "import_goods_tax_code",
+  "import_vat_account",
+  "import_vat_tax_code",
+  "import_prepaid_wallet",
+  "prepay_from_bank",
+] as const;
+type Key = (typeof PURCHASE_KEYS)[number] | (typeof AMAZON_KEYS)[number] | (typeof IMPORT_KEYS)[number];
 
 export type SettingView = Record<Key, { value: number; label: string } | null>;
 
@@ -31,7 +48,7 @@ export async function getDealSettingView(companyId: number): Promise<SettingView
     `SELECT key, value, label FROM core.freee_settings WHERE company_id = $1`,
     [companyId],
   );
-  const out = Object.fromEntries([...PURCHASE_KEYS, ...AMAZON_KEYS].map((k) => [k, null])) as SettingView;
+  const out = Object.fromEntries([...PURCHASE_KEYS, ...AMAZON_KEYS, ...IMPORT_KEYS].map((k) => [k, null])) as SettingView;
   for (const r of rows) out[r.key] = { value: r.value, label: r.label };
   return out;
 }
@@ -42,7 +59,7 @@ function settingsOf(v: SettingView): DealSettings | null {
 }
 
 export type Option = { value: number; label: string };
-export type SettingOptions = { accountItems: Option[]; taxes: Option[]; sections: Option[]; banks: Option[] };
+export type SettingOptions = { accountItems: Option[]; taxes: Option[]; sections: Option[]; banks: Option[]; wallets: Option[] };
 
 const arr = (b: unknown, k: string): Record<string, unknown>[] => {
   const v = (b as Record<string, unknown>)?.[k];
@@ -76,6 +93,7 @@ export async function loadSettingOptions(config: FreeeConfig, actorId: number, f
         taxes: opt(arr(taxes, "taxes"), "code", ["name_ja", "name"]),
         sections: opt(arr(sections, "sections"), "id", ["name"]),
         banks: opt(arr(walletables, "walletables").filter((w) => w.type === "bank_account"), "id", ["name"]),
+        wallets: opt(arr(walletables, "walletables").filter((w) => w.type === "wallet"), "id", ["name"]),
       },
     };
   } catch (e) {
@@ -186,7 +204,7 @@ export async function listRegisteredDeals(limit = 30): Promise<RegisteredDeal[]>
     `SELECT d.id, p.id AS "purchaseId", s.name AS supplier, p.supplier_order_no AS "orderNo", d.issue_date AS "issueDate", d.amount, d.settled,
             d.freee_deal_id AS "freeeDealId", d.registered_at AS "registeredAt"
        FROM core.freee_deals d JOIN core.purchases p ON p.id = d.source_id JOIN core.suppliers s ON s.id = p.supplier_id
-      WHERE d.source_type = 'purchase' AND d.status = 'registered'
+      WHERE d.source_type = 'purchase' AND d.status = 'registered' AND p.kind = 'domestic'
       ORDER BY d.registered_at DESC LIMIT $1`,
     [limit],
   );
@@ -214,18 +232,21 @@ async function sendDeal(
   actorId: number,
   config: FreeeConfig,
   companyId: number,
-  sourceType: "purchase" | "amazon_settlement",
+  sourceType: "purchase" | "amazon_settlement" | "agent_prepayment",
   sourceId: number,
-  draft: { body: DealBody; amount: number; settled: boolean },
+  draft: { body: DealBody | TransferBody; amount: number; settled: boolean },
   f: Fetch = fetch,
 ): Promise<Result> {
+  // 取引（収入・支出）か、取引（振替）か
+  const kind = sourceType === "agent_prepayment" ? "transfer" : "deal";
+  const issueDate = "issue_date" in draft.body ? draft.body.issue_date : draft.body.date;
   let rowId: number;
   try {
     rowId = await withActor({ kind: "user", userId: actorId }, async (c) => {
       const r = await c.query<{ id: number }>(
-        `INSERT INTO core.freee_deals (source_type, source_id, company_id, status, issue_date, amount, settled, payload, created_by)
-         VALUES ($1, $2, $3, 'sending', $4, $5, $6, $7, $8) RETURNING id`,
-        [sourceType, sourceId, companyId, draft.body.issue_date, draft.amount, draft.settled, JSON.stringify(draft.body), actorId],
+        `INSERT INTO core.freee_deals (source_type, source_id, company_id, status, issue_date, amount, settled, payload, created_by, freee_kind)
+         VALUES ($1, $2, $3, 'sending', $4, $5, $6, $7, $8, $9) RETURNING id`,
+        [sourceType, sourceId, companyId, issueDate, draft.amount, draft.settled, JSON.stringify(draft.body), actorId, kind],
       );
       return r.rows[0].id;
     });
@@ -238,13 +259,16 @@ async function sendDeal(
     await withActor({ kind: "user", userId: actorId }, (c) => c.query(`DELETE FROM core.freee_deals WHERE id = $1 AND status = 'sending'`, [rowId]));
     return { ok: false, message: a.error };
   }
-  const r = await freeePost(a.access.accessToken, "/api/1/deals", draft.body, f);
+  const r = await freeePost(a.access.accessToken, kind === "transfer" ? "/api/1/transfers" : "/api/1/deals", draft.body, f);
   return withActor({ kind: "user", userId: actorId }, async (c) => {
     if (r.ok) {
-      const id = (r.body as { deal?: { id?: unknown } })?.deal?.id;
+      const id = (r.body as { deal?: { id?: unknown }; transfer?: { id?: unknown } })?.[kind]?.id;
       if (typeof id === "number" && Number.isSafeInteger(id) && id > 0) {
         await c.query(`UPDATE core.freee_deals SET status = 'registered', freee_deal_id = $2, registered_at = now(), error = NULL WHERE id = $1`, [rowId, id]);
-        return { ok: true, message: `freee に登録しました（取引 ${id}、${draft.settled ? "決済あり" : "未決済"}）。` };
+        return {
+          ok: true,
+          message: kind === "transfer" ? `freee に口座振替として登録しました（振替 ${id}）。` : `freee に登録しました（取引 ${id}、${draft.settled ? "決済あり" : "未決済"}）。`,
+        };
       }
       await c.query(`UPDATE core.freee_deals SET status = 'unknown', error = $2 WHERE id = $1`, [rowId, "freee の返事に取引の番号がありません"]);
       return { ok: false, message: "freee の返事に取引の番号がありません。freee で登録されたか確かめてください。" };
@@ -405,4 +429,141 @@ export async function registerAmazonDeal(actorId: number, config: FreeeConfig, s
   if (row.pending) return { ok: false, message: "このまとまりは送った記録があります。freee で確かめてから、片づけてください。" };
   if (row.draft.state !== "ready") return { ok: false, message: row.draft.reason };
   return sendDeal(actorId, config, conn.companyId, "amazon_settlement", settlementRowId, row.draft, f);
+}
+
+// ---------- 前払いと輸入の買い付け（作る順の10番目） ----------
+
+function importSettingsOf(v: SettingView): ImportDealSettings | null {
+  const need = [v.import_goods_account, v.import_goods_tax_code, v.import_vat_account, v.import_vat_tax_code, v.import_prepaid_wallet, v.prepay_from_bank, v.section_manufacturing];
+  if (need.some((x) => x === null)) return null;
+  return {
+    goodsAccount: v.import_goods_account!.value,
+    goodsTax: v.import_goods_tax_code!.value,
+    vatAccount: v.import_vat_account!.value,
+    vatTax: v.import_vat_tax_code!.value,
+    section: v.section_manufacturing!.value,
+    prepaidWallet: v.import_prepaid_wallet!.value,
+    fromBank: v.prepay_from_bank!.value,
+  };
+}
+
+export type ImportChoice = { goodsAccount: number; goodsTax: number; vatAccount: number; vatTax: number; prepaidWallet: number; fromBank: number };
+
+/** 輸入の科目・税区分・前払いの口座・振込元を選ぶ（部門は国内の仕入れと同じ「製造」） */
+export async function saveImportDealSettings(actorId: number, config: FreeeConfig, chosen: ImportChoice, f: Fetch = fetch): Promise<Result> {
+  const o = await loadSettingOptions(config, actorId, f);
+  if (!o.ok) return { ok: false, message: `freee の選択肢を読めませんでした：${o.error}` };
+  const pick = (list: Option[], v: number) => list.find((x) => x.value === v);
+  const rows = [
+    ["import_goods_account", pick(o.options.accountItems, chosen.goodsAccount)],
+    ["import_goods_tax_code", pick(o.options.taxes, chosen.goodsTax)],
+    ["import_vat_account", pick(o.options.accountItems, chosen.vatAccount)],
+    ["import_vat_tax_code", pick(o.options.taxes, chosen.vatTax)],
+    ["import_prepaid_wallet", pick(o.options.wallets, chosen.prepaidWallet)],
+    ["prepay_from_bank", pick(o.options.banks, chosen.fromBank)],
+  ] as const;
+  if (rows.some(([, x]) => !x)) return { ok: false, message: "勘定科目・税区分・口座を freee の選択肢から選んでください。" };
+  await withActor({ kind: "user", userId: actorId }, async (c) => {
+    for (const [key, opt] of rows) {
+      await c.query(
+        `INSERT INTO core.freee_settings (company_id, key, value, label) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (company_id, key) DO UPDATE SET value = EXCLUDED.value, label = EXCLUDED.label, updated_at = now()`,
+        [o.companyId, key, opt!.value, opt!.label],
+      );
+    }
+  });
+  return { ok: true, message: "保存しました。" };
+}
+
+export type ImportDealRow =
+  | { kind: "prepayment"; id: number; title: string; date: string; draft: TransferDraft; pending: DealRow["pending"] }
+  | { kind: "import"; id: number; title: string; date: string; draft: ImportDealDraft; pending: DealRow["pending"] };
+
+async function loadImports(): Promise<(ImportForDeal & { deal: DealRow["pending"] })[]> {
+  const rows = await query<Omit<ImportForDeal, "lines"> & { deal: DealRow["pending"] }>(
+    `SELECT p.id, s.name AS agent, p.supplier_order_no AS "orderNo", p.ordered_on AS "orderedOn", p.total_amount AS total,
+            p.cost_confirmed_at IS NOT NULL AS confirmed,
+            (SELECT json_build_object('id', d.id, 'status', d.status, 'error', d.error) FROM core.freee_deals d
+              WHERE d.source_type = 'purchase' AND d.source_id = p.id) AS deal
+       FROM core.purchases p JOIN core.suppliers s ON s.id = p.supplier_id
+      WHERE p.kind = 'import' AND p.status <> 'cancelled'
+        AND NOT EXISTS (SELECT 1 FROM core.freee_deals d WHERE d.source_type = 'purchase' AND d.source_id = p.id AND d.status = 'registered')
+      ORDER BY p.ordered_on, p.id`,
+  );
+  if (rows.length === 0) return [];
+  const lines = await query<{ purchaseId: number; description: string; qty: number; unitPrice: number; costKind: ImportForDeal["lines"][number]["costKind"] }>(
+    `SELECT purchase_id AS "purchaseId", description, qty, unit_price AS "unitPrice", cost_kind AS "costKind"
+       FROM core.purchase_lines WHERE purchase_id = ANY($1) ORDER BY part_model_id IS NULL, id`,
+    [rows.map((r) => r.id)],
+  );
+  return rows.map((r) => ({ ...r, lines: lines.filter((l) => l.purchaseId === r.id) }));
+}
+
+async function loadPrepayments() {
+  return query<{ id: number; agent: string; paidOn: string; amount: number; note: string | null; deal: DealRow["pending"] }>(
+    `SELECT a.id, s.name AS agent, a.paid_on AS "paidOn", a.amount, a.note,
+            (SELECT json_build_object('id', d.id, 'status', d.status, 'error', d.error) FROM core.freee_deals d
+              WHERE d.source_type = 'agent_prepayment' AND d.source_id = a.id) AS deal
+       FROM core.agent_prepayments a JOIN core.suppliers s ON s.id = a.supplier_id
+      WHERE NOT EXISTS (SELECT 1 FROM core.freee_deals d WHERE d.source_type = 'agent_prepayment' AND d.source_id = a.id AND d.status = 'registered')
+      ORDER BY a.paid_on, a.id`,
+  );
+}
+
+/** まだ freee に登録していない前払いと買い付け（古い順） */
+export async function listImportDeals(): Promise<{ companyId: number | null; settings: SettingView | null; rows: ImportDealRow[] }> {
+  const conn = await getFreeeConnection();
+  if (!conn) return { companyId: null, settings: null, rows: [] };
+  const view = await getDealSettingView(conn.companyId);
+  const settings = importSettingsOf(view);
+  const [prepays, imports] = await Promise.all([loadPrepayments(), loadImports()]);
+  const rows: ImportDealRow[] = [
+    ...prepays.map((p) => ({
+      kind: "prepayment" as const,
+      id: p.id,
+      title: `${p.agent} への前払い`,
+      date: p.paidOn,
+      draft: buildPrepaymentTransfer(p, conn.companyId, settings),
+      pending: p.deal,
+    })),
+    ...imports.map((p) => ({
+      kind: "import" as const,
+      id: p.id,
+      title: `${p.agent}${p.orderNo ? `（${p.orderNo}）` : ""} の買い付け`,
+      date: p.orderedOn,
+      draft: buildImportDeal(p, conn.companyId, settings),
+      pending: p.deal,
+    })),
+  ].sort((a, b) => (a.date === b.date ? (a.kind === "prepayment" ? -1 : 1) : a.date < b.date ? -1 : 1));
+  return { companyId: conn.companyId, settings: view, rows };
+}
+
+/** 前払いか買い付けを1件 freee に登録する。下書きは DB から作り直し、登録できる状態のときだけ送る */
+export async function registerImportDeal(actorId: number, config: FreeeConfig, kind: "prepayment" | "import", id: number, f: Fetch = fetch): Promise<Result> {
+  const conn = await getFreeeConnection();
+  if (!conn || conn.status !== "active") return { ok: false, message: "freee につながっていません（設定の「freee との接続」から）。" };
+  const { rows } = await listImportDeals();
+  const row = rows.find((r) => r.kind === kind && r.id === id);
+  if (!row) return { ok: false, message: "それは、もう登録したか、ありません。" };
+  if (row.pending) return { ok: false, message: "送った記録があります。freee で確かめてから、片づけてください。" };
+  if (row.draft.state !== "ready") return { ok: false, message: row.draft.reason };
+  return sendDeal(actorId, config, conn.companyId, kind === "prepayment" ? "agent_prepayment" : "purchase", id, row.draft, f);
+}
+
+export type RegisteredImportDeal = { id: number; title: string; issueDate: string; amount: number; kind: "deal" | "transfer"; freeeDealId: number; registeredAt: Date };
+
+export async function listRegisteredImportDeals(limit = 30): Promise<RegisteredImportDeal[]> {
+  return query<RegisteredImportDeal>(
+    `SELECT d.id, d.issue_date AS "issueDate", d.amount, d.freee_kind AS kind, d.freee_deal_id AS "freeeDealId", d.registered_at AS "registeredAt",
+            CASE WHEN d.source_type = 'agent_prepayment'
+                 THEN (SELECT s.name || ' への前払い' FROM core.agent_prepayments a JOIN core.suppliers s ON s.id = a.supplier_id WHERE a.id = d.source_id)
+                 ELSE (SELECT s.name || coalesce('（' || p.supplier_order_no || '）', '') || ' の買い付け'
+                         FROM core.purchases p JOIN core.suppliers s ON s.id = p.supplier_id WHERE p.id = d.source_id) END AS title
+       FROM core.freee_deals d
+      WHERE d.status = 'registered'
+        AND (d.source_type = 'agent_prepayment'
+             OR (d.source_type = 'purchase' AND EXISTS (SELECT 1 FROM core.purchases p WHERE p.id = d.source_id AND p.kind = 'import')))
+      ORDER BY d.registered_at DESC LIMIT $1`,
+    [limit],
+  );
 }
