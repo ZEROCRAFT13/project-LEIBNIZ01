@@ -22,7 +22,7 @@ export async function readGmailNowAction(_prev: GmailState, formData: FormData):
   const s = r.summary;
   return {
     ok: true,
-    message: `最近${days}日のメール ${s.listed}通のうち、新しく ${s.read}通を読みました：下書き ${s.drafts}件、もうある ${s.duplicate}件、注文のメールではない ${s.notOrder}件${s.errors ? `、読めなかった ${s.errors}件` : ""}。`,
+    message: `最近${days}日のメール ${s.listed}通のうち、新しく ${s.read}通を読みました：下書き ${s.drafts}件、発送・配達の知らせ ${s.shipping}件、もうある ${s.duplicate}件、注文のメールではない ${s.notOrder}件${s.errors ? `、読めなかった ${s.errors}件` : ""}。`,
     at: Date.now(),
   };
 }

@@ -20,7 +20,8 @@ export async function createDraftAction(_prev: DraftFormState, formData: FormDat
   const viewer = await requirePurchaser("/purchases/drafts");
   const r = await createDraftFromMail(viewer.user.id, String(formData.get("mail") ?? ""));
   if (!r.ok) return { ...r, at: Date.now() };
-  redirect(`/purchases/drafts/${r.id}`);
+  // 1通に注文が2つ以上あったときは、下書きの一覧へ
+  redirect(r.ids.length > 1 ? "/purchases/drafts" : `/purchases/drafts/${r.id}`);
 }
 
 /** 下書きを確かめて、仕入れとして確定する */

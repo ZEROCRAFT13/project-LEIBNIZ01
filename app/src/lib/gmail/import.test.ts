@@ -52,11 +52,11 @@ describe("Gmail から仕入れの下書き", () => {
   it("注文確認メールは下書きに、ほかのメールは「注文のメールではない」、同じ注文は「もうある」。本文は残さない", async () => {
     failMessage = "18c0000000000003";
     const r = await importPurchaseMails(config, { kind: "system" }, "scheduled", 3, fakeGoogle);
-    expect(r).toEqual({ ok: true, summary: { listed: 3, read: 2, drafts: 1, notOrder: 1, duplicate: 0, errors: 1 } });
+    expect(r).toEqual({ ok: true, summary: { listed: 3, read: 2, drafts: 1, shipping: 0, notOrder: 1, duplicate: 0, errors: 1 } });
     failMessage = "";
     const r2 = await importPurchaseMails(config, { kind: "system" }, "scheduled", 3, fakeGoogle);
-    expect(r2).toEqual({ ok: true, summary: { listed: 3, read: 1, drafts: 0, notOrder: 0, duplicate: 1, errors: 0 } }); // 読んだものは読まない
-    const log = await listGmailLog();
+    expect(r2).toEqual({ ok: true, summary: { listed: 3, read: 1, drafts: 0, shipping: 0, notOrder: 0, duplicate: 1, errors: 0 } }); // 読んだものは読まない
+    const log = (await listGmailLog()).filter((l) => l.messageId in mails);
     expect(log.map((l) => l.result).sort()).toEqual(["draft", "duplicate", "not_order"]);
     expect(JSON.stringify(log)).not.toContain("メールマガジン");
     const [d] = await query<{ source: string; source_ref: string; created_by: number | null }>(
