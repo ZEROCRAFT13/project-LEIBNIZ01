@@ -5,8 +5,10 @@ import { query, withActor } from "@/lib/db";
 import {
   allocateExtras,
   CARRIERS,
+  CLOSE_REASONS,
   OPEN_GOODS_STATUSES,
   paidAtOrder,
+  parseCloseQty,
   parsePaidOn,
   isTrackingNo,
   normalizeBoxLocation,
@@ -127,7 +129,7 @@ export async function listPurchases(limit = 100): Promise<PurchaseRow[]> {
             p.total_amount AS total, p.status, p.paid_on AS "paidOn",
             (SELECT count(*) FROM core.part_items i JOIN core.purchase_lines l ON l.id = i.purchase_line_id
               WHERE l.purchase_id = p.id)::int AS received,
-            (SELECT coalesce(sum(l.qty), 0) FROM core.purchase_lines l
+            (SELECT coalesce(sum(l.qty - l.closed_qty), 0) FROM core.purchase_lines l
               WHERE l.purchase_id = p.id AND l.part_model_id IS NOT NULL)::int AS expected
        FROM core.purchases p JOIN core.suppliers s ON s.id = p.supplier_id
       ORDER BY p.status = ANY($2) DESC, p.ordered_on DESC, p.id DESC
@@ -152,6 +154,9 @@ export type PurchaseLineView = {
   unitTax: number;
   /** この行に振り分けた送料など（税抜）。部品以外の行は 0 */
   alloc: number;
+  /** 届かないと決めて閉じた数と理由（欠品・キャンセル） */
+  closedQty: number;
+  closedReason: string | null;
   model: (PartModelOption & { janCode: string | null }) | null;
   items: ReceivedItem[];
 };
@@ -194,6 +199,7 @@ export async function getPurchase(id: number): Promise<PurchaseView | null> {
 
   const lines = await query<Omit<PurchaseLineView, "model" | "items"> & { model: PurchaseLineView["model"] }>(
     `SELECT l.id, l.description, l.qty, l.unit_price AS "unitPrice", l.unit_tax AS "unitTax", l.alloc_excl_tax AS alloc,
+            l.closed_qty AS "closedQty", l.closed_reason AS "closedReason",
             CASE WHEN m.id IS NULL THEN NULL ELSE json_build_object(
               'id', m.id, 'category', m.category, 'maker', m.maker, 'modelNo', m.model_no, 'name', m.name,
               'serialRequired', m.serial_required, 'keepBox', m.keep_box, 'janCode', m.jan_code) END AS model
@@ -493,4 +499,31 @@ export async function markUnpaid(actorId: number, purchaseId: number): Promise<S
   );
   if (r.rowCount !== 1) return { ok: false, message: "未払いに戻せません（明細と照合したものは照合の画面で外してください）。" };
   return { ok: true, message: "未払いに戻しました。" };
+}
+
+/** 届かなかった分（欠品・キャンセル）を明細ごとに閉じる。数を 0 にすると戻す（仕様書 F3） */
+export async function closeLine(actorId: number, lineId: number, rawQty: string, reason: string): Promise<ShipmentResult> {
+  return withActor({ kind: "user", userId: actorId }, async (client) => {
+    const l = await client.query<{ qty: number; closed_qty: number; part_model_id: number | null; status: string; received: number }>(
+      `SELECT l.qty, l.closed_qty, l.part_model_id, p.status,
+              (SELECT count(*) FROM core.part_items i WHERE i.purchase_line_id = l.id)::int AS received
+         FROM core.purchase_lines l JOIN core.purchases p ON p.id = l.purchase_id
+        WHERE l.id = $1 FOR UPDATE OF l`,
+      [lineId],
+    );
+    const line = l.rows[0];
+    if (!line || line.part_model_id === null) return { ok: false, message: "その明細はありません。" };
+    if (line.status === "cancelled") return { ok: false, message: "取り消した仕入れは変えられません。" };
+    const n = parseCloseQty(rawQty, line.qty, line.received);
+    if (!n.ok) return n;
+    if (n.value > 0 && !CLOSE_REASONS.some((r) => r === reason)) return { ok: false, message: "理由（欠品かキャンセル）を選んでください。" };
+    if (n.value === line.closed_qty && n.value === 0) return { ok: false, message: "閉じている分はありません。" };
+    await client.query(
+      `UPDATE core.purchase_lines
+          SET closed_qty = $2, closed_reason = CASE WHEN $2 > 0 THEN $3 END, closed_at = CASE WHEN $2 > 0 THEN now() END
+        WHERE id = $1`,
+      [lineId, n.value, reason],
+    );
+    return { ok: true, message: n.value === 0 ? "届かない分の記録を戻しました。" : `${n.value}個を届かない分として閉じました。` };
+  });
 }

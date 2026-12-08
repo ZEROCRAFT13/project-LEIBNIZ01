@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { ReceiveLine } from "@/components/purchases/receive-line";
+import { CloseLine } from "@/components/purchases/close-line";
 import { ShipmentPanel } from "@/components/purchases/shipment-panel";
 import { StatusPanel } from "@/components/purchases/status-panel";
 import { UploadBox } from "@/components/documents/upload-box";
@@ -44,7 +45,7 @@ async function Purchase({
   const open = purchase.status !== "cancelled";
   const documents = await documentsForPurchase(purchase.id);
   const arrivedShipment = purchase.shipments.find((s) => String(s.id) === arrived);
-  const firstOpen = purchase.lines.find((l) => l.model && l.items.length < l.qty && l.model.serialRequired);
+  const firstOpen = purchase.lines.find((l) => l.model && l.items.length < l.qty - l.closedQty && l.model.serialRequired);
 
   return (
     <>
@@ -168,14 +169,15 @@ function LineCard({
   }
 
   const received = line.items.length;
-  const done = received >= line.qty;
+  const expected = line.qty - line.closedQty; // 届かない分を閉じたら、その分は待たない
+  const done = received >= expected;
   return (
     <Card
       title={line.model.name}
       aside={
         <span className={`font-mono font-bold ${done ? "text-green-800" : "text-stone-900"}`}>
           {done ? "✓ " : ""}
-          {received} / {line.qty} 個
+          {received} / {expected} 個{line.closedQty > 0 ? `（注文 ${line.qty}）` : ""}
         </span>
       }
     >
@@ -198,12 +200,22 @@ function LineCard({
             lineId={line.id}
             serialRequired={line.model.serialRequired}
             keepBox={line.model.keepBox}
-            remaining={line.qty - received}
+            remaining={expected - received}
             items={line.items}
             autoFocus={autoFocus}
           />
         ) : (
           <p className="text-sm text-stone-600">取り消した仕入れなので、入荷できません。</p>
+        )}
+        {open && (line.closedQty > 0 || received < line.qty) && (
+          <CloseLine
+            purchaseId={purchaseId}
+            lineId={line.id}
+            qty={line.qty}
+            received={received}
+            closedQty={line.closedQty}
+            closedReason={line.closedReason}
+          />
         )}
       </div>
     </Card>
@@ -213,7 +225,7 @@ function LineCard({
 /** 送料などの振り分けと、部品1個の原価（税抜）。1円の余りがある行は、先に入荷した部品が1円高い */
 function AllocNote({ line }: { line: PurchaseLineView }) {
   const excl = line.unitPrice - line.unitTax;
-  const u = perUnitAlloc(line.alloc, line.qty);
+  const u = perUnitAlloc(line.alloc, Math.max(line.qty - line.closedQty, 1)); // 届いた分だけで分ける
   const cost = u.highCount > 0 ? `${yen(excl + u.low)}〜${yen(excl + u.high)}` : yen(excl + u.low);
   return (
     <span className="font-mono" title="送料・手数料（税抜）を、部品の行に税抜の金額で振り分けた額">

@@ -7,6 +7,7 @@ import {
   normalizeBoxLocation,
   normalizeTracking,
   paidAtOrder,
+  parseCloseQty,
   parsePaidOn,
   parsePurchaseInput,
   perUnitAlloc,
@@ -236,5 +237,15 @@ describe("仕入れの支払い", () => {
     expect(parsePaidOn("2026-11-02", "2026-10-01", "2026-11-01")).toMatchObject({ ok: false });
     expect(parsePaidOn("2026-09-30", "2026-10-01", "2026-11-01")).toMatchObject({ ok: false });
     expect(parsePaidOn("2026-02-30", "2026-01-01", "2026-11-01")).toMatchObject({ ok: false });
+  });
+});
+
+describe("届かない数", () => {
+  it("0 から、まだ入荷していない数まで。全角も読む", () => {
+    expect(parseCloseQty("2", 3, 1)).toEqual({ ok: true, value: 2 });
+    expect(parseCloseQty("０", 3, 1)).toEqual({ ok: true, value: 0 });
+    expect(parseCloseQty("3", 3, 1)).toMatchObject({ ok: false });
+    expect(parseCloseQty("1.5", 3, 0)).toMatchObject({ ok: false });
+    expect(parseCloseQty("", 3, 0)).toMatchObject({ ok: false });
   });
 });

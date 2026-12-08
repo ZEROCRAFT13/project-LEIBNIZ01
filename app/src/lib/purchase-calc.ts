@@ -13,6 +13,21 @@ export function paidAtOrder(method: string): boolean {
 export const GOODS_STATUSES = ["ordered", "in_transit", "arrived", "partially_received", "received", "cancelled"] as const;
 export const OPEN_GOODS_STATUSES: readonly string[] = ["ordered", "in_transit", "arrived", "partially_received"];
 
+/** 注文からこの日数を過ぎても在庫反映済みにならない仕入れは ToDo で知らせる（仕様書 F3。最初は10日） */
+export const PURCHASE_OVERDUE_DAYS = 10;
+
+export const CLOSE_REASONS = ["shortage", "cancelled"] as const;
+export type CloseReason = (typeof CLOSE_REASONS)[number];
+
+/** 届かない数（閉じる数）：0 から「まだ入荷していない数」まで。0 は閉じたのを戻す */
+export function parseCloseQty(raw: string, qty: number, received: number): { ok: true; value: number } | { ok: false; message: string } {
+  const v = raw.normalize("NFKC").trim();
+  if (!/^\d{1,6}$/.test(v)) return { ok: false, message: "届かない数を0以上の整数で入れてください。" };
+  const n = Number(v);
+  if (received + n > qty) return { ok: false, message: `届かない数は ${qty - received}個 までです（仕入れ ${qty}個、入荷済み ${received}個）。` };
+  return { ok: true, value: n };
+}
+
 /** 支払い済みにする日：空なら今日。未来・おかしな日付・注文日より前は断る */
 export function parsePaidOn(raw: string, orderedOn: string, today: string): { ok: true; value: string } | { ok: false; message: string } {
   const v = raw.normalize("NFKC").trim() || today;
