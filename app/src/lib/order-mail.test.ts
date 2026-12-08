@@ -1,9 +1,14 @@
 // 注文確認メールの読み取り（金額の検算もふくむ。お金の計算なのでテストする: ルール10）
 import { describe, expect, it } from "vitest";
-import { amazonMail, dosparaMail, joshinMail } from "@/test/mail-fixtures";
-import { itemKey, parseOrderMail, splitLineTotal } from "./order-mail";
+import { amazonMail, amazonTwoOrdersMail, dosparaMail, joshinMail } from "@/test/mail-fixtures";
+import { itemKey, parseOrderMail, parseOrderMails, splitLineTotal } from "./order-mail";
 
 describe("ドスパラの「ご注文確定のお知らせ」", () => {
+  it("「ご注文を承りました」の【ご注文日】も注文日として読む。税込金額が読めなければ「お支払金額」を使う", () => {
+    const text = dosparaMail({ total: 88900 }).replace("【受注日】", "【ご注文日】").replace(/税込金額[^\n]*/, "お支払金額：88,900円");
+    expect(parseOrderMail(text)).toMatchObject({ orderedOn: "2026-10-30", total: 88900 });
+  });
+
   it("注文番号・注文日・支払い方法・明細・合計を読み取る", () => {
     const r = parseOrderMail(dosparaMail({}));
     expect(r).toEqual({
@@ -196,6 +201,19 @@ describe("Amazon.co.jp の「注文済み」", () => {
     const r = parseOrderMail(amazonMail({}));
     expect(r?.lines).toHaveLength(2);
     expect(JSON.stringify(r)).not.toContain("見本");
+  });
+
+  it("1通に注文が2つあれば、注文ごとに分ける（同じ注文番号のところはまとめ、合計も注文ごと）", () => {
+    const r = parseOrderMails(amazonTwoOrdersMail());
+    expect(r.map((o) => ({ no: o.orderNo, total: o.total, qty: o.lines.map((l) => l.qty) }))).toEqual([
+      { no: "249-0000201-0000201", total: 51282, qty: [12, 3] },
+      { no: "249-0000202-0000202", total: 14424, qty: [24] },
+    ]);
+    for (const o of r) {
+      expect(o.orderedOn).toBe("2026-11-27");
+      expect(o.issues).toContain("このメールには注文が2つ入っていたので、注文ごとに下書きを分けました。");
+      expect(o.issues.filter((i) => i.includes("合いません"))).toEqual([]);
+    }
   });
 });
 

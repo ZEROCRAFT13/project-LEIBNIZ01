@@ -2,6 +2,7 @@ import "server-only";
 import { DatabaseError, type PoolClient } from "pg";
 import { normalizeCode } from "@/lib/codes";
 import { query, withActor } from "@/lib/db";
+import { applyWaitingMailEvents } from "@/lib/purchase-mail-events";
 import {
   allocateExtras,
   CARRIERS,
@@ -86,6 +87,8 @@ export async function insertPurchase(client: PoolClient, input: PurchaseInput): 
       [purchaseId, line.partModelId, description, line.qty, line.unitPrice, splitTax10(line.unitPrice).tax, allocs[i]],
     );
   }
+  // 仕入れより先に届いていた発送・配達のメールの知らせがあれば反映する（輸送中・到着済みになる）
+  if (input.orderNo) await applyWaitingMailEvents(client, input.orderNo);
   return purchaseId;
 }
 

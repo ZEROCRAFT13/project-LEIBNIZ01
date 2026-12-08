@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getPool, query } from "@/lib/db";
 import { getPurchase } from "@/lib/purchasing";
-import { amazonMail, dosparaMail, joshinMail } from "@/test/mail-fixtures";
+import { amazonMail, amazonTwoOrdersMail, dosparaMail, joshinMail } from "@/test/mail-fixtures";
 import { confirmDraft, createDraftFromMail, discardDraft, getDraft, listOpenDrafts } from "./purchase-drafts";
 
 let owner: number;
@@ -192,5 +192,23 @@ describe("Joshin と Amazon のメール", () => {
       [3, 12980],
     ]);
     expect(p?.total).toBe(82900);
+  });
+
+  it("1通に注文が2つあれば、下書きを注文ごとに2つ作る。もう一度読んでも増えない", async () => {
+    const r = await createDraftFromMail(null, amazonTwoOrdersMail(), { kind: "email", ref: "gmail:18c00000000002a1" });
+    if (!r.ok) throw new Error(r.message);
+    expect(r.ids).toHaveLength(2);
+    const rows = await query<{ no: string; ref: string; total: number }>(
+      `SELECT supplier_order_no AS no, source_ref AS ref, total_amount AS total FROM core.purchase_drafts WHERE id = ANY($1) ORDER BY id`,
+      [r.ids],
+    );
+    expect(rows).toEqual([
+      { no: "249-0000201-0000201", ref: "gmail:18c00000000002a1", total: 51282 },
+      { no: "249-0000202-0000202", ref: "gmail:18c00000000002a1#2", total: 14424 },
+    ]);
+    expect(await createDraftFromMail(null, amazonTwoOrdersMail(), { kind: "email", ref: "gmail:18c00000000002a2" })).toMatchObject({
+      ok: false,
+      message: "この注文の下書きは、もうあります。",
+    });
   });
 });

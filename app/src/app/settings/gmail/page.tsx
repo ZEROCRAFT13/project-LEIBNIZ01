@@ -9,6 +9,8 @@ import { gmailConfigFromEnv, gmailRedirectUri } from "@/lib/gmail/client";
 import { getGmailConnection } from "@/lib/gmail/connection";
 import { listGmailLog } from "@/lib/gmail/import";
 import { SUPPORTED_SHOPS } from "@/lib/order-mail";
+import { listMailEvents, MAIL_EVENT_WAIT_DAYS } from "@/lib/purchase-mail-events";
+import { DELIVERED_MAIL_SHOPS, SHIPPING_MAIL_SHOPS } from "@/lib/shipping-mail";
 
 export const metadata: Metadata = { title: "Gmail（仕入れのメール） | ZERO-BIT" };
 
@@ -21,8 +23,24 @@ const ERRORS: Record<string, string> = {
   failed: "Gmail につなげませんでした。少し待ってからもう一度押してください。",
 };
 
+const CARRIER: Record<string, string> = {
+  yamato: "ヤマト",
+  sagawa: "佐川",
+  japanpost: "日本郵便",
+  seino: "西濃",
+  amazon: "Amazon",
+  other: "その他",
+};
+
+const EVENT_STATUS: Record<string, { label: string; tone: "green" | "gray" | "amber" | "red" }> = {
+  waiting: { label: "仕入れの確定待ち", tone: "amber" },
+  applied: { label: "反映した", tone: "green" },
+  skipped: { label: "反映しなかった", tone: "red" },
+};
+
 const RESULT: Record<string, { label: string; tone: "green" | "gray" | "amber" | "red" }> = {
   draft: { label: "下書きを作った", tone: "green" },
+  shipping: { label: "発送・配達の知らせ", tone: "green" },
   not_order: { label: "注文のメールではない", tone: "gray" },
   duplicate: { label: "もうある", tone: "amber" },
   error: { label: "読めない", tone: "red" },
@@ -45,7 +63,7 @@ export default function GmailPage({ searchParams }: PageProps<"/settings/gmail">
 async function Gmail({ searchParams }: { searchParams: PageProps<"/settings/gmail">["searchParams"] }) {
   const [, q] = await Promise.all([requirePurchaser("/settings/gmail"), searchParams]);
   const config = gmailConfigFromEnv();
-  const [conn, log] = await Promise.all([getGmailConnection(), listGmailLog()]);
+  const [conn, log, events] = await Promise.all([getGmailConnection(), listGmailLog(), listMailEvents()]);
   const error = typeof q.error === "string" ? ERRORS[q.error] : undefined;
 
   return (
@@ -64,6 +82,9 @@ async function Gmail({ searchParams }: { searchParams: PageProps<"/settings/gmai
           )}
           <p className="text-sm text-stone-700">
             仕入れ用のアドレスに届いた注文確認メール（{SUPPORTED_SHOPS.join("・")}）を10分ごとに読み、仕入れの下書きを作ります。Gmail は読むだけで、送ったり消したりはしません。メールの本文は保存しません（宛名・住所が入るため）。下書きは、仕入れ →「下書き」で確かめて確定してください。
+          </p>
+          <p className="text-sm text-stone-700">
+            発送のお知らせ（{SHIPPING_MAIL_SHOPS.join("・")}）からは注文番号と追跡番号を読み、その仕入れを「輸送中」にします。配達済みのメール（{DELIVERED_MAIL_SHOPS.join("・")}）からは、その仕入れを「到着済み」にします。仕入れがまだ下書きのときは、確定したときに反映します（{MAIL_EVENT_WAIT_DAYS}日まで待ちます）。
           </p>
           {conn ? (
             <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-sm">
@@ -102,6 +123,31 @@ async function Gmail({ searchParams }: { searchParams: PageProps<"/settings/gmai
           {conn?.status === "active" && <ReadGmailButtons />}
           {conn && <DisconnectGmailButton />}
         </div>
+      </Card>
+
+      <Card title="発送・配達の知らせ" aside="新しい順、30件">
+        {events.length === 0 ? (
+          <p className="px-5 py-4 text-sm text-stone-600">まだありません。</p>
+        ) : (
+          <ul>
+            {events.map((e) => (
+              <li key={e.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-stone-100 px-5 py-2 text-sm last:border-0">
+                <span className="text-stone-600">{ymdHm(e.occurredAt)}</span>
+                <span>
+                  {e.supplierName} {e.orderNo}
+                </span>
+                <span>{e.event === "shipped" ? `発送 ${CARRIER[e.carrier ?? "other"] ?? e.carrier} ${e.trackingNo}` : "配達済み"}</span>
+                <Tag tone={EVENT_STATUS[e.status].tone}>{EVENT_STATUS[e.status].label}</Tag>
+                {e.purchaseId && (
+                  <Link href={`/purchases/${e.purchaseId}`} className="text-blue-800 underline">
+                    仕入れ #{e.purchaseId}
+                  </Link>
+                )}
+                {e.note && <span className="text-stone-600">{e.note}</span>}
+              </li>
+            ))}
+          </ul>
+        )}
       </Card>
 
       <Card title="最近読んだメール" aside="新しい順、30件（本文・件名は持っていません）">

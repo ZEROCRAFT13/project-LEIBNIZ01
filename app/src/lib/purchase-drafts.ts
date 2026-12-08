@@ -1,7 +1,7 @@
 import "server-only";
 import { DatabaseError } from "pg";
 import { query, withActor } from "@/lib/db";
-import { SUPPORTED_SHOPS, itemKey, parseOrderMail, splitLineTotal, type ParsedLine } from "@/lib/order-mail";
+import { SUPPORTED_SHOPS, itemKey, parseOrderMails, splitLineTotal, type ParsedLine, type ParsedOrder } from "@/lib/order-mail";
 import { PAYMENT_METHODS, splitTax10, type LineInput, type PaymentMethod } from "@/lib/purchase-calc";
 import { PurchaseError, duplicatePurchaseError, insertPurchase } from "@/lib/purchasing";
 
@@ -12,7 +12,8 @@ import { PurchaseError, duplicatePurchaseError, insertPurchase } from "@/lib/pur
 export type DraftLine = ParsedLine & { itemKey: string };
 
 export type DraftResult =
-  | { ok: true; id: number }
+  /** ids：作った下書き（1通に注文が2つ以上あれば2つ以上。id は最初のもの） */
+  | { ok: true; id: number; ids: number[] }
   | { ok: false; message: string; existingDraftId?: number; existingPurchaseId?: number };
 
 /** 注文確認メールの本文から下書きを作る（貼り付け、または Gmail から自動で） */
@@ -23,14 +24,32 @@ export async function createDraftFromMail(
 ): Promise<DraftResult> {
   if (text.trim() === "") return { ok: false, message: "メールの本文を貼り付けてください。" };
   if (text.length > 200_000) return { ok: false, message: "本文が長すぎます。注文の部分だけを貼り付けてください。" };
-  const parsed = parseOrderMail(text);
-  if (!parsed) {
+  const orders = parseOrderMails(text);
+  if (orders.length === 0) {
     return {
       ok: false,
       message: `対応しているショップの注文確認メールではないようです（今の対応：${SUPPORTED_SHOPS.join("・")}）。`,
     };
   }
+  // 1通に注文が2つ以上あれば注文ごとに下書きを作る。もうある注文は飛ばす
+  const ids: number[] = [];
+  let firstFailure: Extract<DraftResult, { ok: false }> | null = null;
+  for (const [i, parsed] of orders.entries()) {
+    const ref = source.kind === "email" ? (i === 0 ? source.ref : `${source.ref}#${i + 1}`) : null;
+    const r = await createOne(actorId, parsed, source.kind, ref);
+    if (r.ok) ids.push(r.id);
+    else firstFailure ??= r;
+  }
+  if (ids.length > 0) return { ok: true, id: ids[0], ids };
+  return firstFailure!;
+}
 
+async function createOne(
+  actorId: number | null,
+  parsed: ParsedOrder,
+  sourceKind: "paste" | "email",
+  sourceRef: string | null,
+): Promise<{ ok: true; id: number } | Extract<DraftResult, { ok: false }>> {
   const [supplier] = await query<{ id: number }>(`SELECT id FROM core.suppliers WHERE name = $1`, [parsed.supplierName]);
   const issues = [...parsed.issues];
   if (!supplier) issues.push(`仕入先「${parsed.supplierName}」が登録されていません。確定の前に仕入先を選んでください。`);
@@ -54,8 +73,8 @@ export async function createDraftFromMail(
                                            payment_method, total_amount, tax_amount, lines, issues, created_by)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
         [
-          source.kind,
-          source.kind === "email" ? source.ref : null,
+          sourceKind,
+          sourceRef,
           parsed.parser,
           supplier?.id ?? null,
           parsed.orderNo,
@@ -76,7 +95,7 @@ export async function createDraftFromMail(
       const [d] = await query<{ id: number }>(
         `SELECT id FROM core.purchase_drafts
           WHERE status <> 'discarded' AND ((parser = $1 AND supplier_order_no = $2) OR source_ref = $3)`,
-        [parsed.parser, parsed.orderNo, source.kind === "email" ? source.ref : null],
+        [parsed.parser, parsed.orderNo, sourceRef],
       );
       return { ok: false, message: "この注文の下書きは、もうあります。", existingDraftId: d?.id };
     }

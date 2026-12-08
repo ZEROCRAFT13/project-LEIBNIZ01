@@ -64,9 +64,9 @@ function check(order: ParsedOrder): ParsedOrder {
 }
 
 // ---------------------------------------------------------------------
-// ドスパラ（「ドスパラWEBサイトより -ご注文確定のお知らせ-」）
+// ドスパラ（「ドスパラWEBサイトより -ご注文確定のお知らせ-」「ご注文を承りました」）
 //   【ご注文番号】 EC0000000000
-//   【受注日】 2026/10/30
+//   【受注日】 2026/10/30     ← 「承りました」では【ご注文日】
 //   【お支払方法】 ○○カード 1回
 //   【ご注文明細】
 //   1 商品名
@@ -77,7 +77,7 @@ function parseDospara(text: string): ParsedOrder | null {
   if (!/ドスパラ|dospara/i.test(text) || !/【ご注文番号】/.test(text)) return null;
 
   const orderNo = text.match(/【ご注文番号】\s*([A-Z0-9-]{5,30})/)?.[1] ?? null;
-  const d = text.match(/【受注日】\s*(\d{4})\/(\d{1,2})\/(\d{1,2})/);
+  const d = text.match(/【(?:受注日|ご注文日)】\s*(\d{4})\/(\d{1,2})\/(\d{1,2})/);
   const orderedOn = d ? `${d[1]}-${d[2].padStart(2, "0")}-${d[3].padStart(2, "0")}` : null;
   const payment = text.match(/【お支払方法】\s*([^\n]*)/)?.[1] ?? "";
 
@@ -118,6 +118,8 @@ function parseDospara(text: string): ParsedOrder | null {
   }
   // 税込金額。印刷やコピーで行が崩れて金額が前後の行に移ることがあるので、そのときは隣の行も見る
   let t = text.match(/税込金額[^\d\n]{0,20}([\d,]+)\s*円/);
+  // 「ご注文を承りました」には「お支払金額」「ご注文金額」もある
+  t ??= text.match(/(?:お支払金額|ご注文金額)\s*:?\s*([\d,]+)\s*円/);
   if (!t) {
     const at = rows.findIndex((r) => r.startsWith("税込金額"));
     for (const r of at >= 0 ? [rows[at - 1], rows[at + 1]] : []) {
@@ -240,16 +242,14 @@ function parseJoshin(text: string): ParsedOrder | null {
 //   数量: 5
 //   ¥33,657          ← 1個あたりの単価
 //   合計 ¥237,879
+// 1通に注文が2つ以上入っていることがある（注文番号ごとに明細と「合計」がある）。そのときは注文ごとに分ける。
+// 同じ注文番号がお届け日ごとに何度も出てくるので、同じ番号のところはまとめる。
 // 商品名が途中までなので、似た商品を取りちがえないよう、確定のときに型番を確かめてもらう。
 // 注文日は本文にないので、Gmail の受信日（あれば）を使う。
 // ---------------------------------------------------------------------
-function parseAmazon(text: string): ParsedOrder | null {
-  if (!/amazon\.co\.jp/i.test(text) || !/注文番号/.test(text)) return null;
+const AMAZON_ORDER_NO = /注文番号\s*[:#]?\s*(\d{3}-\d{7}-\d{7})/g;
 
-  const orderNo = text.match(/注文番号\s*[:#]?\s*(\d{3}-\d{7}-\d{7})/)?.[1] ?? null;
-  const d = text.match(/(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/);
-  const orderedOn = d ? `${d[1]}-${d[2].padStart(2, "0")}-${d[3].padStart(2, "0")}` : null;
-
+function amazonLines(text: string): ParsedLine[] {
   const rows = text.split("\n").map((r) => r.trim()).filter((r) => r !== "");
   const lines: ParsedLine[] = [];
   for (let i = 0; i < rows.length; i++) {
@@ -268,44 +268,73 @@ function parseAmazon(text: string): ParsedOrder | null {
     const unit = yenNum(price[1]);
     lines.push({ description: name.replace(/\s+/g, " "), qty, unitPrice: unit, lineTotal: unit * qty, kind: "item" });
   }
-  const total = text.match(/(?:^|\n)\s*(?:ご請求額|注文の合計|合計)\s*:?\s*¥\s*([\d,]+)/)?.[1];
+  return lines;
+}
 
-  const issues: string[] = [];
-  if (lines.some((l) => /(\.\.\.|…)$/.test(l.description))) {
-    issues.push("Amazon のメールは商品名が途中までしか書かれていません。容量ちがいなど似た商品を取りちがえないよう、型番をよく確かめてください。");
-  }
-  if (orderedOn) issues.push("注文日はメールの日付から入れました。ちがっていたら直してください。");
+function parseAmazon(text: string): ParsedOrder[] | null {
+  if (!/amazon\.co\.jp/i.test(text) || !/注文番号/.test(text)) return null;
 
-  return check({
-    parser: "amazon",
-    supplierName: "Amazon",
-    orderNo,
-    orderedOn,
-    paymentMethod: null,
-    total: total ? yenNum(total) : null,
-    tax: null,
-    lines,
-    issues,
+  const d = text.match(/(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/);
+  const orderedOn = d ? `${d[1]}-${d[2].padStart(2, "0")}-${d[3].padStart(2, "0")}` : null;
+
+  // 注文番号ごとに本文を分ける（番号が読めなければ全体を1つの注文として読む）
+  const hits = [...text.matchAll(AMAZON_ORDER_NO)];
+  const parts = new Map<string | null, string>();
+  if (hits.length === 0) parts.set(null, text);
+  hits.forEach((m, i) => {
+    const seg = text.slice(m.index, i + 1 < hits.length ? hits[i + 1].index : undefined);
+    parts.set(m[1], `${parts.get(m[1]) ?? ""}\n${seg}`);
+  });
+
+  return [...parts.entries()].map(([orderNo, body]) => {
+    const lines = amazonLines(body);
+    const total = body.match(/(?:^|\n)\s*(?:ご請求額|注文の合計|合計)\s*:?\s*¥\s*([\d,]+)/)?.[1];
+    const issues: string[] = [];
+    if (lines.some((l) => /(\.\.\.|…)$/.test(l.description))) {
+      issues.push("Amazon のメールは商品名が途中までしか書かれていません。容量ちがいなど似た商品を取りちがえないよう、型番をよく確かめてください。");
+    }
+    if (orderedOn) issues.push("注文日はメールの日付から入れました。ちがっていたら直してください。");
+    if (parts.size > 1) issues.push(`このメールには注文が${parts.size}つ入っていたので、注文ごとに下書きを分けました。`);
+    return check({
+      parser: "amazon",
+      supplierName: "Amazon",
+      orderNo,
+      orderedOn,
+      paymentMethod: null,
+      total: total ? yenNum(total) : null,
+      tax: null,
+      lines,
+      issues,
+    });
   });
 }
 
-const PARSERS = [parseDospara, parseJoshin, parseAmazon];
+const PARSERS: ((text: string) => ParsedOrder | ParsedOrder[] | null)[] = [parseDospara, parseJoshin, parseAmazon];
 
 /** 対応しているショップの一覧（画面の説明用） */
 export const SUPPORTED_SHOPS = ["ドスパラ", "Joshin web", "Amazon.co.jp"];
 
-/** 注文確認メールの本文を読む。対応していないショップなら null */
-export function parseOrderMail(raw: string): ParsedOrder | null {
-  // 右から左の向きを指定する見えない文字（Amazon のメールに入っている）も取る
-  const text = raw
+/** メールの文字をそろえる（全角→半角など）。右から左の向きを指定する見えない文字（Amazon のメールに入っている）も取る */
+export function normalizeMailText(raw: string): string {
+  return raw
     .normalize("NFKC")
     .replace(/\r\n?/g, "\n")
     .replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "");
+}
+
+/** 注文確認メールの本文を読む。1通に注文が2つ以上あれば注文ごとに返す。対応していないショップなら空 */
+export function parseOrderMails(raw: string): ParsedOrder[] {
+  const text = normalizeMailText(raw);
   for (const parse of PARSERS) {
     const r = parse(text);
-    if (r) return r;
+    if (r) return Array.isArray(r) ? r : [r];
   }
-  return null;
+  return [];
+}
+
+/** 注文確認メールの本文を読む（最初の注文だけ）。対応していないショップなら null */
+export function parseOrderMail(raw: string): ParsedOrder | null {
+  return parseOrderMails(raw)[0] ?? null;
 }
 
 /** ショップの商品名をそろえて、型番との対応を覚えるときの鍵にする */
