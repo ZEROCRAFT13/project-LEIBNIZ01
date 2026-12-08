@@ -8,6 +8,8 @@ import { freeeConfigFromEnv } from "@/lib/freee/client";
 import { getFreeeConnection } from "@/lib/freee/connection";
 import { getStatementSyncHealth, listStatementLines, listWalletables } from "@/lib/freee/statements";
 import { yen, ymd, ymdHm } from "@/lib/format";
+import { label, purchaseStatusLabel } from "@/lib/labels";
+import type { StatementRow } from "@/lib/freee/statements";
 
 export const metadata: Metadata = { title: "口座・カードの明細 | ZERO-BIT" };
 
@@ -31,14 +33,15 @@ export default function StatementsPage({ searchParams }: PageProps<"/finance/sta
 
 async function Statements({ searchParams }: { searchParams: PageProps<"/finance/statements">["searchParams"] }) {
   await requireFinance("/finance/statements");
-  const { account } = await searchParams;
+  const { account, status } = await searchParams;
   const accountId = typeof account === "string" && /^\d{1,15}$/.test(account) ? Number(account) : null;
+  const statusFilter = status === "unmatched" || status === "matched" || status === "ignored" ? status : null;
   const configured = freeeConfigFromEnv() !== null;
   const [connection, health, walletables, lines] = await Promise.all([
     getFreeeConnection(),
     getStatementSyncHealth(),
     listWalletables(),
-    listStatementLines(accountId),
+    listStatementLines(accountId, statusFilter),
   ]);
   const reason = !configured
     ? "この環境には freee の鍵がありません。"
@@ -88,7 +91,7 @@ async function Statements({ searchParams }: { searchParams: PageProps<"/finance/
 
       <Card
         title={accountId ? `明細（${walletables.find((w) => w.id === accountId)?.name ?? "口座"}）` : "明細（すべての口座）"}
-        aside={accountId ? <Link href="/finance/statements" className="text-blue-800 underline">すべての口座</Link> : "新しい順、300件まで"}
+        aside={<Filters accountId={accountId} status={statusFilter} />}
       >
         {lines.length === 0 ? (
           <p className="px-5 py-4 text-sm text-stone-600">明細はまだありません。</p>
@@ -115,7 +118,9 @@ async function Statements({ searchParams }: { searchParams: PageProps<"/finance/
                     <td className="whitespace-nowrap px-4 py-2 text-right font-mono text-green-800">
                       {l.entrySide === "income" ? yen(l.amount) : ""}
                     </td>
-                    <td className="px-4 py-2 text-stone-500">これから</td>
+                    <td className="whitespace-nowrap px-4 py-2">
+                      <MatchCell row={l} />
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -124,5 +129,76 @@ async function Statements({ searchParams }: { searchParams: PageProps<"/finance/
         )}
       </Card>
     </>
+  );
+}
+
+const STATUS_FILTERS = [
+  [null, "すべて"],
+  ["unmatched", "未照合"],
+  ["matched", "照合済み"],
+  ["ignored", "対象外"],
+] as const;
+
+function Filters({ accountId, status }: { accountId: number | null; status: string | null }) {
+  const href = (st: string | null) => {
+    const q = new URLSearchParams();
+    if (accountId) q.set("account", String(accountId));
+    if (st) q.set("status", st);
+    const qs = q.toString();
+    return qs ? `/finance/statements?${qs}` : "/finance/statements";
+  };
+  return (
+    <span className="flex flex-wrap items-center gap-3 text-sm">
+      {STATUS_FILTERS.map(([st, text]) =>
+        st === status ? (
+          <span key={text} className="font-bold">
+            {text}
+          </span>
+        ) : (
+          <Link key={text} href={href(st)} className="text-blue-800 underline">
+            {text}
+          </Link>
+        ),
+      )}
+      {accountId && (
+        <Link href={status ? `/finance/statements?status=${status}` : "/finance/statements"} className="text-blue-800 underline">
+          すべての口座
+        </Link>
+      )}
+    </span>
+  );
+}
+
+/** 照合の状態。照合済みは仕入先とモノ・支払いの状態。開くと何を買ったかが見える */
+function MatchCell({ row }: { row: StatementRow }) {
+  const open = (
+    <Link href={`/finance/statements/${row.id}`} className="text-blue-800 underline">
+      開く
+    </Link>
+  );
+  if (row.matchStatus === "matched") {
+    return (
+      <span className="flex flex-wrap items-center gap-2">
+        <Tag tone="green">照合済み</Tag>
+        <span>{row.supplier}</span>
+        <Tag tone={row.goodsStatus === "received" ? "green" : "blue"}>{label(purchaseStatusLabel, row.goodsStatus ?? "")}</Tag>
+        {row.paidSource === "statement" ? <Tag tone="green">支払い済み</Tag> : <Tag tone="amber">残りの明細待ち</Tag>}
+        {open}
+      </span>
+    );
+  }
+  if (row.matchStatus === "ignored") {
+    return (
+      <span className="flex items-center gap-2">
+        <Tag tone="gray">対象外</Tag>
+        {open}
+      </span>
+    );
+  }
+  return (
+    <span className="flex items-center gap-2">
+      <Tag tone="amber">未照合</Tag>
+      {open}
+    </span>
   );
 }

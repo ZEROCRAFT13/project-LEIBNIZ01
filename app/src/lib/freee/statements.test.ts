@@ -56,12 +56,15 @@ afterAll(async () => {
 });
 
 describe("freee から明細を読む", () => {
-  it("口座を足し、銀行・カードだけを読む。銀行は出金だけを頼む", async () => {
+  it("口座を足し、銀行・カードだけを読む。銀行は出金だけを頼み、仕入先の名前に合うものだけを入れる", async () => {
     calls = [];
     const r = await syncFreeeStatements(config, { kind: "user", userId: owner }, "manual", "2026-12-08", fakeFreee, noPause);
-    expect(r).toEqual({ ok: true, summary: { walletables: 3, read: 2, fetched: 3, inserted: 3, updated: 0, skipped: 0 } });
+    expect(r).toEqual({
+      ok: true,
+      summary: { walletables: 3, read: 2, fetched: 3, inserted: 2, updated: 0, skipped: 0, notSupplier: 1, matched: 0 },
+    });
     expect((await listWalletables()).map((w) => [w.name, w.enabled, w.lines])).toEqual([
-      ["テスト銀行", true, 1],
+      ["テスト銀行", true, 0],
       ["テストカード", true, 2],
       ["現金", false, 0],
     ]);
@@ -78,7 +81,8 @@ describe("freee から明細を読む", () => {
     expect(r).toMatchObject({ ok: true, summary: { inserted: 0, updated: 1 } });
     const lines = await listStatementLines(null);
     expect(lines.filter((l) => l.description === "テストショップ")).toMatchObject([{ amount: 13980, entrySide: "expense" }]);
-    expect(lines.map((l) => l.txnDate)).toEqual(["2026-11-25", "2026-11-22", "2026-11-21", "2026-11-20"].filter((d) => d !== "2026-11-22"));
+    expect(lines.map((l) => l.txnDate)).toEqual(["2026-11-25", "2026-11-21"]);
+    expect(lines.every((l) => l.matchStatus === "unmatched")).toBe(true);
   });
 
   it("「読む」にした口座は次から読む。口座で絞れる", async () => {

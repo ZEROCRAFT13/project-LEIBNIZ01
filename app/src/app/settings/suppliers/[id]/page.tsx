@@ -3,9 +3,11 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { SupplierForm } from "@/components/settings/master-forms";
+import { StatementNames } from "@/components/settings/statement-names";
 import { Card, Loading } from "@/components/ui";
 import { requirePurchaser } from "@/lib/auth/session";
 import { getSupplier } from "@/lib/masters";
+import { listStatementNames } from "@/lib/statement-matching";
 
 export const metadata: Metadata = { title: "仕入先 | ZERO-BIT" };
 
@@ -33,6 +35,7 @@ async function Supplier({
   await requirePurchaser(`/settings/suppliers/${encodeURIComponent(id)}`);
   const supplier = /^\d{1,15}$/.test(id) ? await getSupplier(Number(id)) : null;
   if (!supplier) notFound();
+  const names = await listStatementNames(supplier.id);
   return (
     <>
       <h1 className="text-2xl font-bold">{supplier.name}</h1>
@@ -45,6 +48,11 @@ async function Supplier({
       <Card>
         <div className="p-5">
           <SupplierForm initial={supplier} />
+        </div>
+      </Card>
+      <Card title="明細に出る名前（照合に使う）">
+        <div className="p-5">
+          <StatementNames supplierId={supplier.id} names={names} />
         </div>
       </Card>
     </>
