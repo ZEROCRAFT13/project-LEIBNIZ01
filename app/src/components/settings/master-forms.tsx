@@ -3,7 +3,7 @@
 import { useActionState, useState } from "react";
 import { saveSupplierAction, savePartModelAction, type MasterState } from "@/app/settings/masters-actions";
 import { partCategoryLabel } from "@/lib/labels";
-import { PART_CATEGORIES, SUPPLIER_KINDS } from "@/lib/master-calc";
+import { formatThousandths, PART_CATEGORIES, SUPPLIER_KINDS } from "@/lib/master-calc";
 
 const inputClass = "h-11 rounded-md border border-stone-400 bg-white px-3";
 const supplierKindLabel: Record<string, string> = { shop: "ショップ", distributor: "代理店", other: "その他" };
@@ -63,6 +63,8 @@ export type PartModelValues = {
   keepBox: boolean;
   makerWarrantyMonths: number | null;
   provisionalCost: number | null;
+  boxVolumeMl: number | null;
+  boxWeightG: number | null;
   active: boolean;
 };
 
@@ -79,6 +81,8 @@ export function PartModelForm({ initial }: { initial?: PartModelValues }) {
     keepBox: initial?.keepBox ?? false,
     makerWarrantyMonths: initial?.makerWarrantyMonths == null ? "" : String(initial.makerWarrantyMonths),
     provisionalCost: initial?.provisionalCost == null ? "" : String(initial.provisionalCost),
+    boxVolume: formatThousandths(initial?.boxVolumeMl ?? null),
+    boxWeight: formatThousandths(initial?.boxWeightG ?? null),
     active: initial?.active ?? true,
   });
   const set = (patch: Partial<typeof v>) => setV((x) => ({ ...x, ...patch }));
@@ -168,6 +172,30 @@ export function PartModelForm({ initial }: { initial?: PartModelValues }) {
           <span className="text-xs font-normal text-stone-600">
             機種ごとの粗利の見積もりに使います。直近90日に仕入れの記録があれば、そちらの平均を使います
           </span>
+        </label>
+        <label className="flex flex-col gap-1 text-sm font-medium">
+          1個分の箱の容積（L。分からなければ空）
+          <input
+            name="boxVolume"
+            value={v.boxVolume}
+            inputMode="decimal"
+            onChange={(e) => set({ boxVolume: e.target.value })}
+            className={`${inputClass} w-32`}
+          />
+          <span className="text-xs font-normal text-stone-600">
+            輸入の国際送料を部品に振り分けるときに使います。縦×横×高さ（cm）÷1000。カートンに何個も入るなら、カートンの容積÷入数
+          </span>
+        </label>
+        <label className="flex flex-col gap-1 text-sm font-medium">
+          1個分の箱の重さ（kg。分からなければ空）
+          <input
+            name="boxWeight"
+            value={v.boxWeight}
+            inputMode="decimal"
+            onChange={(e) => set({ boxWeight: e.target.value })}
+            className={`${inputClass} w-32`}
+          />
+          <span className="text-xs font-normal text-stone-600">容積が分からないときに、国際送料の振り分けに使います</span>
         </label>
       </div>
       <div className="grid gap-2 sm:grid-cols-2">

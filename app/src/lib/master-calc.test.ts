@@ -1,6 +1,6 @@
 // 部品の型番・仕入先の入力の確かめ
 import { describe, expect, it } from "vitest";
-import { isValidJan, parsePartModelInput, parseSupplierInput } from "./master-calc";
+import { formatThousandths, isValidJan, parsePartModelInput, parseSupplierInput, parseThousandths } from "./master-calc";
 
 describe("JANコード", () => {
   it.each([
@@ -26,6 +26,8 @@ describe("部品の型番の入力", () => {
     keepBox: "on",
     makerWarrantyMonths: "２４",
     provisionalCost: "98,000円",
+    boxVolume: "１８.５",
+    boxWeight: "1.25",
   };
 
   it("そろえて返す（型番は大文字、全角数字は半角、JANのハイフンは取る）", () => {
@@ -41,6 +43,8 @@ describe("部品の型番の入力", () => {
         keepBox: true,
         makerWarrantyMonths: 24,
         provisionalCost: 98000,
+        boxVolumeMl: 18500,
+        boxWeightG: 1250,
         active: true,
       },
     });
@@ -109,5 +113,36 @@ describe("仕入先の入力", () => {
   ])("%o → 「%s」", (patch, message) => {
     const r = parseSupplierInput({ ...good, ...patch });
     expect(!r.ok && r.errors).toContain(message);
+  });
+});
+
+describe("箱の容積・重さ（L・kg を mL・g の整数に）", () => {
+  it("小数3桁までを1000倍の整数にする。空は null。全角も読む", () => {
+    expect(parseThousandths("1.5", 1000)).toEqual({ ok: true, value: 1500 });
+    expect(parseThousandths("０．３５", 1000)).toEqual({ ok: true, value: 350 });
+    expect(parseThousandths("60", 1000)).toEqual({ ok: true, value: 60000 });
+    expect(parseThousandths("0.001", 1000)).toEqual({ ok: true, value: 1 });
+    expect(parseThousandths(" ", 1000)).toEqual({ ok: true, value: null });
+    expect(parseThousandths(undefined, 1000)).toEqual({ ok: true, value: null });
+  });
+
+  it("0・マイナス・小数4桁・上限を超える値は断る", () => {
+    for (const bad of ["0", "-1", "1.2345", "1000.001", "abc", "1.2.3"]) expect(parseThousandths(bad, 1000)).toEqual({ ok: false });
+    expect(parseThousandths("1000", 1000)).toEqual({ ok: true, value: 1000000 });
+  });
+
+  it("画面に出すときは余分な 0 を付けない", () => {
+    expect(formatThousandths(1500)).toBe("1.5");
+    expect(formatThousandths(60000)).toBe("60");
+    expect(formatThousandths(1)).toBe("0.001");
+    expect(formatThousandths(null)).toBe("");
+  });
+
+  it("型番の入力でおかしな値ならエラーを出す", () => {
+    const r = parsePartModelInput({ category: "fan", maker: "M", modelNo: "F1", name: "ファン", boxVolume: "0", boxWeight: "x" });
+    expect(r).toEqual({
+      ok: false,
+      errors: ["箱の容積は L で入れてください（小数3桁まで、1000 L まで）。", "箱の重さは kg で入れてください（小数3桁まで、1000 kg まで）。"],
+    });
   });
 });
