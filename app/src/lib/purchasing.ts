@@ -5,6 +5,9 @@ import { query, withActor } from "@/lib/db";
 import {
   allocateExtras,
   CARRIERS,
+  OPEN_GOODS_STATUSES,
+  paidAtOrder,
+  parsePaidOn,
   isTrackingNo,
   normalizeBoxLocation,
   normalizeTracking,
@@ -61,9 +64,10 @@ export async function insertPurchase(client: PoolClient, input: PurchaseInput): 
   if (supplier.rowCount !== 1) throw new PurchaseError("その仕入先はありません。");
 
   const p = await client.query<{ id: number }>(
-    `INSERT INTO core.purchases (supplier_id, supplier_order_no, ordered_on, total_amount, tax_amount, payment_method)
-     VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-    [input.supplierId, input.orderNo, input.orderedOn, input.total, input.tax, input.paymentMethod],
+    `INSERT INTO core.purchases (supplier_id, supplier_order_no, ordered_on, total_amount, tax_amount, payment_method, paid_on, paid_source)
+     VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $7 THEN $3::date END, CASE WHEN $7 THEN 'at_order' END) RETURNING id`,
+    // カード・現金などは注文と同時に支払い済み。振込・代引きは未払いで始める（仕様書 F3）
+    [input.supplierId, input.orderNo, input.orderedOn, input.total, input.tax, input.paymentMethod, paidAtOrder(input.paymentMethod)],
   );
   const purchaseId = p.rows[0].id;
   // 送料などは部品の行に振り分けて原価に含める（仕様書 F7）。合計は DB も確かめる（0028）
@@ -111,6 +115,7 @@ export type PurchaseRow = {
   orderNo: string | null;
   total: number;
   status: string;
+  paidOn: string | null;
   received: number;
   expected: number;
 };
@@ -119,15 +124,15 @@ export type PurchaseRow = {
 export async function listPurchases(limit = 100): Promise<PurchaseRow[]> {
   return query<PurchaseRow>(
     `SELECT p.id, p.ordered_on AS "orderedOn", s.name AS supplier, p.supplier_order_no AS "orderNo",
-            p.total_amount AS total, p.status,
+            p.total_amount AS total, p.status, p.paid_on AS "paidOn",
             (SELECT count(*) FROM core.part_items i JOIN core.purchase_lines l ON l.id = i.purchase_line_id
               WHERE l.purchase_id = p.id)::int AS received,
             (SELECT coalesce(sum(l.qty), 0) FROM core.purchase_lines l
               WHERE l.purchase_id = p.id AND l.part_model_id IS NOT NULL)::int AS expected
        FROM core.purchases p JOIN core.suppliers s ON s.id = p.supplier_id
-      ORDER BY p.status IN ('ordered', 'in_transit', 'partially_received') DESC, p.ordered_on DESC, p.id DESC
+      ORDER BY p.status = ANY($2) DESC, p.ordered_on DESC, p.id DESC
       LIMIT $1`,
-    [limit],
+    [limit, OPEN_GOODS_STATUSES],
   );
 }
 
@@ -160,6 +165,9 @@ export type PurchaseView = {
   tax: number;
   paymentMethod: string;
   status: string;
+  arrivedAt: Date | null;
+  paidOn: string | null;
+  paidSource: string | null;
   lines: PurchaseLineView[];
   shipments: Shipment[];
 };
@@ -176,7 +184,8 @@ export async function getPurchase(id: number): Promise<PurchaseView | null> {
   if (!Number.isSafeInteger(id) || id <= 0) return null;
   const [p] = await query<Omit<PurchaseView, "lines">>(
     `SELECT p.id, s.name AS supplier, p.supplier_order_no AS "orderNo", p.ordered_on AS "orderedOn",
-            p.total_amount AS total, p.tax_amount AS tax, p.payment_method AS "paymentMethod", p.status
+            p.total_amount AS total, p.tax_amount AS tax, p.payment_method AS "paymentMethod", p.status,
+            p.arrived_at AS "arrivedAt", p.paid_on AS "paidOn", p.paid_source AS "paidSource"
        FROM core.purchases p JOIN core.suppliers s ON s.id = p.supplier_id
       WHERE p.id = $1`,
     [id],
@@ -442,4 +451,46 @@ export async function findArrival(actorId: number, raw: string): Promise<Arrival
   if (orders.length === 1) return { kind: "order", purchaseId: orders[0].id };
   if (orders.length > 1) return { kind: "many", purchaseIds: orders.map((o) => o.id) };
   return { kind: "none" };
+}
+
+/** 追跡番号のない荷物が届いたときに「到着済み」にする（取り消しはできる） */
+export async function markArrived(actorId: number, purchaseId: number, arrived: boolean): Promise<ShipmentResult> {
+  const r = await withActor({ kind: "user", userId: actorId }, (client) =>
+    client.query(
+      `UPDATE core.purchases SET arrived_at = CASE WHEN $2 THEN coalesce(arrived_at, now()) END
+        WHERE id = $1 AND status <> 'cancelled'`,
+      [purchaseId, arrived],
+    ),
+  );
+  if (r.rowCount !== 1) return { ok: false, message: "その仕入れはありません。" };
+  return { ok: true, message: arrived ? "到着済みにしました。箱のシリアルを読んで在庫に入れてください。" : "到着の記録を取り消しました。" };
+}
+
+/** 振込・代引きの支払いを記録する（明細との照合ができるまでの手の記録。仕様書 F3・F8） */
+export async function markPaid(actorId: number, purchaseId: number, rawPaidOn: string, today: string): Promise<ShipmentResult> {
+  return withActor({ kind: "user", userId: actorId }, async (client) => {
+    const p = await client.query<{ ordered_on: string; paid_on: string | null }>(
+      `SELECT ordered_on, paid_on FROM core.purchases WHERE id = $1 AND status <> 'cancelled' FOR UPDATE`,
+      [purchaseId],
+    );
+    if (p.rowCount !== 1) return { ok: false, message: "その仕入れはありません。" };
+    if (p.rows[0].paid_on) return { ok: false, message: "もう支払い済みになっています。" };
+    const paidOn = parsePaidOn(rawPaidOn, p.rows[0].ordered_on, today);
+    if (!paidOn.ok) return paidOn;
+    await client.query(`UPDATE core.purchases SET paid_on = $2, paid_source = 'manual' WHERE id = $1`, [purchaseId, paidOn.value]);
+    return { ok: true, message: `${paidOn.value} に支払い済みにしました。` };
+  });
+}
+
+/** 支払い済みを未払いに戻す。明細と照合して付いたものは、照合の画面で外す */
+export async function markUnpaid(actorId: number, purchaseId: number): Promise<ShipmentResult> {
+  const r = await withActor({ kind: "user", userId: actorId }, (client) =>
+    client.query(
+      `UPDATE core.purchases SET paid_on = NULL, paid_source = NULL
+        WHERE id = $1 AND paid_source IN ('at_order', 'manual')`,
+      [purchaseId],
+    ),
+  );
+  if (r.rowCount !== 1) return { ok: false, message: "未払いに戻せません（明細と照合したものは照合の画面で外してください）。" };
+  return { ok: true, message: "未払いに戻しました。" };
 }

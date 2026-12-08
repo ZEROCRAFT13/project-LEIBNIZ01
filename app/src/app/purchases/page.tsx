@@ -6,6 +6,7 @@ import { Card, Loading, Tag } from "@/components/ui";
 import { requirePurchaser } from "@/lib/auth/session";
 import { yen, ymd } from "@/lib/format";
 import { label, purchaseStatusLabel } from "@/lib/labels";
+import { OPEN_GOODS_STATUSES } from "@/lib/purchase-calc";
 import { countOpenDrafts } from "@/lib/purchase-drafts";
 import { listPurchases, type PurchaseRow } from "@/lib/purchasing";
 
@@ -33,6 +34,7 @@ export default function PurchasesPage() {
 const statusTone = {
   ordered: "amber",
   in_transit: "blue",
+  arrived: "blue",
   partially_received: "blue",
   received: "green",
   cancelled: "gray",
@@ -41,7 +43,7 @@ const statusTone = {
 async function PurchaseList() {
   await requirePurchaser("/purchases");
   const [rows, drafts] = await Promise.all([listPurchases(), countOpenDrafts()]);
-  const waiting = rows.filter((r) => ["ordered", "in_transit", "partially_received"].includes(r.status));
+  const waiting = rows.filter((r) => OPEN_GOODS_STATUSES.includes(r.status));
 
   return (
     <>
@@ -64,7 +66,7 @@ async function PurchaseList() {
           <ArrivalScan />
         </div>
       </Card>
-      <Card title={`入荷待ち ${waiting.length}件`} aside="入荷待ちを上に、新しい順">
+      <Card title={`在庫反映待ち ${waiting.length}件`} aside="在庫反映待ちを上に、新しい順">
         {rows.length === 0 ? (
           <p className="px-5 py-4 text-sm text-stone-600">まだ仕入れがありません。</p>
         ) : (
@@ -85,7 +87,7 @@ function Row({ row }: { row: PurchaseRow }) {
   return (
     <Link
       href={`/purchases/${row.id}`}
-      className="grid grid-cols-[6.5rem_1fr_auto] items-center gap-x-4 gap-y-1 px-5 py-3 hover:bg-blue-50 sm:grid-cols-[6.5rem_10rem_1fr_7rem_8rem]"
+      className="grid grid-cols-[6.5rem_1fr_auto] items-center gap-x-4 gap-y-1 px-5 py-3 hover:bg-blue-50 sm:grid-cols-[6.5rem_10rem_1fr_7rem_15rem]"
     >
       <span className="text-sm text-stone-700">{ymd(row.orderedOn)}</span>
       <span className="font-medium">{row.supplier}</span>
@@ -95,6 +97,7 @@ function Row({ row }: { row: PurchaseRow }) {
         <Tag tone={statusTone[row.status as keyof typeof statusTone] ?? "gray"}>
           {label(purchaseStatusLabel, row.status)}
         </Tag>
+        {row.status !== "cancelled" && <Tag tone={row.paidOn ? "green" : "amber"}>{row.paidOn ? "支払い済み" : "未払い"}</Tag>}
         <span className="text-xs text-stone-600">
           {row.received}/{row.expected}点
         </span>

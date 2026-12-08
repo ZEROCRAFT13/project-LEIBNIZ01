@@ -11,6 +11,9 @@ import {
   cancelReceipt,
   createPurchase,
   findArrival,
+  markArrived,
+  markPaid,
+  markUnpaid,
   receiveBulk,
   receiveSerial,
   removeShipment,
@@ -129,4 +132,24 @@ export async function findArrivalAction(_prev: ArrivalState, formData: FormData)
     message: code.trim() === "" ? "読み取れませんでした。" : "その追跡番号・注文番号の仕入れは見つかりません。発送の登録がまだかもしれません。",
     at: Date.now(),
   };
+}
+
+/** 追跡番号のない荷物が届いた（到着済みにする・取り消す） */
+export async function markArrivedAction(_prev: ReceiveState, formData: FormData): Promise<ReceiveState> {
+  const viewer = await requirePurchaser(purchasePath(formData));
+  const r = await markArrived(viewer.user.id, Number(formData.get("purchaseId")), formData.get("arrived") === "1");
+  if (r.ok) refresh();
+  return { ...r, at: Date.now() };
+}
+
+/** 振込・代引きの支払いを記録する／未払いに戻す */
+export async function paymentAction(_prev: ReceiveState, formData: FormData): Promise<ReceiveState> {
+  const viewer = await requirePurchaser(purchasePath(formData));
+  const id = Number(formData.get("purchaseId"));
+  const r =
+    formData.get("paid") === "1"
+      ? await markPaid(viewer.user.id, id, String(formData.get("paidOn") ?? ""), todayJst())
+      : await markUnpaid(viewer.user.id, id);
+  if (r.ok) refresh();
+  return { ...r, at: Date.now() };
 }

@@ -74,12 +74,21 @@ export const rmaStatusLabel: Record<string, string> = {
   rejected: "却下",
 };
 
+/** 仕入れのモノの状態（仕様書 F3） */
 export const purchaseStatusLabel: Record<string, string> = {
-  ordered: "注文済み",
+  ordered: "到着待ち",
   in_transit: "輸送中",
-  partially_received: "一部入荷",
-  received: "入荷済み",
+  arrived: "到着済み",
+  partially_received: "一部在庫反映",
+  received: "在庫反映済み",
   cancelled: "取消",
+};
+
+/** 仕入れの支払いがどうやって分かったか */
+export const paidSourceLabel: Record<string, string> = {
+  at_order: "注文と同時に支払い",
+  manual: "手で記録",
+  statement: "明細と照合",
 };
 
 export const carrierLabel: Record<string, string> = {

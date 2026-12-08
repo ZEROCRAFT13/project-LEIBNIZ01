@@ -12,6 +12,9 @@ import {
   listPartModels,
   listPurchases,
   listSuppliers,
+  markArrived,
+  markPaid,
+  markUnpaid,
   receiveBulk,
   receiveSerial,
   removeShipment,
@@ -75,6 +78,8 @@ describe("仕入れを登録する", () => {
 
     const { p, gpuLine, caseLine, shipping } = await lines();
     expect(p).toMatchObject({ supplier: "ドスパラ", orderNo: "DS-TEST-1", total: 238360, tax: 21669, status: "ordered" });
+    // カード払いは注文と同時に支払い済み（仕様書 F3）
+    expect(p).toMatchObject({ paidOn: "2026-10-30", paidSource: "at_order", arrivedAt: null });
     expect(gpuLine).toMatchObject({ description: "GeForce RTX 5070 12GB", qty: 2, unitPrice: 98780, unitTax: 8980 });
     expect(caseLine).toMatchObject({ qty: 3, unitPrice: 8980, unitTax: 816 });
     expect(shipping).toMatchObject({ description: "送料", model: null, unitTax: 80 });
@@ -277,6 +282,7 @@ describe("発送（輸送中）と、届いた荷物から仕入れを探す", (
     expect(r).toEqual({ kind: "shipment", purchaseId: shipId, shipmentId: expect.any(Number) });
     const s = (await getPurchase(shipId))!.shipments.find((x) => x.trackingNo === "444455556666");
     expect(s?.deliveredAt).toBeInstanceOf(Date);
+    expect((await getPurchase(shipId))!.status).toBe("arrived"); // 1個口でも届けば到着済み
     // 2個口目はまだ輸送中
     expect((await getPurchase(shipId))!.shipments.find((x) => x.trackingNo === "444455556667")?.deliveredAt).toBeNull();
   });
@@ -296,5 +302,57 @@ describe("発送（輸送中）と、届いた荷物から仕入れを探す", (
     const s = (await getPurchase(shipId))!.shipments[1];
     expect(await removeShipment(owner, s.id)).toMatchObject({ ok: true });
     expect((await getPurchase(shipId))!.status).toBe("received");
+  });
+});
+
+describe("仕入れの2つの軸：追跡番号のない到着と、振込・代引きの支払い", () => {
+  let bankId: number;
+
+  beforeAll(async () => {
+    const parsed = parsePurchaseInput(
+      {
+        supplierId: String(dospara),
+        orderNo: "BANK-AXIS-1",
+        orderedOn: "2026-10-20",
+        paymentMethod: "bank",
+        tax: "",
+        lines: [{ partModelId: String(caseModel), description: "", qty: "1", unitPrice: "8980" }],
+      },
+      "2026-11-01",
+    );
+    if (!parsed.ok) throw new Error(parsed.errors.join());
+    bankId = await createPurchase(owner, parsed.value);
+  });
+
+  it("振込は未払いで始まり、一覧にも出る", async () => {
+    expect(await getPurchase(bankId)).toMatchObject({ status: "ordered", paidOn: null, paidSource: null });
+    expect((await listPurchases()).find((r) => r.id === bankId)).toMatchObject({ status: "ordered", paidOn: null });
+  });
+
+  it("「届いた」を押すと到着済み。取り消すと到着待ちに戻る", async () => {
+    expect(await markArrived(owner, bankId, true)).toMatchObject({ ok: true });
+    const p = (await getPurchase(bankId))!;
+    expect(p.status).toBe("arrived");
+    expect(p.arrivedAt).toBeInstanceOf(Date);
+    expect(await markArrived(owner, bankId, false)).toMatchObject({ ok: true });
+    expect((await getPurchase(bankId))!.status).toBe("ordered");
+    expect(await markArrived(owner, 999999999, true)).toMatchObject({ ok: false });
+  });
+
+  it("支払った日は、未来・注文日より前・おかしな日付を断る。空なら今日", async () => {
+    expect(await markPaid(owner, bankId, "2026-11-02", "2026-11-01")).toMatchObject({ ok: false, message: expect.stringContaining("未来") });
+    expect(await markPaid(owner, bankId, "2026-10-19", "2026-11-01")).toMatchObject({ ok: false, message: expect.stringContaining("注文日より前") });
+    expect(await markPaid(owner, bankId, "2026-13-01", "2026-11-01")).toMatchObject({ ok: false });
+    expect(await markPaid(owner, bankId, "", "2026-11-01")).toEqual({ ok: true, message: "2026-11-01 に支払い済みにしました。" });
+    expect(await getPurchase(bankId)).toMatchObject({ paidOn: "2026-11-01", paidSource: "manual", status: "ordered" });
+    expect(await markPaid(owner, bankId, "", "2026-11-01")).toMatchObject({ ok: false, message: expect.stringContaining("もう支払い済み") });
+  });
+
+  it("未払いに戻せる。明細と照合して付いたものは戻さない", async () => {
+    expect(await markUnpaid(owner, bankId)).toMatchObject({ ok: true });
+    expect((await getPurchase(bankId))!.paidOn).toBeNull();
+    expect(await markUnpaid(owner, bankId)).toMatchObject({ ok: false });
+    await query(`UPDATE core.purchases SET paid_on = '2026-10-25', paid_source = 'statement' WHERE id = $1`, [bankId]);
+    expect(await markUnpaid(owner, bankId)).toMatchObject({ ok: false, message: expect.stringContaining("照合") });
   });
 });
