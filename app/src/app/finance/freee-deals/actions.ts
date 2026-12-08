@@ -3,7 +3,15 @@
 import { refresh } from "next/cache";
 import { requireFinance } from "@/lib/auth/session";
 import { freeeConfigFromEnv } from "@/lib/freee/client";
-import { registerAmazonDeal, registerPurchaseDeal, resolveUnknownDeal, saveAmazonDealSettings, saveDealSettings } from "@/lib/freee/purchase-deals";
+import {
+  registerAmazonDeal,
+  registerImportDeal,
+  registerPurchaseDeal,
+  resolveUnknownDeal,
+  saveAmazonDealSettings,
+  saveDealSettings,
+  saveImportDealSettings,
+} from "@/lib/freee/purchase-deals";
 import { todayJst } from "@/lib/format";
 
 // freee への記帳の操作。最初に requireFinance で「代表・管理がログインしているか」を確かめる。
@@ -68,6 +76,35 @@ export async function registerAmazonDealAction(_prev: DealState, formData: FormD
   const config = freeeConfigFromEnv();
   if (!config) return { ok: false, message: "この環境には freee の鍵がありません。", at: Date.now() };
   const r = await registerAmazonDeal(viewer.user.id, config, Number(formData.get("settlementRowId")));
+  refresh();
+  return { ...r, at: Date.now() };
+}
+
+const IMPORT_PATH = "/finance/freee-deals/imports";
+
+export async function saveImportSettingsAction(_prev: DealState, formData: FormData): Promise<DealState> {
+  const viewer = await requireFinance(IMPORT_PATH);
+  const config = freeeConfigFromEnv();
+  if (!config) return { ok: false, message: "この環境には freee の鍵がありません。", at: Date.now() };
+  const n = (k: string) => Number(formData.get(k) ?? 0);
+  const r = await saveImportDealSettings(viewer.user.id, config, {
+    goodsAccount: n("goodsAccount"),
+    goodsTax: n("goodsTax"),
+    vatAccount: n("vatAccount"),
+    vatTax: n("vatTax"),
+    prepaidWallet: n("prepaidWallet"),
+    fromBank: n("fromBank"),
+  });
+  if (r.ok) refresh();
+  return { ...r, at: Date.now() };
+}
+
+export async function registerImportDealAction(_prev: DealState, formData: FormData): Promise<DealState> {
+  const viewer = await requireFinance(IMPORT_PATH);
+  const config = freeeConfigFromEnv();
+  if (!config) return { ok: false, message: "この環境には freee の鍵がありません。", at: Date.now() };
+  const kind = formData.get("kind") === "prepayment" ? "prepayment" : "import";
+  const r = await registerImportDeal(viewer.user.id, config, kind, Number(formData.get("id")));
   refresh();
   return { ...r, at: Date.now() };
 }

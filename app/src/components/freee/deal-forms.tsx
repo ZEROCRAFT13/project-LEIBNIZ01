@@ -4,9 +4,11 @@ import { useActionState, useState } from "react";
 import {
   registerAmazonDealAction,
   registerDealAction,
+  registerImportDealAction,
   resolveDealAction,
   saveAmazonSettingsAction,
   saveDealSettingsAction,
+  saveImportSettingsAction,
   type DealState,
 } from "@/app/finance/freee-deals/actions";
 
@@ -154,6 +156,66 @@ export function RegisterAmazonDealButton({ settlementRowId, settled }: { settlem
       <input type="hidden" name="settlementRowId" value={settlementRowId} />
       <button type="submit" disabled={pending} className={buttonClass}>
         {pending ? "登録しています…" : settled ? "freee に登録（入金済み）" : "freee に登録（未決済）"}
+      </button>
+      <Message state={state} />
+    </form>
+  );
+}
+
+/** 輸入の勘定科目・税区分と、前払いの口座・振込元の銀行口座を freee の選択肢から選ぶ */
+export function ImportSettingsForm({
+  options,
+  current,
+}: {
+  options: { accountItems: Option[]; taxes: Option[]; banks: Option[]; wallets: Option[] };
+  current: Record<string, number | null>;
+}) {
+  const [state, action, pending] = useActionState<DealState, FormData>(saveImportSettingsAction, null);
+  const select = (name: string, label: string, list: Option[], hint: string) => (
+    <label className="flex min-w-56 flex-1 flex-col gap-1 text-sm font-medium">
+      {label}
+      <select name={name} defaultValue={current[name] ?? ""} className={inputClass} required>
+        <option value="">選ぶ</option>
+        {list.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+      <span className="text-xs font-normal text-stone-600">{hint}</span>
+    </label>
+  );
+  return (
+    <form action={action} className="flex flex-col gap-3">
+      <div className="flex flex-wrap gap-3">
+        {select("goodsAccount", "商品代・諸費用の勘定科目", options.accountItems, "例：仕入高（関税・送料・手数料も含めます）")}
+        {select("goodsTax", "商品代・諸費用の税区分", options.taxes, "税理士と確かめてください")}
+      </div>
+      <div className="flex flex-wrap gap-3">
+        {select("vatAccount", "輸入消費税の勘定科目", options.accountItems, "例：仮払消費税（原価に入れない）")}
+        {select("vatTax", "輸入消費税の税区分", options.taxes, "例：輸入仕入（税理士と確かめてください）")}
+      </div>
+      <div className="flex flex-wrap gap-3">
+        {select("prepaidWallet", "前払いの口座", options.wallets, "freee の「その他の決済口座」で作った口座（例：イーウーパスポート前払い）")}
+        {select("fromBank", "前払いを振り込む銀行口座", options.banks, "代行業者に振り込む口座")}
+      </div>
+      <button type="submit" disabled={pending} className={`${buttonClass} self-start`}>
+        保存
+      </button>
+      <Message state={state} />
+    </form>
+  );
+}
+
+/** 前払いか買い付けを1件 freee に登録する */
+export function RegisterImportDealButton({ kind, id }: { kind: "prepayment" | "import"; id: number }) {
+  const [state, action, pending] = useActionState<DealState, FormData>(registerImportDealAction, null);
+  return (
+    <form action={action} className="flex flex-col items-end gap-1">
+      <input type="hidden" name="kind" value={kind} />
+      <input type="hidden" name="id" value={id} />
+      <button type="submit" disabled={pending} className={buttonClass}>
+        {pending ? "登録しています…" : kind === "prepayment" ? "freee に登録（口座振替）" : "freee に登録（前払いから支払い）"}
       </button>
       <Message state={state} />
     </form>
