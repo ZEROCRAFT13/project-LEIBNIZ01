@@ -74,7 +74,10 @@ describe("Gmail を読む", () => {
     expect(await gmailGet("AT", "/profile", {}, reply(200, { emailAddress: "shiire@example.jp" }))).toEqual({ emailAddress: "shiire@example.jp" });
   });
 
-  it("探す条件", () => {
+  it("探す条件。あて先（別名のアドレス）を決めれば、そのあて先のメールだけ", () => {
     expect(newMailQuery(3)).toBe("newer_than:3d -in:sent -in:drafts -in:spam -in:trash");
+    expect(newMailQuery(3, "support@example.jp")).toBe("newer_than:3d -in:sent -in:drafts -in:spam -in:trash to:support@example.jp");
+    expect(gmailConfigFromEnv({ ...env, GMAIL_TO: " Support@Example.jp " })?.toAddress).toBe("support@example.jp");
+    expect(gmailConfigFromEnv({ ...env, GMAIL_TO: "support example" })).toBeNull();
   });
 });

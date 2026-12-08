@@ -72,6 +72,17 @@ describe("Gmail から仕入れの下書き", () => {
     expect(t).toEqual({ status: "todo", role_code: "factory_manager" });
   });
 
+  it("あて先を決めていれば、Gmail にそのあて先のメールだけを頼む", async () => {
+    let asked = "";
+    const spy = (async (input: string | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith("/messages")) asked = url.searchParams.get("q") ?? "";
+      return fakeGoogle(input);
+    }) as unknown as typeof fetch;
+    await importPurchaseMails({ ...config, toAddress: "support@zerobit.example" }, { kind: "system" }, "manual", 3, spy);
+    expect(asked).toContain("to:support@zerobit.example");
+  });
+
   it("会社のアドレスでない・決めたアドレスでない接続は使わない", async () => {
     const only = { ...config, allowedAddress: "other@zerobit.example" };
     calls = [];

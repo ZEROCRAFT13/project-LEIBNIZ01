@@ -57,7 +57,7 @@ export async function importPurchaseMails(
     const ids: string[] = [];
     let pageToken = "";
     while (ids.length < MAX_MESSAGES) {
-      const q: Record<string, string> = { q: newMailQuery(days), maxResults: "100" };
+      const q: Record<string, string> = { q: newMailQuery(days, config.toAddress), maxResults: "100" };
       if (pageToken) q.pageToken = pageToken;
       const r = (await gmailGet(access.accessToken, "/messages", q, f)) as ListReply;
       for (const m of r.messages ?? []) if (typeof m.id === "string" && /^[0-9a-f]{8,32}$/.test(m.id)) ids.push(m.id);

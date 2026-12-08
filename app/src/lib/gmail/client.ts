@@ -22,6 +22,8 @@ export type GmailConfig = {
   domain: string;
   /** つないでよいアドレス（GMAIL_ADDRESS）。空なら会社のドメインのどれでも */
   allowedAddress: string | null;
+  /** このあて先に届いたメールだけを読む（GMAIL_TO。別名のアドレスなど）。空なら全部 */
+  toAddress: string | null;
 };
 
 export function gmailConfigFromEnv(env: Record<string, string | undefined> = process.env): GmailConfig | null {
@@ -35,7 +37,9 @@ export function gmailConfigFromEnv(env: Record<string, string | undefined> = pro
   if (tokenKey.length !== 32) return null;
   const address = env.GMAIL_ADDRESS?.trim().toLowerCase() || null;
   if (address && !address.endsWith(`@${domain}`)) return null; // 会社のドメインの外は読まない
-  return { clientId, clientSecret, tokenKey, appUrl, domain, allowedAddress: address };
+  const to = env.GMAIL_TO?.trim().toLowerCase() || null;
+  if (to && !/^[a-z0-9._+-]+@[a-z0-9.-]+$/.test(to)) return null; // 書き間違いなら読まない
+  return { clientId, clientSecret, tokenKey, appUrl, domain, allowedAddress: address, toAddress: to };
 }
 
 export function gmailRedirectUri(config: Pick<GmailConfig, "appUrl">): string {
@@ -150,7 +154,10 @@ export async function gmailGet(accessToken: string, path: string, query: Record<
   return res.json();
 }
 
-/** 新しいメールを探す条件：最近 days 日、送信・下書き・迷惑メール・ゴミ箱を除く */
-export function newMailQuery(days: number): string {
-  return `newer_than:${days}d -in:sent -in:drafts -in:spam -in:trash`;
+/**
+ * 新しいメールを探す条件：最近 days 日、送信・下書き・迷惑メール・ゴミ箱を除く。
+ * あて先を決めていれば、そのあて先（別名のアドレスなど）に届いたものだけ（ほかのメールは開かない）
+ */
+export function newMailQuery(days: number, to: string | null = null): string {
+  return `newer_than:${days}d -in:sent -in:drafts -in:spam -in:trash${to ? ` to:${to}` : ""}`;
 }
