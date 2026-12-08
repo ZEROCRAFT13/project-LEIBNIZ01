@@ -112,6 +112,7 @@ export const paymentMethodLabel: Record<string, string> = {
   cash: "現金",
   cod: "代引き",
   other: "その他",
+  prepaid: "前払いから",
 };
 
 export const partCategoryLabel: Record<string, string> = {

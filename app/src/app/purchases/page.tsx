@@ -17,12 +17,17 @@ export default function PurchasesPage() {
     <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 px-4 py-8 sm:px-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold">仕入れ・入荷</h1>
-        <Link
-          href="/purchases/new"
-          className="flex h-11 items-center rounded-md bg-blue-800 px-5 font-bold text-white hover:bg-blue-900"
-        >
-          ＋ 仕入れを登録する
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          <Link href="/imports" className="flex h-11 items-center rounded-md border border-blue-800 px-4 font-bold text-blue-800">
+            輸入（買い付け・前払い） →
+          </Link>
+          <Link
+            href="/purchases/new"
+            className="flex h-11 items-center rounded-md bg-blue-800 px-5 font-bold text-white hover:bg-blue-900"
+          >
+            ＋ 仕入れを登録する
+          </Link>
+        </div>
       </div>
       <Suspense fallback={<Loading />}>
         <PurchaseList />

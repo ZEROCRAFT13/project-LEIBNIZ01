@@ -15,7 +15,7 @@ export const PART_CATEGORIES = [
 ] as const;
 export type PartCategory = (typeof PART_CATEGORIES)[number];
 
-export const SUPPLIER_KINDS = ["shop", "distributor", "other"] as const;
+export const SUPPLIER_KINDS = ["shop", "distributor", "import_agent", "other"] as const;
 export type SupplierKind = (typeof SUPPLIER_KINDS)[number];
 
 type Raw = Record<string, unknown>;

@@ -7,7 +7,7 @@ import { listAllSuppliers } from "@/lib/masters";
 
 export const metadata: Metadata = { title: "仕入先 | ZERO-BIT" };
 
-const kindLabel: Record<string, string> = { shop: "ショップ", distributor: "代理店", other: "その他" };
+const kindLabel: Record<string, string> = { shop: "ショップ", distributor: "代理店", import_agent: "輸入代行", other: "その他" };
 
 export default function SuppliersPage() {
   return (
