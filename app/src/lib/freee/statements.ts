@@ -11,11 +11,15 @@ import {
   statementWindow,
   type WalletableType,
 } from "@/lib/freee/statements-calc";
+import { suppliersInDescription } from "@/lib/statement-match-calc";
+import { autoMatchStatements, loadStatementNames } from "@/lib/statement-matching";
 import { completeTask, findOpenTask } from "@/lib/tasks";
 
 // freee が銀行・カードから取り込んだ明細を、freee の API から読んで core.statement_lines に入れる（仕様書 F8）。
 //   毎日（freee のトークン更新と一緒に）と、画面のボタンで。読むのは口座ごとに「読む」にしたものだけ。
 //   freee はあとから古い日付の明細を足すことがあるので、毎回さかのぼって読み直す（同じ明細は上書き）。
+//   銀行の出金は、仕入先に登録した「明細に出る名前」に合うものだけを残す（外注費や私的な支払いを入れない）。
+//   読んだあとに、候補が1つだけの明細を自動で照合する。
 
 const KIND = "freee_statements";
 const LOOKBACK_DAYS = 60;
@@ -29,6 +33,10 @@ export type StatementSyncSummary = {
   inserted: number;
   updated: number;
   skipped: number;
+  /** 銀行の出金のうち、仕入先の名前に合わず入れなかった数 */
+  notSupplier: number;
+  /** 自動で照合した数 */
+  matched: number;
 };
 
 export type StatementSyncResult = { ok: true; summary: StatementSyncSummary } | { ok: false; error: string; needsReauth?: boolean };
@@ -58,7 +66,7 @@ export async function syncFreeeStatements(
       ]),
     );
 
-  const summary: StatementSyncSummary = { walletables: 0, read: 0, fetched: 0, inserted: 0, updated: 0, skipped: 0 };
+  const summary: StatementSyncSummary = { walletables: 0, read: 0, fetched: 0, inserted: 0, updated: 0, skipped: 0, notSupplier: 0, matched: 0 };
   const access = await getFreeeAccess(config, actor, f);
   if (!access.ok) {
     await finish(false, access.error, summary);
@@ -86,6 +94,7 @@ export async function syncFreeeStatements(
       return r.rows;
     });
 
+    const names = await loadStatementNames();
     const { startDate, endDate } = statementWindow(today, LOOKBACK_DAYS);
     for (const w of rows) {
       summary.read += 1;
@@ -106,14 +115,25 @@ export async function syncFreeeStatements(
         const m = mapWalletTxns(await freeeGet(accessToken, "/api/1/wallet_txns", q, f), w.type);
         summary.fetched += m.count;
         summary.skipped += m.skipped;
+        const keep = w.type === "bank_account" ? m.lines.filter((l) => suppliersInDescription(l.description, names).length > 0) : m.lines;
+        summary.notSupplier += m.lines.length - keep.length;
         await withActor(actor, async (c) => {
-          for (const l of m.lines) {
+          for (const l of keep) {
             const r = await c.query<{ inserted: boolean }>(
               `INSERT INTO core.statement_lines (walletable_id, walletable_type, freee_txn_id, txn_date, entry_side, amount, description)
                VALUES ($1, $2, $3, $4, $5, $6, $7)
                ON CONFLICT (walletable_id, freee_txn_id) DO UPDATE
                  SET txn_date = EXCLUDED.txn_date, entry_side = EXCLUDED.entry_side, amount = EXCLUDED.amount,
-                     description = EXCLUDED.description, updated_at = now()
+                     description = EXCLUDED.description, updated_at = now(),
+                     -- freee で金額・向きが変わった明細は、照合をやり直す
+                     match_status = CASE WHEN (core.statement_lines.amount, core.statement_lines.entry_side) IS DISTINCT FROM (EXCLUDED.amount, EXCLUDED.entry_side)
+                                         THEN 'unmatched' ELSE core.statement_lines.match_status END,
+                     purchase_id  = CASE WHEN (core.statement_lines.amount, core.statement_lines.entry_side) IS DISTINCT FROM (EXCLUDED.amount, EXCLUDED.entry_side)
+                                         THEN NULL ELSE core.statement_lines.purchase_id END,
+                     matched_by   = CASE WHEN (core.statement_lines.amount, core.statement_lines.entry_side) IS DISTINCT FROM (EXCLUDED.amount, EXCLUDED.entry_side)
+                                         THEN NULL ELSE core.statement_lines.matched_by END,
+                     matched_at   = CASE WHEN (core.statement_lines.amount, core.statement_lines.entry_side) IS DISTINCT FROM (EXCLUDED.amount, EXCLUDED.entry_side)
+                                         THEN NULL ELSE core.statement_lines.matched_at END
                WHERE (core.statement_lines.txn_date, core.statement_lines.entry_side, core.statement_lines.amount, core.statement_lines.description)
                      IS DISTINCT FROM (EXCLUDED.txn_date, EXCLUDED.entry_side, EXCLUDED.amount, EXCLUDED.description)
                RETURNING (xmax = 0) AS inserted`,
@@ -131,6 +151,7 @@ export async function syncFreeeStatements(
     await finish(false, message, summary);
     return { ok: false, error: message };
   }
+  summary.matched = await autoMatchStatements(actor);
   await finish(true, null, summary);
   return { ok: true, summary };
 }
@@ -164,19 +185,28 @@ export type StatementRow = {
   entrySide: "income" | "expense";
   amount: number;
   description: string;
+  matchStatus: "unmatched" | "matched" | "ignored";
+  purchaseId: number | null;
+  supplier: string | null;
+  goodsStatus: string | null;
+  paidSource: string | null;
 };
 
-/** 明細（新しい順）。口座で絞れる */
-export async function listStatementLines(walletableId: number | null, limit = 300): Promise<StatementRow[]> {
+/** 明細（新しい順）。口座と照合の状態で絞れる */
+export async function listStatementLines(walletableId: number | null, status: StatementRow["matchStatus"] | null = null, limit = 300): Promise<StatementRow[]> {
   return query<StatementRow>(
     `SELECT s.id, s.txn_date AS "txnDate", w.name AS account, w.type AS "accountType", s.entry_side AS "entrySide",
-            s.amount, s.description
+            s.amount, s.description, s.match_status AS "matchStatus", s.purchase_id AS "purchaseId",
+            su.name AS supplier, p.status AS "goodsStatus", p.paid_source AS "paidSource"
        FROM core.statement_lines s JOIN core.freee_walletables w ON w.id = s.walletable_id
+       LEFT JOIN core.purchases p ON p.id = s.purchase_id
+       LEFT JOIN core.suppliers su ON su.id = p.supplier_id
       WHERE w.company_id = (SELECT company_id FROM core.freee_connections WHERE status <> 'disconnected')
         AND ($1::bigint IS NULL OR s.walletable_id = $1)
+        AND ($2::text IS NULL OR s.match_status = $2)
       ORDER BY s.txn_date DESC, s.id DESC
-      LIMIT $2`,
-    [walletableId, limit],
+      LIMIT $3`,
+    [walletableId, status, limit],
   );
 }
 
