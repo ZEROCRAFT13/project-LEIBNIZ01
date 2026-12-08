@@ -2,6 +2,7 @@
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
+  companyAllowed,
   countFreeeMasters,
   decryptToken,
   encryptToken,
@@ -31,6 +32,18 @@ describe("設定", () => {
     expect(freeeConfigFromEnv(env)).toMatchObject({ clientId: "a", clientSecret: "b", appUrl: "https://x.jp" });
     expect(freeeConfigFromEnv({ ...env, FREEE_TOKEN_KEY: randomBytes(16).toString("base64") })).toBeNull();
     expect(freeeConfigFromEnv({ ...env, FREEE_CLIENT_SECRET: "" })).toBeNull();
+  });
+
+  it("つないでよい事業所（FREEE_COMPANY_ID）：決めていればその事業所だけ。書き間違いならつながない", () => {
+    const env = { FREEE_CLIENT_ID: "a", FREEE_CLIENT_SECRET: "b", FREEE_TOKEN_KEY: key.toString("base64") };
+    const c = freeeConfigFromEnv({ ...env, FREEE_COMPANY_ID: " 12977266 " })!;
+    expect(c.allowedCompanyId).toBe(12977266);
+    expect(companyAllowed(c, 12977266)).toBe(true);
+    expect(companyAllowed(c, 1111)).toBe(false);
+    const open = freeeConfigFromEnv({ ...env, FREEE_COMPANY_ID: "" })!;
+    expect(open.allowedCompanyId).toBeNull();
+    expect(companyAllowed(open, 1111)).toBe(true);
+    expect(freeeConfigFromEnv({ ...env, FREEE_COMPANY_ID: "ZERO-BIT" })).toBeNull();
   });
 
   it("同意の画面の URL：事業所を選ばせ、戻り先は /settings/freee/callback", () => {

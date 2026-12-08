@@ -2,6 +2,7 @@ import "server-only";
 import { notifyOnce } from "@/lib/amazon/order-sync";
 import { query, withActor, type Actor } from "@/lib/db";
 import {
+  companyAllowed,
   countFreeeMasters,
   decryptToken,
   encryptToken,
@@ -102,6 +103,10 @@ export async function getFreeeAccess(config: FreeeConfig, actor: Actor = SYSTEM,
     const row = r.rows[0];
     if (!row) return { ok: false, error: "freee にまだつないでいません。", needsReauth: true };
     if (row.status === "needs_reauth") return { ok: false, error: "freee につなぎ直してください。", needsReauth: true };
+    // 検証から本番の帳簿に書かないよう、この環境でつないでよい事業所でなければ使わない
+    if (!companyAllowed(config, row.companyId)) {
+      return { ok: false, error: "この環境でつないでよい事業所ではありません。接続を解除して、正しい事業所につなぎ直してください。", needsReauth: true };
+    }
 
     const markReauth = async (message: string) => {
       await c.query(`UPDATE core.freee_connections SET status = 'needs_reauth', last_error = $2 WHERE id = $1`, [

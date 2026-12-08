@@ -16,6 +16,8 @@ const ERRORS: Record<string, string> = {
   expired: "時間が経ちすぎたか、別の画面から戻りました。もう一度「freee に接続」を押してください。",
   no_company: "事業所が選ばれていません。freee の画面で事業所を選んでください。",
   failed: "freee につなげませんでした。少し待ってからもう一度押してください。",
+  wrong_company:
+    "この環境でつないでよい事業所ではありません（検証はテスト用の事業所、本番は本番の事業所）。freee の画面で正しい事業所を選んでください。つながずに戻りました。",
 };
 
 export default function FreeePage({ searchParams }: PageProps<"/settings/freee">) {
@@ -55,7 +57,12 @@ async function Connection({ searchParams }: { searchParams: PageProps<"/settings
         {conn ? (
           <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-sm">
             <dt className="text-stone-600">事業所</dt>
-            <dd className="font-bold">{conn.companyName}</dd>
+            <dd className="font-bold">
+              {conn.companyName}（ID {conn.companyId}）
+              {config?.allowedCompanyId != null && config.allowedCompanyId !== conn.companyId && (
+                <span className="ml-2 font-normal text-red-800">この環境でつないでよい事業所ではありません。解除してください</span>
+              )}
+            </dd>
             <dt className="text-stone-600">状態</dt>
             <dd>{conn.status === "active" ? <Tag tone="green">つながっている</Tag> : <Tag tone="red">つなぎ直しが必要</Tag>}</dd>
             <dt className="text-stone-600">つないだ人</dt>
@@ -72,6 +79,14 @@ async function Connection({ searchParams }: { searchParams: PageProps<"/settings
         ) : (
           <p className="text-sm text-stone-600">
             まだ freee につないでいません。つなぐと、ZERO-BIT が freee の勘定科目・口座の明細を読み、確かめた取引を登録できるようになります。
+          </p>
+        )}
+
+        {config && (
+          <p className="text-sm text-stone-600">
+            {config.allowedCompanyId != null
+              ? `この環境でつなげる事業所：ID ${config.allowedCompanyId}（それ以外を選ぶと断ります）`
+              : "この環境でつなげる事業所が決まっていません（GitHub の Variables の FREEE_COMPANY_ID）。検証と本番で違う事業所にするため、入れておいてください。"}
           </p>
         )}
 

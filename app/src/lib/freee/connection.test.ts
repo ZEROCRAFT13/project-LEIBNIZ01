@@ -71,6 +71,16 @@ describe("freee との接続（テスト用 DB）", () => {
     expect(await query(`SELECT 1 FROM core.freee_connections WHERE status <> 'disconnected'`)).toHaveLength(1);
   });
 
+  it("この環境でつないでよい事業所でなければ、freee に問い合わせずに断る", async () => {
+    const f = fakeToken([]);
+    expect(await getFreeeAccess({ ...config, allowedCompanyId: 999 }, { kind: "system" }, f.f)).toMatchObject({
+      ok: false,
+      needsReauth: true,
+      error: expect.stringContaining("つないでよい事業所ではありません"),
+    });
+    expect(f.sent).toEqual([]);
+  });
+
   it("鍵が変わって読めないトークンは、つなぎ直しが要る扱いにする", async () => {
     const other = { ...config, tokenKey: randomBytes(32) };
     const f = fakeToken([]);
