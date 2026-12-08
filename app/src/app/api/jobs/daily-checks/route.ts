@@ -3,13 +3,16 @@ import { jobSecretOk } from "@/lib/amazon/job-auth";
 import { todayJst } from "@/lib/format";
 import { checkOverduePurchases } from "@/lib/purchase-overdue";
 import { checkUnmatchedStatements } from "@/lib/statement-matching";
+import { autoClosePreviousMonth } from "@/lib/inventory";
 
-// 毎日1回の見回り（Cloud Scheduler から呼ぶ）。在庫反映が遅れている仕入れと、3日以上照合していない明細を ToDo で知らせる。
+// 毎日1回の見回り（Cloud Scheduler から呼ぶ）。在庫反映が遅れている仕入れと、3日以上照合していない明細を ToDo で知らせ、
+// 月の初めに前の月の在庫の評価を締める。
 // 合言葉（Authorization: Bearer …）がないと動かない。返すのは件数だけ。
 
 export async function POST(request: NextRequest) {
   if (!jobSecretOk(request.headers.get("authorization"))) return new Response("Unauthorized", { status: 401 });
   const purchases = await checkOverduePurchases(todayJst());
   const unmatchedStatements = await checkUnmatchedStatements();
-  return Response.json({ ok: true, purchases, unmatchedStatements });
+  const inventoryClosed = await autoClosePreviousMonth(todayJst());
+  return Response.json({ ok: true, purchases, unmatchedStatements, inventoryClosed });
 }
