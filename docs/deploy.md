@@ -107,6 +107,8 @@ app.自社ドメイン.   A   （本番の IP）
    | `GCP_BACKUP_SA` | `zb-backup@….iam.gserviceaccount.com`（手順11） |
    | `FREEE_ENABLED` | `true`（手順13。freee の Client ID・Secret を `setup.sh` で入れてから） |
    | `FREEE_COMPANY_ID` | この環境でつないでよい freee の事業所の ID（手順13。検証はテスト用の事業所、本番は本番の事業所） |
+   | `GMAIL_ENABLED` | `true`（手順15。`setup.sh` を動かし直してから） |
+   | `GMAIL_ADDRESS` | 仕入れの注文確認メールが届く会社のアドレス（手順15。例：`shiire@自社ドメイン`） |
 
    どれも秘密の値ではありません（鍵は Google Cloud の中だけにあります）。チャットに貼ってもらえれば、こちらで入れることもできます。
 5. はじめの1回は、HTTPS の証明書ができる前に反映が終わることがあります。そのときは Variables に `ZB_SMOKE_TEST` = `off` を入れておき、証明書ができたら消します。
@@ -213,6 +215,23 @@ ZERO-BIT から freee の明細を読み、仕訳を登録するための接続�
 毎日 7:13 に `/api/jobs/daily-checks` を呼び、注文から10日を過ぎても在庫反映済みにならない仕入れを ToDo（工場長）で、読んでから3日以上照合していない口座・カードの出金を ToDo（代表）で知らせます（仕様書 F3・F8）。毎月1〜3日には、前の月の在庫の評価をその時点の数字で締めます（仕様書 F7）。在庫反映済み・取消になった仕入れの ToDo は、次の見回りで自動で閉じます。
 
 この呼び出しは `setup.sh` が作ります。足された版の `setup.sh` を、検証・本番それぞれでもう一度動かしてください（作ってあるものは飛ばし、聞かれることはありません）。
+
+## 手順15　Gmail（仕入れの注文確認メール）とつなぐ
+
+仕入れ用のアドレス（Google Workspace）に届く注文確認メール（ドスパラ・Joshin web・Amazon.co.jp）を10分ごとに読み、仕入れの下書きを作ります（仕様書 F3）。Gmail は読むだけ（`gmail.readonly`）で、メールの本文は保存しません。下書きは人が確かめて確定します。
+
+1. Google Cloud（その環境のプロジェクト）→「API とサービス」→「認証情報」→ ログインに使っている OAuth クライアントを開き、「承認済みのリダイレクト URI」に次を足して保存する
+   ```
+   https://app.自社ドメイン/settings/gmail/callback      （本番）
+   https://stg.自社ドメイン/settings/gmail/callback      （検証）
+   ```
+2. 同じ「API とサービス」→「OAuth 同意画面」（Google Auth Platform）のユーザーの種類が「内部」になっていることを確かめる（会社のアカウントだけが使え、Google の審査が要らない）
+3. Cloud Shell で新しい `setup.sh` を検証・本番で動かし直す（Gmail API を有効にし、鍵 `gmail-token-key` と10分ごとの呼び出しを作る。聞かれることはない）
+4. GitHub の Environment（`staging`／`production`）の Variables に `GMAIL_ENABLED` = `true` と `GMAIL_ADDRESS` = 仕入れ用のアドレスを足して、反映する
+5. 仕入れ →「下書き」の説明の「Gmail の設定」→「Gmail につなぐ」→ 仕入れ用のアドレスの Google アカウントで「メールの表示」を許可する
+6. 「最近3日のメールを今すぐ読む」で、下書きができるか確かめる
+
+検証と本番で同じアドレスを読むと、同じ注文の下書きが両方にできます（検証の下書きは確定しなければ本物の帳簿には影響しません）。検証で試すときだけつなぎ、試し終わったら解除してください。
 
 ## 困ったとき
 

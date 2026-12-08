@@ -45,7 +45,8 @@ PostgreSQL 16 用の定義です。仕様書9章「主要データ」を表に�
 | `migrations/0036_freee_amazon_deals.sql` | Amazon の入金を freee に記帳する。送った取引の元データに入金のまとまり（`amazon_settlement`）、選択に売上・手数料・広告費の科目と税区分、販売・マーケティングの部門、入金先の口座を足す |
 | `migrations/0037_freee_import_deals.sql` | 前払いと輸入の買い付けを freee に記帳する。送った取引の元データに前払い（`agent_prepayment`。freee の取引（振替）として `freee_kind = 'transfer'`）、選択に輸入の科目・税区分・前払いの口座・振込元。freee に登録した前払いは変えさせない |
 | `migrations/0038_inventory_closes.sql` | 在庫の評価の月の締め（`inventory_closes`。区分ごとの金額を部品1個ずつの原価と最終仕入原価法の両方で、前払いの残高は別に）。締めた月は変えさせない |
-| `tests/schema_test.sql` | 動作確認（309項目）。最後に `ALL TESTS PASSED` と出れば成功 |
+| `migrations/0039_gmail_purchase_import.sql` | 仕入れ用のアドレス（Google Workspace）の注文確認メールを Gmail から読み、仕入れの下書きを作る。接続（`gmail_connections`。1つだけ）、暗号化したリフレッシュトークン（`auth.gmail_tokens`）、読んだメールの ID と結果（`gmail_messages`。本文・件名・差出人は残さない） |
+| `tests/schema_test.sql` | 動作確認（313項目）。最後に `ALL TESTS PASSED` と出れば成功 |
 
 ## 本番・検証でのマイグレーション
 

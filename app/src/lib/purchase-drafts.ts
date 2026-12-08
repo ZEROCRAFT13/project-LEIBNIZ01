@@ -15,9 +15,9 @@ export type DraftResult =
   | { ok: true; id: number }
   | { ok: false; message: string; existingDraftId?: number; existingPurchaseId?: number };
 
-/** 貼り付けたメールの本文から下書きを作る */
+/** 注文確認メールの本文から下書きを作る（貼り付け、または Gmail から自動で） */
 export async function createDraftFromMail(
-  actorId: number,
+  actorId: number | null,
   text: string,
   source: { kind: "paste" } | { kind: "email"; ref: string } = { kind: "paste" },
 ): Promise<DraftResult> {
@@ -47,7 +47,8 @@ export async function createDraftFromMail(
 
   const lines: DraftLine[] = parsed.lines.map((l) => ({ ...l, itemKey: itemKey(l.key ?? l.description) }));
   try {
-    const id = await withActor({ kind: "user", userId: actorId }, async (client) => {
+    // Gmail から自動で読んだときは、人でなくシステムが作る（created_by は空）
+    const id = await withActor(actorId === null ? { kind: "system" } : { kind: "user", userId: actorId }, async (client) => {
       const r = await client.query<{ id: number }>(
         `INSERT INTO core.purchase_drafts (source, source_ref, parser, supplier_id, supplier_order_no, ordered_on,
                                            payment_method, total_amount, tax_amount, lines, issues, created_by)

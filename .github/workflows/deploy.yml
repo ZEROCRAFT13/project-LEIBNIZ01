@@ -70,6 +70,8 @@ jobs:
       BACKUP_ON: ${{ vars.ZB_BACKUP_BUCKET != '' && vars.GCP_BACKUP_SA != '' }}
       # freee は infra/setup.sh で鍵を Secret Manager に入れ、Variables に FREEE_ENABLED = true を入れてから使う
       FREEE_ON: ${{ vars.FREEE_ENABLED == 'true' }}
+      # Gmail（仕入れのメール）は infra/setup.sh で gmail-token-key を作り、Variables に GMAIL_ENABLED = true を入れてから使う
+      GMAIL_ON: ${{ vars.GMAIL_ENABLED == 'true' }}
     steps:
       - uses: actions/checkout@v4
       - uses: google-github-actions/auth@v2
@@ -111,12 +113,15 @@ jobs:
           if [ "$FREEE_ON" = true ]; then
             SECRETS="$SECRETS,FREEE_CLIENT_ID=freee-client-id:latest,FREEE_CLIENT_SECRET=freee-client-secret:latest,FREEE_TOKEN_KEY=freee-token-key:latest"
           fi
+          if [ "$GMAIL_ON" = true ]; then
+            SECRETS="$SECRETS,GMAIL_TOKEN_KEY=gmail-token-key:latest"
+          fi
           gcloud run deploy zerobit --project="${{ vars.GCP_PROJECT_ID }}" --region="$REGION" --image="$IMAGE" \
             --service-account="${{ vars.GCP_RUN_SA }}" --add-cloudsql-instances="${{ vars.GCP_SQL_CONNECTION }}" \
             --ingress=internal-and-cloud-load-balancing --no-invoker-iam-check \
             --cpu=1 --memory=1Gi --min-instances=0 --max-instances=3 --timeout=300 \
             --set-secrets="$SECRETS" \
-            --set-env-vars="APP_URL=https://${{ vars.ZB_DOMAIN }},ZB_PUBLIC_URL=https://${{ vars.ZB_DOMAIN }},AUTH_ALLOWED_DOMAIN=${{ vars.AUTH_ALLOWED_DOMAIN }},ZB_STORAGE_BUCKET=${{ vars.ZB_STORAGE_BUCKET }},ZB_BACKUP_EXPECTED=$([ "$BACKUP_ON" = true ] && echo 1 || echo 0),SP_API_SELLER_ID=${{ vars.SP_API_SELLER_ID }},FREEE_COMPANY_ID=${{ vars.FREEE_COMPANY_ID }}"
+            --set-env-vars="APP_URL=https://${{ vars.ZB_DOMAIN }},ZB_PUBLIC_URL=https://${{ vars.ZB_DOMAIN }},AUTH_ALLOWED_DOMAIN=${{ vars.AUTH_ALLOWED_DOMAIN }},ZB_STORAGE_BUCKET=${{ vars.ZB_STORAGE_BUCKET }},ZB_BACKUP_EXPECTED=$([ "$BACKUP_ON" = true ] && echo 1 || echo 0),SP_API_SELLER_ID=${{ vars.SP_API_SELLER_ID }},FREEE_COMPANY_ID=${{ vars.FREEE_COMPANY_ID }},GMAIL_ADDRESS=${{ vars.GMAIL_ADDRESS }}"
 
       - name: バックアップのジョブ（1時間ごとに Cloud Scheduler が動かす）
         if: env.BACKUP_ON == 'true'

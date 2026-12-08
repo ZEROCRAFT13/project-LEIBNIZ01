@@ -56,7 +56,12 @@ async function PurchaseList() {
         <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
           <span>
             <span className="font-bold">メールから仕入れの下書き</span>
-            <span className="ml-2 text-sm text-stone-600">注文確認メールを貼り付けると、明細を読み取ります</span>
+            <span className="ml-2 text-sm text-stone-600">
+              仕入れ用のアドレスに届いた注文確認メールから自動で作ります（貼り付けても作れます）。
+              <Link href="/settings/gmail" className="text-blue-800 underline">
+                Gmail の設定
+              </Link>
+            </span>
           </span>
           <Link
             href="/purchases/drafts"

@@ -1,0 +1,36 @@
+"use server";
+
+import { refresh } from "next/cache";
+import { requirePurchaser } from "@/lib/auth/session";
+import { gmailConfigFromEnv } from "@/lib/gmail/client";
+import { disconnectGmail } from "@/lib/gmail/connection";
+import { importPurchaseMails } from "@/lib/gmail/import";
+
+// Gmail（仕入れのメール）の操作。最初に requirePurchaser で「代表・工場長がログインしているか」を確かめる。
+// Gmail は読むだけ。作るのは仕入れの下書き（確定は人が行う）。
+
+export type GmailState = { ok: boolean; message: string; at: number } | null;
+
+export async function readGmailNowAction(_prev: GmailState, formData: FormData): Promise<GmailState> {
+  const viewer = await requirePurchaser("/settings/gmail");
+  const config = gmailConfigFromEnv();
+  if (!config) return { ok: false, message: "この環境には Gmail の鍵がありません。", at: Date.now() };
+  const days = formData.get("days") === "14" ? 14 : 3;
+  const r = await importPurchaseMails(config, { kind: "user", userId: viewer.user.id }, "manual", days);
+  if (!r.ok) return { ok: false, message: `読めませんでした：${r.error}`, at: Date.now() };
+  refresh();
+  const s = r.summary;
+  return {
+    ok: true,
+    message: `最近${days}日のメール ${s.listed}通のうち、新しく ${s.read}通を読みました：下書き ${s.drafts}件、もうある ${s.duplicate}件、注文のメールではない ${s.notOrder}件${s.errors ? `、読めなかった ${s.errors}件` : ""}。`,
+    at: Date.now(),
+  };
+}
+
+export async function disconnectGmailAction(_prev: GmailState, formData: FormData): Promise<GmailState> {
+  const viewer = await requirePurchaser("/settings/gmail");
+  if (formData.get("sure") !== "1") return { ok: false, message: "確かめのチェックを入れてください。", at: Date.now() };
+  const done = await disconnectGmail(viewer.user.id);
+  refresh();
+  return { ok: done, message: done ? "Gmail との接続を解除しました。" : "つないでいません。", at: Date.now() };
+}
