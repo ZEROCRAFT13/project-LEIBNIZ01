@@ -36,7 +36,8 @@ PostgreSQL 16 用の定義です。仕様書9章「主要データ」を表に�
 | `seeds/` | 開発用のダミーデータ（`npm run db:seed`） |
 | `migrations/0028_purchase_cost_allocation.sql` | 国内の仕入れの送料・手数料を部品の原価に振り分ける。明細の行の振り分け額（`purchase_lines.alloc_excl_tax`。合計が送料などの税抜と合わないと止める）と、入荷のときに DB が決める1個分（`part_items.alloc_cost`）。すでにある仕入れ・入荷済みの部品にも振り分ける |
 | `migrations/0029_purchase_two_axis_status.sql` | 仕入れの状態を2つの軸に。モノに「到着済み」（送り状を読んだ／「届いた」を押した `arrived_at`）を足し、支払い（`paid_on`・`paid_source`）を持つ。すでにあるカード・現金・その他の仕入れは注文日に支払い済み |
-| `tests/schema_test.sql` | 動作確認（262項目）。最後に `ALL TESTS PASSED` と出れば成功 |
+| `migrations/0030_purchase_line_close.sql` | 届かなかった分（欠品・キャンセル）を明細ごとに閉じる（`closed_qty`・`closed_reason`）。入荷できる数と送料の振り分けは届く数で。全部そろえば在庫反映済み、1個も届かずに全部閉じたら取消 |
+| `tests/schema_test.sql` | 動作確認（271項目）。最後に `ALL TESTS PASSED` と出れば成功 |
 
 ## 本番・検証でのマイグレーション
 

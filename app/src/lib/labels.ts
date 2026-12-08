@@ -84,6 +84,12 @@ export const purchaseStatusLabel: Record<string, string> = {
   cancelled: "取消",
 };
 
+/** 届かなかった分を閉じた理由 */
+export const closeReasonLabel: Record<string, string> = {
+  shortage: "欠品",
+  cancelled: "キャンセル",
+};
+
 /** 仕入れの支払いがどうやって分かったか */
 export const paidSourceLabel: Record<string, string> = {
   at_order: "注文と同時に支払い",

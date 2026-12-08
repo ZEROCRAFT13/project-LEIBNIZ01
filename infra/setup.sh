@@ -355,6 +355,8 @@ make_job() { # 名前 スケジュール 呼ぶ先（/api/jobs/… のあと）
       { echo "  ✗ $1 を作れませんでした（gcloud scheduler jobs create http）"; exit 1; }
   fi
 }
+make_job daily-checks "13 7 * * *" "daily-checks"
+ok "毎日の見回り（在庫反映が遅れている仕入れの ToDo）：毎日 7:13"
 if [[ "$FREEE_READY" == true ]]; then
   make_job freee-keepalive "41 4 * * *" "freee-keepalive"
   ok "freee のトークンの更新：毎日 4:41"

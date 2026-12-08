@@ -6,6 +6,7 @@ import {
   PurchaseError,
   addShipment,
   cancelReceipt,
+  closeLine,
   createPurchase,
   findArrival,
   getPurchase,
@@ -354,5 +355,57 @@ describe("仕入れの2つの軸：追跡番号のない到着と、振込・代
     expect(await markUnpaid(owner, bankId)).toMatchObject({ ok: false });
     await query(`UPDATE core.purchases SET paid_on = '2026-10-25', paid_source = 'statement' WHERE id = $1`, [bankId]);
     expect(await markUnpaid(owner, bankId)).toMatchObject({ ok: false, message: expect.stringContaining("照合") });
+  });
+});
+
+describe("届かなかった分（欠品・キャンセル）を閉じる", () => {
+  let id: number;
+  let lineId: number;
+
+  beforeAll(async () => {
+    const parsed = parsePurchaseInput(
+      {
+        supplierId: String(dospara),
+        orderNo: "CLOSE-1",
+        orderedOn: "2026-10-25",
+        paymentMethod: "card",
+        tax: "",
+        lines: [
+          { partModelId: String(caseModel), description: "", qty: "3", unitPrice: "8980" },
+          { partModelId: null, description: "送料", qty: "1", unitPrice: "990" },
+        ],
+      },
+      "2026-11-01",
+    );
+    if (!parsed.ok) throw new Error(parsed.errors.join());
+    id = await createPurchase(owner, parsed.value);
+    lineId = (await getPurchase(id))!.lines[0].id;
+  });
+
+  it("入荷済みの分までは閉じられない。理由がないと閉じない。送料の行は閉じない", async () => {
+    expect(await receiveBulk(owner, lineId, 1, "")).toMatchObject({ ok: true });
+    expect(await closeLine(owner, lineId, "3", "shortage")).toMatchObject({ ok: false, message: expect.stringContaining("2個 まで") });
+    expect(await closeLine(owner, lineId, "1", "lost")).toMatchObject({ ok: false, message: expect.stringContaining("理由") });
+    expect(await closeLine(owner, lineId, "-1", "shortage")).toMatchObject({ ok: false });
+    const ship = (await getPurchase(id))!.lines[1].id;
+    expect(await closeLine(owner, ship, "1", "shortage")).toMatchObject({ ok: false });
+  });
+
+  it("1個を欠品で閉じると、残り1個が届けば在庫反映済み。送料は届いた2個に全部乗る", async () => {
+    expect(await closeLine(owner, lineId, "１", "shortage")).toEqual({ ok: true, message: "1個を届かない分として閉じました。" });
+    expect(await getPurchase(id)).toMatchObject({ status: "partially_received" });
+    expect((await getPurchase(id))!.lines[0]).toMatchObject({ closedQty: 1, closedReason: "shortage" });
+    expect(await receiveBulk(owner, lineId, 2, "")).toMatchObject({ ok: false }); // 届くのはあと1個
+    expect(await receiveBulk(owner, lineId, 1, "")).toMatchObject({ ok: true });
+    expect((await getPurchase(id))!.status).toBe("received");
+    const allocs = await query<{ a: number }>(`SELECT alloc_cost AS a FROM core.part_items WHERE purchase_line_id = $1 ORDER BY id`, [lineId]);
+    expect(allocs.map((r) => r.a)).toEqual([450, 450]); // 送料 990円（税抜 900円）を届いた2個で
+    expect((await listPurchases()).find((r) => r.id === id)).toMatchObject({ received: 2, expected: 2 });
+  });
+
+  it("0 にすると戻り、また在庫反映待ちになる", async () => {
+    expect(await closeLine(owner, lineId, "0", "")).toEqual({ ok: true, message: "届かない分の記録を戻しました。" });
+    expect(await getPurchase(id)).toMatchObject({ status: "partially_received" });
+    expect(await closeLine(owner, lineId, "0", "")).toMatchObject({ ok: false });
   });
 });

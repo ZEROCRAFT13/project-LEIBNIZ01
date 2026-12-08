@@ -9,6 +9,7 @@ import {
   PurchaseError,
   addShipment,
   cancelReceipt,
+  closeLine,
   createPurchase,
   findArrival,
   markArrived,
@@ -150,6 +151,19 @@ export async function paymentAction(_prev: ReceiveState, formData: FormData): Pr
     formData.get("paid") === "1"
       ? await markPaid(viewer.user.id, id, String(formData.get("paidOn") ?? ""), todayJst())
       : await markUnpaid(viewer.user.id, id);
+  if (r.ok) refresh();
+  return { ...r, at: Date.now() };
+}
+
+/** 届かなかった分（欠品・キャンセル）を閉じる／戻す */
+export async function closeLineAction(_prev: ReceiveState, formData: FormData): Promise<ReceiveState> {
+  const viewer = await requirePurchaser(purchasePath(formData));
+  const r = await closeLine(
+    viewer.user.id,
+    Number(formData.get("lineId")),
+    String(formData.get("closedQty") ?? ""),
+    String(formData.get("reason") ?? ""),
+  );
   if (r.ok) refresh();
   return { ...r, at: Date.now() };
 }
