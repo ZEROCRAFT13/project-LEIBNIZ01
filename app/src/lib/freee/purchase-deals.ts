@@ -2,14 +2,27 @@ import "server-only";
 import { query, withActor } from "@/lib/db";
 import { freeeGet, freeePost, type Fetch, type FreeeConfig } from "@/lib/freee/client";
 import { getFreeeAccess, getFreeeConnection } from "@/lib/freee/connection";
-import { buildPurchaseDeal, type DealDraft, type DealSettings, type PurchaseForDeal } from "@/lib/freee/purchase-deal-calc";
+import { listSettlements } from "@/lib/amazon-finance";
+import { buildAmazonDeal, type AmazonDealDraft, type AmazonDealSettings } from "@/lib/freee/amazon-deal-calc";
+import { buildPurchaseDeal, type DealBody, type DealDraft, type DealSettings, type PurchaseForDeal } from "@/lib/freee/purchase-deal-calc";
 
 // 国内の仕入れを freee の取引（支出）として登録する（仕様書 F8）。
 //   下書きは毎回 DB の値から作り直す（画面の値は信じない）。登録は人が1件ずつ押したときだけ（ルール4）。
 //   同じ仕入れからは1つの取引だけ：送る前に freee_deals に「送っている」を入れてから送り、番号を残す。
 
 type Result = { ok: true; message: string } | { ok: false; message: string };
-type Key = "purchase_account_item" | "purchase_tax_code" | "section_manufacturing";
+const PURCHASE_KEYS = ["purchase_account_item", "purchase_tax_code", "section_manufacturing"] as const;
+export const AMAZON_KEYS = [
+  "amazon_sales_account",
+  "amazon_sales_tax_code",
+  "amazon_fee_account",
+  "amazon_fee_tax_code",
+  "amazon_ads_account",
+  "section_sales",
+  "section_marketing",
+  "amazon_deposit_walletable",
+] as const;
+type Key = (typeof PURCHASE_KEYS)[number] | (typeof AMAZON_KEYS)[number];
 
 export type SettingView = Record<Key, { value: number; label: string } | null>;
 
@@ -18,7 +31,7 @@ export async function getDealSettingView(companyId: number): Promise<SettingView
     `SELECT key, value, label FROM core.freee_settings WHERE company_id = $1`,
     [companyId],
   );
-  const out = { purchase_account_item: null, purchase_tax_code: null, section_manufacturing: null } as SettingView;
+  const out = Object.fromEntries([...PURCHASE_KEYS, ...AMAZON_KEYS].map((k) => [k, null])) as SettingView;
   for (const r of rows) out[r.key] = { value: r.value, label: r.label };
   return out;
 }
@@ -29,7 +42,7 @@ function settingsOf(v: SettingView): DealSettings | null {
 }
 
 export type Option = { value: number; label: string };
-export type SettingOptions = { accountItems: Option[]; taxes: Option[]; sections: Option[] };
+export type SettingOptions = { accountItems: Option[]; taxes: Option[]; sections: Option[]; banks: Option[] };
 
 const arr = (b: unknown, k: string): Record<string, unknown>[] => {
   const v = (b as Record<string, unknown>)?.[k];
@@ -43,10 +56,11 @@ export async function loadSettingOptions(config: FreeeConfig, actorId: number, f
   const { accessToken, companyId } = a.access;
   try {
     const q = { company_id: String(companyId) };
-    const [items, taxes, sections] = await Promise.all([
+    const [items, taxes, sections, walletables] = await Promise.all([
       freeeGet(accessToken, "/api/1/account_items", q, f),
       freeeGet(accessToken, `/api/1/taxes/companies/${companyId}`, {}, f),
       freeeGet(accessToken, "/api/1/sections", q, f),
+      freeeGet(accessToken, "/api/1/walletables", q, f),
     ]);
     const opt = (rows: Record<string, unknown>[], idKey: string, nameKeys: string[]) =>
       rows.flatMap((r) => {
@@ -61,6 +75,7 @@ export async function loadSettingOptions(config: FreeeConfig, actorId: number, f
         accountItems: opt(arr(items, "account_items"), "id", ["name"]),
         taxes: opt(arr(taxes, "taxes"), "code", ["name_ja", "name"]),
         sections: opt(arr(sections, "sections"), "id", ["name"]),
+        banks: opt(arr(walletables, "walletables").filter((w) => w.type === "bank_account"), "id", ["name"]),
       },
     };
   } catch (e) {
@@ -188,19 +203,34 @@ export async function registerPurchaseDeal(actorId: number, config: FreeeConfig,
   const draft = buildPurchaseDeal(p, conn.companyId, settings, today);
   if (draft.state !== "ready") return { ok: false, message: draft.reason };
 
-  // 送る前に「送っている」を残す（同じ仕入れを二重に送らない）
+  return sendDeal(actorId, config, conn.companyId, "purchase", purchaseId, draft, f);
+}
+
+/**
+ * 取引を freee に送る（仕入れ・Amazon の入金で共通）。送る前に「送っている」を残し（同じ元データを二重に送らない）、
+ * 成功したら番号を残す。4xx は記録を消してやり直せるように、通信の失敗・5xx は「分からない」にする
+ */
+async function sendDeal(
+  actorId: number,
+  config: FreeeConfig,
+  companyId: number,
+  sourceType: "purchase" | "amazon_settlement",
+  sourceId: number,
+  draft: { body: DealBody; amount: number; settled: boolean },
+  f: Fetch = fetch,
+): Promise<Result> {
   let rowId: number;
   try {
     rowId = await withActor({ kind: "user", userId: actorId }, async (c) => {
       const r = await c.query<{ id: number }>(
         `INSERT INTO core.freee_deals (source_type, source_id, company_id, status, issue_date, amount, settled, payload, created_by)
-         VALUES ('purchase', $1, $2, 'sending', $3, $4, $5, $6, $7) RETURNING id`,
-        [purchaseId, conn.companyId, draft.body.issue_date, draft.amount, draft.settled, JSON.stringify(draft.body), actorId],
+         VALUES ($1, $2, $3, 'sending', $4, $5, $6, $7, $8) RETURNING id`,
+        [sourceType, sourceId, companyId, draft.body.issue_date, draft.amount, draft.settled, JSON.stringify(draft.body), actorId],
       );
       return r.rows[0].id;
     });
   } catch {
-    return { ok: false, message: "この仕入れは、ほかの画面で登録しているところです。" };
+    return { ok: false, message: "これは、もう送った記録があるか、ほかの画面で登録しているところです。" };
   }
 
   const a = await getFreeeAccess(config, { kind: "user", userId: actorId }, f);
@@ -214,7 +244,7 @@ export async function registerPurchaseDeal(actorId: number, config: FreeeConfig,
       const id = (r.body as { deal?: { id?: unknown } })?.deal?.id;
       if (typeof id === "number" && Number.isSafeInteger(id) && id > 0) {
         await c.query(`UPDATE core.freee_deals SET status = 'registered', freee_deal_id = $2, registered_at = now(), error = NULL WHERE id = $1`, [rowId, id]);
-        return { ok: true, message: `freee に登録しました（取引 ${id}、${draft.settled ? "支払い済み" : "未決済"}）。` };
+        return { ok: true, message: `freee に登録しました（取引 ${id}、${draft.settled ? "決済あり" : "未決済"}）。` };
       }
       await c.query(`UPDATE core.freee_deals SET status = 'unknown', error = $2 WHERE id = $1`, [rowId, "freee の返事に取引の番号がありません"]);
       return { ok: false, message: "freee の返事に取引の番号がありません。freee で登録されたか確かめてください。" };
@@ -242,4 +272,137 @@ export async function resolveUnknownDeal(actorId: number, rowId: number, freeeDe
     );
     return r.rowCount === 1 ? { ok: true, message: `取引 ${freeeDealId} として登録済みにしました。` } : { ok: false, message: "その記録はありません。" };
   });
+}
+
+// ---------- Amazon の入金（作る順の9番目） ----------
+
+function amazonSettingsOf(v: SettingView): AmazonDealSettings | null {
+  const need = [v.amazon_sales_account, v.amazon_sales_tax_code, v.amazon_fee_account, v.amazon_fee_tax_code, v.amazon_ads_account, v.section_sales, v.section_marketing];
+  if (need.some((x) => x === null)) return null;
+  return {
+    salesAccount: v.amazon_sales_account!.value,
+    salesTax: v.amazon_sales_tax_code!.value,
+    feeAccount: v.amazon_fee_account!.value,
+    feeTax: v.amazon_fee_tax_code!.value,
+    adsAccount: v.amazon_ads_account!.value,
+    sectionSales: v.section_sales!.value,
+    sectionMarketing: v.section_marketing!.value,
+    depositWalletable: v.amazon_deposit_walletable?.value ?? null,
+  };
+}
+
+export type AmazonChoice = {
+  salesAccount: number;
+  salesTax: number;
+  feeAccount: number;
+  feeTax: number;
+  adsAccount: number;
+  sectionSales: number;
+  sectionMarketing: number;
+  /** 0 なら選ばない（未決済で登録する） */
+  depositWalletable: number;
+};
+
+/** Amazon の入金の科目・税区分・部門・入金先を選ぶ（freee の選択肢にあるものだけ） */
+export async function saveAmazonDealSettings(actorId: number, config: FreeeConfig, chosen: AmazonChoice, f: Fetch = fetch): Promise<Result> {
+  const o = await loadSettingOptions(config, actorId, f);
+  if (!o.ok) return { ok: false, message: `freee の選択肢を読めませんでした：${o.error}` };
+  const pick = (list: Option[], v: number) => list.find((x) => x.value === v);
+  const rows = [
+    ["amazon_sales_account", pick(o.options.accountItems, chosen.salesAccount)],
+    ["amazon_sales_tax_code", pick(o.options.taxes, chosen.salesTax)],
+    ["amazon_fee_account", pick(o.options.accountItems, chosen.feeAccount)],
+    ["amazon_fee_tax_code", pick(o.options.taxes, chosen.feeTax)],
+    ["amazon_ads_account", pick(o.options.accountItems, chosen.adsAccount)],
+    ["section_sales", pick(o.options.sections, chosen.sectionSales)],
+    ["section_marketing", pick(o.options.sections, chosen.sectionMarketing)],
+  ] as const;
+  if (rows.some(([, x]) => !x)) return { ok: false, message: "勘定科目・税区分・部門を freee の選択肢から選んでください。" };
+  const bank = chosen.depositWalletable ? pick(o.options.banks, chosen.depositWalletable) : null;
+  if (chosen.depositWalletable && !bank) return { ok: false, message: "入金先の口座を freee の選択肢から選んでください。" };
+  await withActor({ kind: "user", userId: actorId }, async (c) => {
+    for (const [key, opt] of rows) {
+      await c.query(
+        `INSERT INTO core.freee_settings (company_id, key, value, label) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (company_id, key) DO UPDATE SET value = EXCLUDED.value, label = EXCLUDED.label, updated_at = now()`,
+        [o.companyId, key, opt!.value, opt!.label],
+      );
+    }
+    if (bank) {
+      await c.query(
+        `INSERT INTO core.freee_settings (company_id, key, value, label) VALUES ($1, 'amazon_deposit_walletable', $2, $3)
+         ON CONFLICT (company_id, key) DO UPDATE SET value = EXCLUDED.value, label = EXCLUDED.label, updated_at = now()`,
+        [o.companyId, bank.value, bank.label],
+      );
+    } else {
+      await c.query(`DELETE FROM core.freee_settings WHERE company_id = $1 AND key = 'amazon_deposit_walletable'`, [o.companyId]);
+    }
+  });
+  return { ok: true, message: "保存しました。" };
+}
+
+export type AmazonDealRow = {
+  settlementRowId: number;
+  settlementId: string;
+  periodStart: Date;
+  periodEnd: Date | null;
+  draft: AmazonDealDraft;
+  pending: { id: number; status: string; error: string | null } | null;
+};
+
+/** まだ freee に登録していない Amazon の入金のまとまり（新しい順、直近24） */
+export async function listAmazonDeals(): Promise<{ companyId: number | null; settings: SettingView | null; rows: AmazonDealRow[] }> {
+  const conn = await getFreeeConnection();
+  if (!conn) return { companyId: null, settings: null, rows: [] };
+  const view = await getDealSettingView(conn.companyId);
+  const settings = amazonSettingsOf(view);
+  const [settlements, deals] = await Promise.all([
+    listSettlements(24),
+    query<{ sourceId: number; id: number; status: string; error: string | null }>(
+      `SELECT source_id AS "sourceId", id, status, error FROM core.freee_deals WHERE source_type = 'amazon_settlement'`,
+    ),
+  ]);
+  const byId = new Map(deals.map((d) => [d.sourceId, d]));
+  return {
+    companyId: conn.companyId,
+    settings: view,
+    rows: settlements
+      .filter((s) => byId.get(s.id)?.status !== "registered")
+      .map((s) => {
+        const d = byId.get(s.id);
+        return {
+          settlementRowId: s.id,
+          settlementId: s.settlementId,
+          periodStart: s.periodStart,
+          periodEnd: s.periodEnd,
+          draft: buildAmazonDeal(s, conn.companyId, settings),
+          pending: d ? { id: d.id, status: d.status, error: d.error } : null,
+        };
+      }),
+  };
+}
+
+export type RegisteredAmazonDeal = { id: number; settlementId: string; issueDate: string; amount: number; settled: boolean; freeeDealId: number; registeredAt: Date };
+
+export async function listRegisteredAmazonDeals(limit = 30): Promise<RegisteredAmazonDeal[]> {
+  return query<RegisteredAmazonDeal>(
+    `SELECT d.id, s.settlement_id AS "settlementId", d.issue_date AS "issueDate", d.amount, d.settled, d.freee_deal_id AS "freeeDealId",
+            d.registered_at AS "registeredAt"
+       FROM core.freee_deals d JOIN core.amazon_settlements s ON s.id = d.source_id
+      WHERE d.source_type = 'amazon_settlement' AND d.status = 'registered'
+      ORDER BY d.registered_at DESC LIMIT $1`,
+    [limit],
+  );
+}
+
+/** Amazon の入金のまとまりを1つ freee に登録する。下書きは DB から作り直し、登録できる状態のときだけ送る */
+export async function registerAmazonDeal(actorId: number, config: FreeeConfig, settlementRowId: number, f: Fetch = fetch): Promise<Result> {
+  const conn = await getFreeeConnection();
+  if (!conn || conn.status !== "active") return { ok: false, message: "freee につながっていません（設定の「freee との接続」から）。" };
+  const { rows } = await listAmazonDeals();
+  const row = rows.find((r) => r.settlementRowId === settlementRowId);
+  if (!row) return { ok: false, message: "その入金のまとまりは、もう登録したか、ありません。" };
+  if (row.pending) return { ok: false, message: "このまとまりは送った記録があります。freee で確かめてから、片づけてください。" };
+  if (row.draft.state !== "ready") return { ok: false, message: row.draft.reason };
+  return sendDeal(actorId, config, conn.companyId, "amazon_settlement", settlementRowId, row.draft, f);
 }

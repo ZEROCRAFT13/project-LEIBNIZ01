@@ -3,7 +3,7 @@
 import { refresh } from "next/cache";
 import { requireFinance } from "@/lib/auth/session";
 import { freeeConfigFromEnv } from "@/lib/freee/client";
-import { registerPurchaseDeal, resolveUnknownDeal, saveDealSettings } from "@/lib/freee/purchase-deals";
+import { registerAmazonDeal, registerPurchaseDeal, resolveUnknownDeal, saveAmazonDealSettings, saveDealSettings } from "@/lib/freee/purchase-deals";
 import { todayJst } from "@/lib/format";
 
 // freee への記帳の操作。最初に requireFinance で「代表・管理がログインしているか」を確かめる。
@@ -39,5 +39,35 @@ export async function resolveDealAction(_prev: DealState, formData: FormData): P
   const raw = String(formData.get("freeeDealId") ?? "").normalize("NFKC").trim();
   const r = await resolveUnknownDeal(viewer.user.id, Number(formData.get("rowId")), raw === "" ? null : /^\d{1,15}$/.test(raw) ? Number(raw) : -1);
   if (r.ok) refresh();
+  return { ...r, at: Date.now() };
+}
+
+const AMAZON_PATH = "/finance/freee-deals/amazon";
+
+export async function saveAmazonSettingsAction(_prev: DealState, formData: FormData): Promise<DealState> {
+  const viewer = await requireFinance(AMAZON_PATH);
+  const config = freeeConfigFromEnv();
+  if (!config) return { ok: false, message: "この環境には freee の鍵がありません。", at: Date.now() };
+  const n = (k: string) => Number(formData.get(k) ?? 0);
+  const r = await saveAmazonDealSettings(viewer.user.id, config, {
+    salesAccount: n("salesAccount"),
+    salesTax: n("salesTax"),
+    feeAccount: n("feeAccount"),
+    feeTax: n("feeTax"),
+    adsAccount: n("adsAccount"),
+    sectionSales: n("sectionSales"),
+    sectionMarketing: n("sectionMarketing"),
+    depositWalletable: n("depositWalletable"),
+  });
+  if (r.ok) refresh();
+  return { ...r, at: Date.now() };
+}
+
+export async function registerAmazonDealAction(_prev: DealState, formData: FormData): Promise<DealState> {
+  const viewer = await requireFinance(AMAZON_PATH);
+  const config = freeeConfigFromEnv();
+  if (!config) return { ok: false, message: "この環境には freee の鍵がありません。", at: Date.now() };
+  const r = await registerAmazonDeal(viewer.user.id, config, Number(formData.get("settlementRowId")));
+  refresh();
   return { ...r, at: Date.now() };
 }
