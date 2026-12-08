@@ -7,7 +7,7 @@ import { disconnectGmail, saveGmailConnection } from "@/lib/gmail/connection";
 import { importPurchaseMails, listGmailLog } from "@/lib/gmail/import";
 import { applyWaitingMailEvents, listMailEvents } from "@/lib/purchase-mail-events";
 import { createPurchase, findArrival, getPurchase } from "@/lib/purchasing";
-import { amazonDeliveredMail, dosparaShippedMail } from "@/test/mail-fixtures";
+import { amazonDeliveredMail, dosparaShippedMail, sofmapOrderMail } from "@/test/mail-fixtures";
 
 const config = gmailConfigFromEnv({
   GOOGLE_CLIENT_ID: "cid",
@@ -24,6 +24,10 @@ const mails: Record<string, unknown> = {
   "18c0000000003002": mail("18c0000000003002", amazonDeliveredMail({ orderNo: "249-0000301-0000301" })),
   "18c0000000003003": mail("18c0000000003003", dosparaShippedMail({ orderNo: "EC0000003003", tracking: ["12-34"] })),
   "18c0000000003004": mail("18c0000000003004", dosparaShippedMail({ orderNo: "EC0000003001", tracking: ["111100003001"] })), // 同じ知らせの再送
+  // 形の変わった（読めない）コジマの注文のメール
+  "18c0000000003005": mail("18c0000000003005", "【コジマネット】ご注文ありがとうございます\n新しい形の注文書\n注文No: 2026000003005"),
+  // 注文日が本文にないソフマップの注文のメール
+  "18c0000000003006": mail("18c0000000003006", sofmapOrderMail({ orderNo: "000003006" })),
 };
 const fakeGoogle = (async (input: string | URL) => {
   const url = new URL(String(input));
@@ -71,7 +75,7 @@ describe("発送・配達のメールで仕入れの状態を進める", () => {
   it("発送のお知らせで追跡番号を登録して輸送中に。仕入れがまだなければ待つ。読めない発送のメールは「読めない」", async () => {
     p1 = await purchase(dospara, "EC0000003001");
     const r = await importPurchaseMails(config, { kind: "system" }, "scheduled", 3, fakeGoogle);
-    expect(r).toEqual({ ok: true, summary: { listed: 4, read: 4, drafts: 0, shipping: 3, notOrder: 0, duplicate: 0, errors: 1 } });
+    expect(r).toEqual({ ok: true, summary: { listed: 6, read: 6, drafts: 1, shipping: 3, notOrder: 0, duplicate: 0, errors: 2 } });
 
     const p = await getPurchase(p1);
     expect(p?.status).toBe("in_transit");
@@ -97,6 +101,28 @@ describe("発送・配達のメールで仕入れの状態を進める", () => {
       detail: "ドスパラの発送のメール：注文 EC0000003003 の追跡番号が読み取れませんでした。",
     });
     expect(log.find((l) => l.messageId === "18c0000000003001")).toMatchObject({ result: "shipping", detail: "ドスパラ：発送の知らせ（2個口）" });
+  });
+
+  it("ショップのメールなのに読めなければ「読めない」にして、ToDo（代表）で知らせる（形が変わったかもしれない）", async () => {
+    const log = await listGmailLog();
+    expect(log.find((l) => l.messageId === "18c0000000003005")).toMatchObject({
+      result: "error",
+      detail: "コジマネットの注文・発送のメールらしいが読めない（メールの形が変わったかもしれない）",
+    });
+    const [t] = await query<{ status: string; role_code: string; description: string }>(
+      `SELECT status, role_code, description FROM core.tasks WHERE source_ref = 'gmail:unreadable' ORDER BY id DESC LIMIT 1`,
+    );
+    expect(t).toMatchObject({ status: "todo", role_code: "ceo" });
+    expect(t.description).toContain("ドスパラ・コジマネット");
+  });
+
+  it("本文に注文日がないメールは、受け取った日（日本時間）を注文日にして知らせる", async () => {
+    const [d] = await query<{ ordered_on: string; issues: string[] }>(
+      `SELECT ordered_on::text, issues FROM core.purchase_drafts WHERE supplier_order_no = '000003006'`,
+    );
+    expect(d.ordered_on).toBe("2025-12-05");
+    expect(d.issues).toContain("注文日はメールを受け取った日（2025-12-05）にしました。ちがっていたら直してください。");
+    expect(d.issues).not.toContain("注文日が読み取れませんでした。");
   });
 
   it("届いた荷物の送り状を読むと、その仕入れが開く", async () => {
@@ -140,6 +166,6 @@ describe("発送・配達のメールで仕入れの状態を進める", () => {
 
   it("もう一度読んでも、同じメールは読まない", async () => {
     const r = await importPurchaseMails(config, { kind: "system" }, "scheduled", 3, fakeGoogle);
-    expect(r).toMatchObject({ ok: true, summary: { listed: 4, read: 0 } });
+    expect(r).toMatchObject({ ok: true, summary: { listed: 6, read: 0 } });
   });
 });

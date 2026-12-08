@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getPool, query } from "@/lib/db";
 import { getPurchase } from "@/lib/purchasing";
-import { amazonMail, amazonTwoOrdersMail, dosparaMail, joshinMail } from "@/test/mail-fixtures";
+import { amazonMail, amazonTwoOrdersMail, appliedOrderMail, dosparaMail, dosparaShippedMail, joshinMail } from "@/test/mail-fixtures";
 import { confirmDraft, createDraftFromMail, discardDraft, getDraft, listOpenDrafts } from "./purchase-drafts";
 
 let owner: number;
@@ -210,5 +210,20 @@ describe("Joshin と Amazon のメール", () => {
       ok: false,
       message: "この注文の下書きは、もうあります。",
     });
+  });
+
+  it("発送のお知らせを貼り付けたら、下書きは作らずにそう伝える", async () => {
+    expect(await createDraftFromMail(owner, dosparaShippedMail({}))).toMatchObject({
+      ok: false,
+      message: expect.stringContaining("発送・配達のお知らせのメールです"),
+    });
+  });
+
+  it("アプライドネット：商品コードで型番の対応を覚える鍵を作る", async () => {
+    const r = await createDraftFromMail(owner, appliedOrderMail({ orderNo: "P100000000000000777" }));
+    if (!r.ok) throw new Error(r.message);
+    const d = await getDraft(r.id);
+    expect(d?.lines.map((l) => l.itemKey)).toEqual(["applied:0000-0000000000001-ds", "applied:0000-0000000000002-ds"]);
+    expect(d?.orderedOn).toBe("2026-11-24");
   });
 });

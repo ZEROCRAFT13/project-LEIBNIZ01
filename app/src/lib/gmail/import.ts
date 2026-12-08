@@ -4,6 +4,8 @@ import { query, withActor, type Actor } from "@/lib/db";
 import { gmailGet, newMailQuery, type Fetch, type GmailConfig } from "@/lib/gmail/client";
 import { getGmailAccess, reportGmailHealth } from "@/lib/gmail/connection";
 import { extractMailText, type GmailPart } from "@/lib/gmail/mime";
+import { todayJst } from "@/lib/format";
+import { looksLikeShopMail } from "@/lib/order-mail";
 import { createDraftFromMail } from "@/lib/purchase-drafts";
 import { applyWaitingMailEvents } from "@/lib/purchase-mail-events";
 import { parseShippingMail, type MailEvent } from "@/lib/shipping-mail";
@@ -18,6 +20,7 @@ import { completeTask, findOpenTask } from "@/lib/tasks";
 const KIND = "gmail_purchases";
 const MAX_MESSAGES = 200;
 const DRAFT_TODO = "purchase-drafts:open";
+const UNREADABLE_TODO = "gmail:unreadable";
 
 export type GmailImportSummary = {
   listed: number;
@@ -81,6 +84,7 @@ export async function importPurchaseMails(
       (await query<{ id: string }>(`SELECT message_id AS id FROM core.gmail_messages WHERE message_id = ANY($1)`, [ids])).map((r) => r.id),
     );
 
+    const unreadable: string[] = []; // 読めなかったショップのメール
     for (const id of ids.filter((x) => !done.has(x))) {
       let msg: MessageReply;
       try {
@@ -112,9 +116,14 @@ export async function importPurchaseMails(
         } else {
           result = "error";
           detail = `${ship.supplierName}の発送のメール：${ship.issues[0] ?? "読めませんでした。"}`.slice(0, 200);
+          unreadable.push(ship.supplierName);
         }
       } else {
-        const d = await createDraftFromMail(null, text, { kind: "email", ref: `gmail:${id}` });
+        const d = await createDraftFromMail(null, text, {
+          kind: "email",
+          ref: `gmail:${id}`,
+          receivedOn: receivedAt ? todayJst(receivedAt) : null,
+        });
         if (d.ok) {
           result = "draft";
           draftId = d.id;
@@ -123,8 +132,13 @@ export async function importPurchaseMails(
           result = "duplicate";
           detail = d.message.slice(0, 200);
         } else if (d.message.includes("対応しているショップ")) {
-          result = "not_order";
-          detail = "注文確認メールではない（対応していないショップ）";
+          // 対応しているショップの注文・発送のメールらしいのに読めない → メールの形が変わったかもしれない
+          const shop = looksLikeShopMail(text);
+          result = shop ? "error" : "not_order";
+          detail = shop
+            ? `${shop}の注文・発送のメールらしいが読めない（メールの形が変わったかもしれない）`
+            : "注文確認メールではない（対応していないショップ）";
+          if (shop) unreadable.push(shop);
         } else {
           result = "error";
           detail = d.message.slice(0, 200);
@@ -156,6 +170,18 @@ export async function importPurchaseMails(
       await c.query(`UPDATE core.gmail_connections SET last_read_at = now(), last_error = NULL WHERE id = $1`, [access.connectionId]);
       // 発送・配達の知らせを、見つかった仕入れに反映する（下書きが確定されるのを待っていたものも）
       await applyWaitingMailEvents(c);
+      // ショップのメールなのに読めなかった → ショップがメールの形を変えたかもしれないので、ToDo（代表）で知らせる
+      if (unreadable.length > 0) {
+        await notifyOnce(
+          c,
+          UNREADABLE_TODO,
+          "仕入れのメールで読めないものがありました",
+          `${[...new Set(unreadable)].join("・")}のメールが読めませんでした。ショップがメールの形を変えたかもしれません。` +
+            "このメールの注文は、下書き・発送の登録ができていません。仕入れ →「仕入れを登録」から手で登録し、" +
+            "そのメールを（宛名・住所・電話番号を黒く塗ってから）開発に渡してください。読めなかったメールは設定 →「Gmail」で見られます：/settings/gmail",
+          "ceo",
+        );
+      }
       // 確定待ちの下書きがあれば ToDo（工場長）、なくなれば閉じる
       const open = await c.query<{ n: number }>(`SELECT count(*)::int AS n FROM core.purchase_drafts WHERE status = 'open'`);
       if (open.rows[0].n > 0) {

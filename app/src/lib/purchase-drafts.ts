@@ -4,6 +4,7 @@ import { query, withActor } from "@/lib/db";
 import { SUPPORTED_SHOPS, itemKey, parseOrderMails, splitLineTotal, type ParsedLine, type ParsedOrder } from "@/lib/order-mail";
 import { PAYMENT_METHODS, splitTax10, type LineInput, type PaymentMethod } from "@/lib/purchase-calc";
 import { PurchaseError, duplicatePurchaseError, insertPurchase } from "@/lib/purchasing";
+import { parseShippingMail } from "@/lib/shipping-mail";
 
 // 仕入れの下書き。注文確認メールを読んで作り、人が確かめて「確定」すると仕入れになる。
 // メールの本文は保存しない（宛名・住所が入っているため）。読み取った項目だけを残す。
@@ -20,10 +21,17 @@ export type DraftResult =
 export async function createDraftFromMail(
   actorId: number | null,
   text: string,
-  source: { kind: "paste" } | { kind: "email"; ref: string } = { kind: "paste" },
+  /** receivedOn：メールを受け取った日（本文に注文日がないショップは、この日を注文日にする） */
+  source: { kind: "paste" } | { kind: "email"; ref: string; receivedOn?: string | null } = { kind: "paste" },
 ): Promise<DraftResult> {
   if (text.trim() === "") return { ok: false, message: "メールの本文を貼り付けてください。" };
   if (text.length > 200_000) return { ok: false, message: "本文が長すぎます。注文の部分だけを貼り付けてください。" };
+  if (parseShippingMail(text)) {
+    return {
+      ok: false,
+      message: "これは発送・配達のお知らせのメールです。下書きは注文確認メールから作ります（Gmail につないでいれば、発送・配達のメールは自動で仕入れに反映します）。",
+    };
+  }
   const orders = parseOrderMails(text);
   if (orders.length === 0) {
     return {
@@ -36,12 +44,25 @@ export async function createDraftFromMail(
   let firstFailure: Extract<DraftResult, { ok: false }> | null = null;
   for (const [i, parsed] of orders.entries()) {
     const ref = source.kind === "email" ? (i === 0 ? source.ref : `${source.ref}#${i + 1}`) : null;
-    const r = await createOne(actorId, parsed, source.kind, ref);
+    const r = await createOne(actorId, withReceivedDate(parsed, source.kind === "email" ? source.receivedOn : null), source.kind, ref);
     if (r.ok) ids.push(r.id);
     else firstFailure ??= r;
   }
   if (ids.length > 0) return { ok: true, id: ids[0], ids };
   return firstFailure!;
+}
+
+/** 本文に注文日がなければ、メールを受け取った日を注文日にする（確定のときに人が確かめる） */
+function withReceivedDate(parsed: ParsedOrder, receivedOn: string | null | undefined): ParsedOrder {
+  if (parsed.orderedOn || !receivedOn || !/^\d{4}-\d{2}-\d{2}$/.test(receivedOn)) return parsed;
+  return {
+    ...parsed,
+    orderedOn: receivedOn,
+    issues: [
+      ...parsed.issues.filter((i) => i !== "注文日が読み取れませんでした。"),
+      `注文日はメールを受け取った日（${receivedOn}）にしました。ちがっていたら直してください。`,
+    ],
+  };
 }
 
 async function createOne(
