@@ -6,7 +6,7 @@ import { partCategoryLabel } from "@/lib/labels";
 import { formatThousandths, PART_CATEGORIES, SUPPLIER_KINDS } from "@/lib/master-calc";
 
 const inputClass = "h-11 rounded-md border border-stone-400 bg-white px-3";
-const supplierKindLabel: Record<string, string> = { shop: "ショップ", distributor: "代理店", other: "その他" };
+const supplierKindLabel: Record<string, string> = { shop: "ショップ", distributor: "代理店", import_agent: "輸入代行", other: "その他" };
 
 function Result({ state }: { state: MasterState }) {
   if (!state) return null;

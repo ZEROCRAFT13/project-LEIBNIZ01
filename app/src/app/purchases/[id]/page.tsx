@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { ReceiveLine } from "@/components/purchases/receive-line";
+import { AddCostForm, CostButton, DutyForm } from "@/components/imports/import-forms";
 import { CloseLine } from "@/components/purchases/close-line";
 import { ShipmentPanel } from "@/components/purchases/shipment-panel";
 import { StatusPanel } from "@/components/purchases/status-panel";
@@ -12,6 +13,8 @@ import { Card, Loading, Tag } from "@/components/ui";
 import { requirePurchaser } from "@/lib/auth/session";
 import { yen, ymd } from "@/lib/format";
 import { documentKindLabel, label, partCategoryLabel, paymentMethodLabel, purchaseStatusLabel } from "@/lib/labels";
+import { basisLabel } from "@/lib/import-calc";
+import { getImportPlan, type ImportPlan } from "@/lib/imports";
 import { perUnitAlloc } from "@/lib/purchase-calc";
 import { getPurchase, type PurchaseLineView } from "@/lib/purchasing";
 
@@ -43,7 +46,7 @@ async function Purchase({
   if (!purchase) notFound();
 
   const open = purchase.status !== "cancelled";
-  const documents = await documentsForPurchase(purchase.id);
+  const [documents, importPlan] = await Promise.all([documentsForPurchase(purchase.id), purchase.kind === "import" ? getImportPlan(purchase.id) : null]);
   const arrivedShipment = purchase.shipments.find((s) => String(s.id) === arrived);
   const firstOpen = purchase.lines.find((l) => l.model && l.items.length < l.qty - l.closedQty && l.model.serialRequired);
 
@@ -102,6 +105,12 @@ async function Purchase({
         </Card>
       )}
 
+      {importPlan && (
+        <Card title="輸入の諸費用と原価" aside={importPlan.confirmedAt ? `原価を確定しました（${ymd(importPlan.confirmedAt)}）` : "原価はまだ確定していません"}>
+          <ImportPanel purchaseId={purchase.id} plan={importPlan} open={open} />
+        </Card>
+      )}
+
       <Card title="発送" aside={purchase.shipments.length > 0 ? `${purchase.shipments.length}個口` : undefined}>
         <ShipmentPanel
           purchaseId={purchase.id}
@@ -111,7 +120,9 @@ async function Purchase({
         />
       </Card>
 
-      {purchase.lines.map((line) => (
+      {purchase.lines
+        .filter((line) => purchase.kind !== "import" || line.model) // 輸入の諸費用は上の表に出す
+        .map((line) => (
         <LineCard
           key={line.id}
           purchaseId={purchase.id}
@@ -240,4 +251,77 @@ function goodsTone(status: string): "amber" | "blue" | "green" | "gray" {
   if (status === "cancelled") return "gray";
   if (status === "ordered") return "amber";
   return "blue";
+}
+
+/** 輸入の買い付け：諸費用（請求が来るたびに足す）、書類の関税、振り分けの見込みと原価の確定 */
+function ImportPanel({ purchaseId, plan, open }: { purchaseId: number; plan: ImportPlan; open: boolean }) {
+  const editable = open && !plan.confirmedAt;
+  return (
+    <div className="flex flex-col gap-4 px-5 py-4 text-sm">
+      {plan.costs.length === 0 ? (
+        <p className="text-stone-600">諸費用はまだありません。代行手数料・国際送料・関税などの請求が来たら足してください。</p>
+      ) : (
+        <table className="w-full">
+          <thead className="text-left text-stone-600">
+            <tr>
+              <th className="py-1 font-medium">諸費用</th>
+              <th className="py-1 text-right font-medium">額</th>
+              <th className="py-1 font-medium">振り分けの基準</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {plan.costs.map((c) => (
+              <tr key={c.id} className="border-t border-stone-100">
+                <td className="py-1">{c.description}</td>
+                <td className="py-1 text-right font-mono">{yen(c.amount)}</td>
+                <td className="py-1 text-stone-600">{basisLabel[c.basis]}</td>
+                <td className="py-1 text-right">{editable && <CostButton purchaseId={purchaseId} op="remove" lineId={c.id}>消す</CostButton>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {editable && <AddCostForm purchaseId={purchaseId} />}
+
+      <table className="w-full">
+        <thead className="text-left text-stone-600">
+          <tr>
+            <th className="py-1 font-medium">商品</th>
+            <th className="py-1 text-right font-medium">商品代</th>
+            <th className="py-1 text-right font-medium">書類の関税</th>
+            <th className="py-1 text-right font-medium">{plan.confirmedAt ? "振り分けた諸費用" : "振り分けの見込み"}</th>
+            <th className="py-1 text-right font-medium">1個の原価（目安）</th>
+          </tr>
+        </thead>
+        <tbody>
+          {plan.goods.map((g) => (
+            <tr key={g.id} className="border-t border-stone-100">
+              <td className="py-1">
+                {g.name} × {g.qty}
+              </td>
+              <td className="py-1 text-right font-mono">{yen(g.goods)}</td>
+              <td className="py-1 text-right">
+                {editable ? <DutyForm purchaseId={purchaseId} lineId={g.id} duty={g.duty} /> : <span className="font-mono">{g.duty === null ? "—" : yen(g.duty)}</span>}
+              </td>
+              <td className="py-1 text-right font-mono">{yen(g.alloc)}</td>
+              <td className="py-1 text-right font-mono">{yen(g.unitCost)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="text-stone-600">
+        原価に入れる諸費用 {yen(plan.costTotal)}　輸入消費税（原価に入れない） {yen(plan.importVat)}。国際送料は型番の箱の容積（なければ重さ、なければ数）、関税は書類の額（全部の商品にあれば）、ほかは商品代で分けます。
+      </p>
+      {editable && plan.costs.length > 0 && (
+        <CostButton
+          purchaseId={purchaseId}
+          op="confirm"
+          confirmText="請求がすべてそろった。確定すると諸費用は変えられず、入荷済みの部品にも振り分けを足します"
+        >
+          原価を確定
+        </CostButton>
+      )}
+    </div>
+  );
 }

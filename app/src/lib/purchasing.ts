@@ -173,6 +173,8 @@ export type PurchaseView = {
   arrivedAt: Date | null;
   paidOn: string | null;
   paidSource: string | null;
+  /** domestic（国内の通販など）／import（輸入の買い付け） */
+  kind: "domestic" | "import";
   lines: PurchaseLineView[];
   shipments: Shipment[];
 };
@@ -190,7 +192,7 @@ export async function getPurchase(id: number): Promise<PurchaseView | null> {
   const [p] = await query<Omit<PurchaseView, "lines">>(
     `SELECT p.id, s.name AS supplier, p.supplier_order_no AS "orderNo", p.ordered_on AS "orderedOn",
             p.total_amount AS total, p.tax_amount AS tax, p.payment_method AS "paymentMethod", p.status,
-            p.arrived_at AS "arrivedAt", p.paid_on AS "paidOn", p.paid_source AS "paidSource"
+            p.arrived_at AS "arrivedAt", p.paid_on AS "paidOn", p.paid_source AS "paidSource", p.kind
        FROM core.purchases p JOIN core.suppliers s ON s.id = p.supplier_id
       WHERE p.id = $1`,
     [id],
