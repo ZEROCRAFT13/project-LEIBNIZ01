@@ -21,7 +21,8 @@ const fakeFreee = (async (input: string | URL, init?: RequestInit) => {
   if (url.pathname === "/api/1/account_items") return json({ account_items: [{ id: 101, name: "仕入高" }, { id: 102, name: "消耗品費" }] });
   if (url.pathname === `/api/1/taxes/companies/${COMPANY}`)
     return json({ taxes: [{ code: 136, name_ja: "課対仕入10%", available: true }, { code: 999, name_ja: "使わない", available: false }] });
-  if (url.pathname === "/api/1/sections") return json({ sections: [{ id: 501, name: "製造" }] });
+  if (url.pathname === "/api/1/sections") return json({ sections: [{ id: 501, name: "製造" }, { id: 502, name: "販売" }, { id: 503, name: "マーケティング" }] });
+  if (url.pathname === "/api/1/walletables") return json({ walletables: [{ id: 11, type: "bank_account", name: "テスト銀行" }, { id: 22, type: "credit_card", name: "テストカード" }] });
   if (url.pathname === "/api/1/deals" && init?.method === "POST") {
     posted.push(JSON.parse(String(init.body)));
     if (dealReply === "network") throw new Error("reset");

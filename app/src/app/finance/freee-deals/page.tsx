@@ -15,9 +15,14 @@ export default function FreeeDealsPage() {
     <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 px-4 py-8 sm:px-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold">freee への記帳（国内の仕入れ）</h1>
-        <Link href="/finance" className="flex h-11 items-center rounded-md border border-blue-800 px-4 font-bold text-blue-800">
-          ← 売上・入金
-        </Link>
+        <div className="flex gap-2">
+          <Link href="/finance/freee-deals/amazon" className="flex h-11 items-center rounded-md border border-blue-800 px-4 font-bold text-blue-800">
+            Amazon の入金 →
+          </Link>
+          <Link href="/finance" className="flex h-11 items-center rounded-md border border-blue-800 px-4 font-bold text-blue-800">
+            ← 売上・入金
+          </Link>
+        </div>
       </div>
       <Suspense fallback={<Loading />}>
         <Deals />

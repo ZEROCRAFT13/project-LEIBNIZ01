@@ -21,7 +21,7 @@ export type PurchaseForDeal = {
 export type DealBody = {
   company_id: number;
   issue_date: string;
-  type: "expense";
+  type: "expense" | "income";
   ref_number?: string;
   details: { account_item_id: number; tax_code: number; section_id: number; amount: number; description: string }[];
   payments?: { date: string; from_walletable_type: string; from_walletable_id: number; amount: number }[];
