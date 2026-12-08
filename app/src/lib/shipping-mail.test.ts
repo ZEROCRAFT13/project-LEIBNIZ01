@@ -9,6 +9,7 @@ import {
   dosparaMail,
   dosparaShippedMail,
   joshinMail,
+  joshinShippedMail,
   kojimaShippedMail,
   sofmapShippedMail,
 } from "@/test/mail-fixtures";
@@ -25,6 +26,18 @@ describe("発送・配達のメール", () => {
       issues: [],
     });
     expect(parseShippingMail(dosparaShippedMail({ carrier: "佐川急便" }))?.events[0].carrier).toBe("sagawa");
+  });
+
+  it("Joshin：ご注文番号【】と、「,」で並んだ伝票番号を読む（電話番号の行は読まない）", () => {
+    expect(parseShippingMail(joshinShippedMail({ orderNo: "66000777", tracking: ["555566667777", "555566668888"] }))).toEqual({
+      parser: "joshin",
+      supplierName: "Joshin",
+      events: [
+        { orderNo: "66000777", event: "shipped", carrier: "yamato", trackingNo: "555566667777" },
+        { orderNo: "66000777", event: "shipped", carrier: "yamato", trackingNo: "555566668888" },
+      ],
+      issues: [],
+    });
   });
 
   it("アプライドネット：注文番号が追跡番号より後に書いてあっても読む。ほかの運送会社の案内の行には惑わされない", () => {
@@ -69,6 +82,8 @@ describe("発送・配達のメール", () => {
     expect(parseOrderMail(dosparaShippedMail({}))).toBeNull();
     expect(parseOrderMail(sofmapShippedMail({}))).toBeNull();
     expect(parseOrderMail(kojimaShippedMail({}))).toBeNull();
+    expect(parseOrderMail(joshinShippedMail({}))).toBeNull();
+    expect(parseOrderMail(appliedShippedMail({}))).toBeNull();
   });
 
   it("追跡番号が読めなければ、気になる点に残す", () => {

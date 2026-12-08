@@ -158,6 +158,33 @@ function parseKojima(text: string): ParsedShippingMail | null {
 }
 
 // ---------------------------------------------------------------------
+// Joshin web（「[Joshin web] 商品出荷のご案内」）
+//   ご注文番号【00000000】
+//   宅配会社：ヤマト運輸
+//   伝票番号：000000000000,000000000000   ← 何個口かは「,」で並ぶ
+// ---------------------------------------------------------------------
+function parseJoshin(text: string): ParsedShippingMail | null {
+  if (!/joshin/i.test(text) || !/伝票番号\s*:/.test(text)) return null;
+  const orderNo =
+    text.match(/ご注文番号\s*:?\s*【\s*(\d{5,15})\s*】/)?.[1] ?? text.match(/お問い合わせ番号\s*:\s*(\d{5,15})/)?.[1] ?? null;
+  const carriers = [...text.matchAll(/宅配会社\s*:\s*([^\n]+)/g)];
+  const events: MailEvent[] = [];
+  for (const m of text.matchAll(/伝票番号\s*:\s*([0-9A-Za-z, 、\t-]+)/g)) {
+    const name = carriers.filter((c) => (c.index ?? 0) < (m.index ?? 0)).pop()?.[1] ?? "";
+    for (const raw of m[1].split(/[,、\s]+/)) {
+      const no = normalizeTracking(raw);
+      if (orderNo && isTrackingNo(no) && !events.some((e) => e.trackingNo === no)) {
+        events.push({ orderNo, event: "shipped", carrier: carrierFrom(name), trackingNo: no });
+      }
+    }
+  }
+  const issues: string[] = [];
+  if (!orderNo) issues.push("注文番号が読み取れませんでした。");
+  else if (events.length === 0) issues.push("追跡番号が読み取れませんでした。");
+  return { parser: "joshin", supplierName: "Joshin", events, issues };
+}
+
+// ---------------------------------------------------------------------
 // Amazon.co.jp（「配達済み: 「○○」N点」）
 //   荷物は配達済みです!
 //   注文番号 249-0000000-0000000
@@ -175,10 +202,10 @@ function parseAmazonDelivered(text: string): ParsedShippingMail | null {
   };
 }
 
-const PARSERS = [parseAmazonDelivered, parseDospara, parseApplied, parseSofmap, parseKojima];
+const PARSERS = [parseAmazonDelivered, parseDospara, parseJoshin, parseApplied, parseSofmap, parseKojima];
 
 /** 対応しているショップの一覧（画面の説明用） */
-export const SHIPPING_MAIL_SHOPS = ["ドスパラ", "ソフマップ", "コジマネット", "アプライドネット"];
+export const SHIPPING_MAIL_SHOPS = ["ドスパラ", "Joshin web", "ソフマップ", "コジマネット", "アプライドネット"];
 export const DELIVERED_MAIL_SHOPS = ["Amazon.co.jp"];
 
 /** 発送・配達のメールを読む。発送・配達のメールでなければ null（注文確認メールとして読むかは呼ぶ側が決める） */

@@ -257,3 +257,84 @@ export function amazonTwoOrdersMail(): string {
     "©2026 Amazon.com. All rights reserved.",
   ].join("\n");
 }
+
+/** Joshin web「商品出荷のご案内」（何個口かは伝票番号が「,」で並ぶ） */
+export function joshinShippedMail(opts: { orderNo?: string; tracking?: string[] } = {}): string {
+  const no = opts.orderNo ?? "66000001";
+  const tracking = opts.tracking ?? ["555566667777", "555566668888"];
+  return [
+    `[Joshin web] 商品出荷のご案内 ( お問い合わせ番号 :${no})`,
+    "Joshin web 事務局 <auto@joshin.example>",
+    "日頃は、Joshin web をご利用いただきまして誠にありがとうございます。",
+    "ご注文いただきました商品を、本日出荷いたしましたので",
+    "宅配便伝票番号をご案内させていただきます。",
+    ` ご注文番号【${no}】`,
+    " 弊社センター出荷日：2026年11月22日",
+    "----------------",
+    "宅配会社：ヤマト運輸",
+    `伝票番号：${tracking.join(",")}`,
+    "「荷物お問い合わせシステム」",
+    ` https://tracking.example/yamato?no01=${tracking[0]}`,
+    " TEL:0000-00-0000",
+    "----------------",
+    "■ご注文内容のご確認",
+    ` 【${no}】`,
+    "株式会社Joshin Joshin web事務局",
+  ].join("\n");
+}
+
+/** ソフマップ・ドットコム「お申込ありがとうございます。」（商品ごとの金額はない） */
+export function sofmapOrderMail(opts: { orderNo?: string; items?: { name: string; qty: number }[]; total?: number; shipping?: number } = {}): string {
+  const items = opts.items ?? [{ name: "マザーボード Ｂ８５０Ｍ－Ｘ ＷｉＦｉ…", qty: 1 }];
+  return [
+    `ソフマップ・ドットコム (No.${opts.orderNo ?? "000000001"}) お申込ありがとうございます。`,
+    "ソフマップ・ドットコム <support@cc.sofmap.example>",
+    "見本 太郎 様",
+    "このたびはソフマップ・ドットコムをご利用いただき、誠にありがとうございます。",
+    "＜お支払い方法＞ ＜お支払い回数＞",
+    " クレジットカード 翌月１回払い",
+    "＜ご注文番号＞",
+    `  ${opts.orderNo ?? "000000001"}`,
+    "＜商 品 名＞             ＜数量＞",
+    ...items.map((i) => `・(新品) ${i.name} ${i.qty}個`),
+    "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━",
+    ...(opts.shipping ? [`   送料 ${opts.shipping.toLocaleString()}円`] : []),
+    `   ご注文合計額 ${(opts.total ?? 13980).toLocaleString()}円`,
+    `   お支払い総額 ${(opts.total ?? 13980).toLocaleString()}円`,
+  ].join("\n");
+}
+
+/** アプライドネット「ご注文ありがとうございました。」（自動返信。お客様情報の欄がある。テストで返さないことを確かめる） */
+export function appliedOrderMail(opts: { orderNo?: string; shipping?: number } = {}): string {
+  const ship = opts.shipping ?? 0;
+  return [
+    "【アプライドネット】ご注文ありがとうございました。",
+    "アプライドネット <order@applied-net.example>",
+    "見本(ミホン)様",
+    "■注意□ こちらは自動返信メールです。注文確定メールではございません。",
+    "【注文情報】",
+    "ご注文日:2026-11-24 (11:42:42)",
+    `注文番号:${opts.orderNo ?? "P100000000000000001"}`,
+    "----------------------------------------------------------------------",
+    "お客様情報",
+    "■注文者 見本 ミホン",
+    "■ご住所 〒999-9999 架空県見本市1-2-3",
+    "[TEL]:099-9999-9999",
+    "----------------------------------------------------------------------",
+    "■ご注文内容",
+    "※ 商品名 : メーカーK PCケース ミニタワー ピラーレス ARGBファン2個標準搭載 ガラスパ",
+    "ネル Micro-ATX 【キャンセル不可】 (2～5営業日で出荷予定)",
+    "※ 商品コード : 0000-0000000000001-ds",
+    "※ 小計 : 6,450円 X 2個 = 12,900円 (税込)",
+    "※ 商品名 : メーカーF ケースファン 120mm",
+    "※ 商品コード : 0000-0000000000002-ds",
+    "※ 小計 : 980円 X 3個 = 2,940円 (税込)",
+    "※ 配送方法 : ヤマト運輸・ゆうパック 他",
+    `※ 送料 : ${ship.toLocaleString()}円`,
+    "-----------------------------------------------------------",
+    `商品合計(税込) : 15,840円`,
+    `注文合計額 : ${(15840 + ship).toLocaleString()}円`,
+    "■決済情報",
+    "クレジットカード",
+  ].join("\n");
+}

@@ -1,6 +1,6 @@
 // 注文確認メールの読み取り（金額の検算もふくむ。お金の計算なのでテストする: ルール10）
 import { describe, expect, it } from "vitest";
-import { amazonMail, amazonTwoOrdersMail, dosparaMail, joshinMail } from "@/test/mail-fixtures";
+import { amazonMail, amazonTwoOrdersMail, appliedOrderMail, dosparaMail, joshinMail, sofmapOrderMail } from "@/test/mail-fixtures";
 import { itemKey, parseOrderMail, parseOrderMails, splitLineTotal } from "./order-mail";
 
 describe("ドスパラの「ご注文確定のお知らせ」", () => {
@@ -237,3 +237,54 @@ describe("印刷やコピーで行が崩れたメール", () => {
     expect(parseOrderMail(text)).toMatchObject({ total: 49960, issues: [] });
   });
 });
+
+describe("ソフマップ・ドットコムの「お申込ありがとうございます」", () => {
+  it("商品が1つなら、合計（送料を除く）をその商品の金額にする。全角の商品名もそろえる", () => {
+    const r = parseOrderMail(sofmapOrderMail({ orderNo: "000000123", total: 14860, shipping: 880 }));
+    expect(r).toMatchObject({ parser: "sofmap", supplierName: "ソフマップ", orderNo: "000000123", orderedOn: null, paymentMethod: "card", total: 14860 });
+    expect(r?.lines).toEqual([
+      { description: "マザーボード B850M-X WiFi...", qty: 1, unitPrice: null, lineTotal: 13980, kind: "item" },
+      { description: "送料", qty: 1, unitPrice: 880, lineTotal: 880, kind: "fee" },
+    ]);
+    expect(r?.issues).toEqual(["商品名が途中までしか書かれていません。型番をよく確かめてください。", "注文日が読み取れませんでした。"]);
+  });
+
+  it("商品が2つ以上なら金額を分けられないので、手で登録するよう知らせる", () => {
+    const r = parseOrderMail(sofmapOrderMail({ items: [{ name: "メモリ 16GB", qty: 2 }, { name: "SSD 1TB", qty: 1 }], total: 30000 }));
+    expect(r?.lines.map((l) => [l.description, l.qty, l.lineTotal])).toEqual([
+      ["メモリ 16GB", 2, 0],
+      ["SSD 1TB", 1, 0],
+    ]);
+    expect(r?.issues[0]).toContain("商品ごとの金額が書いてありません");
+  });
+});
+
+describe("アプライドネットの「ご注文ありがとうございました」", () => {
+  it("商品名（次の行に続いても）・商品コード・単価×数量・送料・合計を読む。お客様情報は返さない", () => {
+    const r = parseOrderMail(appliedOrderMail({ orderNo: "P100000000000000123", shipping: 990 }));
+    expect(r).toMatchObject({
+      parser: "applied",
+      supplierName: "アプライドネット",
+      orderNo: "P100000000000000123",
+      orderedOn: "2026-11-24",
+      paymentMethod: "card",
+      total: 16830,
+    });
+    expect(r?.lines).toEqual([
+      {
+        description: "メーカーK PCケース ミニタワー ピラーレス ARGBファン2個標準搭載 ガラスパ ネル Micro-ATX 【キャンセル不可】 (2~5営業日で出荷予定)",
+        qty: 2,
+        unitPrice: 6450,
+        lineTotal: 12900,
+        kind: "item",
+        key: "applied:0000-0000000000001-ds",
+      },
+      { description: "メーカーF ケースファン 120mm", qty: 3, unitPrice: 980, lineTotal: 2940, kind: "item", key: "applied:0000-0000000000002-ds" },
+      { description: "送料", qty: 1, unitPrice: 990, lineTotal: 990, kind: "fee" },
+    ]);
+    expect(r?.issues).toEqual([expect.stringContaining("自動返信")]);
+    const json = JSON.stringify(r);
+    for (const pii of ["見本", "ミホン", "架空県", "999-9999"]) expect(json).not.toContain(pii);
+  });
+});
+

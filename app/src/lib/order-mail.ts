@@ -160,7 +160,8 @@ function parseDospara(text: string): ParsedOrder | null {
 //   ご注文番号:【66447416】
 // ---------------------------------------------------------------------
 function parseJoshin(text: string): ParsedOrder | null {
-  if (!/Joshin/i.test(text) || !/■ご注文内容/.test(text)) return null;
+  // 「商品出荷のご案内」にも「■ご注文内容のご確認」があるので、伝票番号のあるメールは読まない（発送のメールとして読む）
+  if (!/Joshin/i.test(text) || !/■ご注文内容/.test(text) || /伝票番号\s*:/.test(text)) return null;
 
   const orderNo = text.match(/ご注文番号\s*:\s*【?\s*(\d{5,15})\s*】?/)?.[1] ?? text.match(/お問い合わせ番号\s*:\s*(\d{5,15})/)?.[1] ?? null;
   const d = text.match(/ご注文日\s*:\s*(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/);
@@ -309,10 +310,143 @@ function parseAmazon(text: string): ParsedOrder[] | null {
   });
 }
 
-const PARSERS: ((text: string) => ParsedOrder | ParsedOrder[] | null)[] = [parseDospara, parseJoshin, parseAmazon];
+// ---------------------------------------------------------------------
+// ソフマップ・ドットコム（「(No.000000000) お申込ありがとうございます。」）
+//   ＜お支払い方法＞ ＜お支払い回数＞
+//    クレジットカード 翌月１回払い
+//   ＜ご注文番号＞
+//     000000000
+//   ＜商 品 名＞             ＜数量＞
+//   ・(新品) 商品名（途中で「…」と切れることがある） 1個
+//   ご注文合計額 13,980円
+// 商品ごとの金額は書いていない。商品が1つなら合計（送料などを除く）をその商品の金額にする。
+// 2つ以上なら分けられないので、気になる点に残す（確定できないので「仕入れを登録」から手で）。
+// 注文日は本文にないので、メールを受け取った日を使う（呼ぶ側）。
+// ---------------------------------------------------------------------
+function parseSofmap(text: string): ParsedOrder | null {
+  if (!/sofmap|ソフマップ/i.test(text) || !/<ご注文番号>/.test(text) || !/<商\s*品\s*名>/.test(text)) return null;
+  if (/配送会社\s*:|発送しました/.test(text)) return null; // 発送のメールとして読む
+
+  const orderNo = text.match(/<ご注文番号>\s*(\d{6,15})/)?.[1] ?? null;
+  const payment = text.match(/<お支払い?方法>[^\n]*\n\s*([^\n]+)/)?.[1] ?? "";
+  const rows = text.split("\n").map((r) => r.trim());
+  const items: { name: string; qty: number }[] = [];
+  for (const r of rows) {
+    const m = r.match(/^・\s*(.+?)\s+(\d+)\s*個$/);
+    if (m) items.push({ name: m[1].replace(/^\((?:新品|中古)\)\s*/, ""), qty: Number(m[2]) });
+  }
+  const fees: ParsedLine[] = [];
+  for (const m of text.matchAll(/(送料|代引き?手数料|決済手数料)\s*:?\s*([\d,]+)\s*円/g)) {
+    const amount = yenNum(m[2]);
+    if (amount > 0) fees.push({ description: m[1], qty: 1, unitPrice: amount, lineTotal: amount, kind: "fee" });
+  }
+  const totalText = text.match(/ご注文合計額\s*:?\s*([\d,]+)\s*円/)?.[1] ?? text.match(/お支払い総額\s*:?\s*([\d,]+)\s*円/)?.[1];
+  const total = totalText ? yenNum(totalText) : null;
+
+  const issues: string[] = [];
+  const feeSum = fees.reduce((s, f) => s + f.lineTotal, 0);
+  let lines: ParsedLine[];
+  if (items.length === 1 && total !== null && total - feeSum >= 0) {
+    lines = [{ description: items[0].name, qty: items[0].qty, unitPrice: null, lineTotal: total - feeSum, kind: "item" }];
+  } else {
+    lines = items.map((i) => ({ description: i.name, qty: i.qty, unitPrice: null, lineTotal: 0, kind: "item" as const }));
+    if (items.length > 1) {
+      issues.push("ソフマップのメールには商品ごとの金額が書いてありません。この下書きは確定できないので、「仕入れを登録」から手で登録してください。");
+    }
+  }
+  if (lines.some((l) => /\.\.\.$/.test(l.description))) {
+    issues.push("商品名が途中までしか書かれていません。型番をよく確かめてください。");
+  }
+  return check({
+    parser: "sofmap",
+    supplierName: "ソフマップ",
+    orderNo,
+    orderedOn: null,
+    paymentMethod: paymentFrom(payment),
+    total,
+    tax: null,
+    lines: [...lines, ...fees],
+    issues,
+  });
+}
+
+// ---------------------------------------------------------------------
+// アプライドネット（「【アプライドネット】ご注文ありがとうございました。」自動返信）
+//   ご注文日:2026-11-24 (11:42:42)
+//   注文番号:P000000000000000000
+//   ※ 商品名 : 商品名（長いと次の行に続く）
+//   ※ 商品コード : 0000-0000000000000-ds
+//   ※ 小計 : 6,450円 X 2個 = 12,900円 (税込)
+//   ※ 送料 : 0円
+//   注文合計額 : 12,900円
+//   ■決済情報
+//   クレジットカード
+// ---------------------------------------------------------------------
+function parseApplied(text: string): ParsedOrder | null {
+  if (!/applied-net|アプライド/i.test(text) || !/※\s*商品名/.test(text) || /送り状番号\s*:/.test(text)) return null;
+
+  const orderNo = text.match(/(?:^|\n)[ \t]*注文番号\s*:\s*([A-Z]?\d{6,25})/)?.[1] ?? null;
+  const d = text.match(/ご注文日\s*:\s*(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  const orderedOn = d ? `${d[1]}-${d[2].padStart(2, "0")}-${d[3].padStart(2, "0")}` : null;
+  const payment = text.match(/■\s*決済情報\s*\n\s*([^\n]+)/)?.[1] ?? "";
+
+  const lines: ParsedLine[] = [];
+  const blocks = text.split(/※\s*商品名\s*:?/).slice(1);
+  for (const b of blocks) {
+    const code = b.match(/※\s*商品コード\s*:\s*(\S+)/)?.[1];
+    const name = b.split(/※\s*商品コード|※\s*小計/)[0].replace(/\s+/g, " ").trim();
+    // 小計の行は「6,450円 X 2個 = 12,900円」。印刷で単位が前の行にずれても読めるようにする
+    const sub = b.match(/※\s*小計[^\d]{0,40}?([\d,]+)\s*円?\s*[X×x*]\s*(\d+)\s*個?\s*=\s*([\d,]+)/);
+    if (!name || !sub) continue;
+    lines.push({
+      description: name.slice(0, 200),
+      qty: Number(sub[2]),
+      unitPrice: yenNum(sub[1]),
+      lineTotal: yenNum(sub[3]),
+      kind: "item",
+      key: code ? `applied:${code}` : undefined,
+    });
+  }
+  const fee = text.match(/※\s*送料\s*:\s*([\d,]+)\s*円/)?.[1];
+  if (fee && yenNum(fee) > 0) lines.push({ description: "送料", qty: 1, unitPrice: yenNum(fee), lineTotal: yenNum(fee), kind: "fee" });
+  const totalText = text.match(/注文合計額\s*:\s*([\d,]+)\s*円?/)?.[1] ?? text.match(/お支払い?金額[^\d\n]{0,10}:\s*([\d,]+)/)?.[1];
+
+  return check({
+    parser: "applied",
+    supplierName: "アプライドネット",
+    orderNo,
+    orderedOn,
+    paymentMethod: paymentFrom(payment),
+    total: totalText ? yenNum(totalText) : null,
+    tax: null,
+    lines,
+    issues: ["アプライドネットの注文のメールは自動返信です（お店の確定前）。送料などの最終金額が変わっていないか、出荷のメールで確かめてください。"],
+  });
+}
+
+const PARSERS: ((text: string) => ParsedOrder | ParsedOrder[] | null)[] = [parseDospara, parseJoshin, parseAmazon, parseSofmap, parseApplied];
+
+// 読めなかったメールのうち、対応しているショップの注文・発送のメールらしいもの（ショップがメールの形を変えたかもしれない）を見つける
+const SHOP_MARKERS: [string, RegExp][] = [
+  ["ドスパラ", /dospara|ドスパラ/i],
+  ["Joshin web", /joshin/i],
+  ["Amazon.co.jp", /amazon\.co\.jp/i],
+  ["ソフマップ", /sofmap|ソフマップ/i],
+  ["コジマネット", /kojima|コジマ/i],
+  ["アプライドネット", /applied-net|アプライド/i],
+];
+const ORDER_WORDS =
+  /ご注文を?(?:承り|ありがとう|確定)|お申込み?ありがとう|注文済み|出荷(?:の|いたし|致し|準備|しました)|発送(?:の|いたし|致し|しました|済み)|配達済み|伝票番号|送り状番号|追跡番号/;
+
+/** 対応しているショップの注文・発送のメールらしければ、そのショップの名前（読めなかったときに、形が変わったかを知らせるため） */
+export function looksLikeShopMail(raw: string): string | null {
+  const text = normalizeMailText(raw);
+  if (!ORDER_WORDS.test(text)) return null;
+  return SHOP_MARKERS.find(([, re]) => re.test(text))?.[0] ?? null;
+}
 
 /** 対応しているショップの一覧（画面の説明用） */
-export const SUPPORTED_SHOPS = ["ドスパラ", "Joshin web", "Amazon.co.jp"];
+export const SUPPORTED_SHOPS = ["ドスパラ", "Joshin web", "Amazon.co.jp", "ソフマップ", "アプライドネット"];
 
 /** メールの文字をそろえる（全角→半角など）。右から左の向きを指定する見えない文字（Amazon のメールに入っている）も取る */
 export function normalizeMailText(raw: string): string {
