@@ -35,7 +35,8 @@ PostgreSQL 16 用の定義です。仕様書9章「主要データ」を表に�
 | `migrations/0027_freee_connection.sql` | freee との接続（`core.freee_connections`：事業所・状態・つないだ人。有効な接続は1つだけ）と、暗号化したリフレッシュトークン（`auth.freee_tokens`。監査ログに値を残さない）。トークンの更新の記録（integration_runs の `freee_keepalive`） |
 | `seeds/` | 開発用のダミーデータ（`npm run db:seed`） |
 | `migrations/0028_purchase_cost_allocation.sql` | 国内の仕入れの送料・手数料を部品の原価に振り分ける。明細の行の振り分け額（`purchase_lines.alloc_excl_tax`。合計が送料などの税抜と合わないと止める）と、入荷のときに DB が決める1個分（`part_items.alloc_cost`）。すでにある仕入れ・入荷済みの部品にも振り分ける |
-| `tests/schema_test.sql` | 動作確認（253項目）。最後に `ALL TESTS PASSED` と出れば成功 |
+| `migrations/0029_purchase_two_axis_status.sql` | 仕入れの状態を2つの軸に。モノに「到着済み」（送り状を読んだ／「届いた」を押した `arrived_at`）を足し、支払い（`paid_on`・`paid_source`）を持つ。すでにあるカード・現金・その他の仕入れは注文日に支払い済み |
+| `tests/schema_test.sql` | 動作確認（262項目）。最後に `ALL TESTS PASSED` と出れば成功 |
 
 ## 本番・検証でのマイグレーション
 

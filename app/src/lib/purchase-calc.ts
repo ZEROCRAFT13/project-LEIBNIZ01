@@ -4,6 +4,24 @@
 export const PAYMENT_METHODS = ["card", "bank", "cash", "cod", "other"] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
+/** 注文と同時に払い終わる支払い方（カード・現金・その他のコード決済など）。振込・代引きはあとで払う（仕様書 F3） */
+export function paidAtOrder(method: string): boolean {
+  return method === "card" || method === "cash" || method === "other";
+}
+
+/** 仕入れの2つの軸（仕様書 F3）。モノの状態の並び順と、まだ在庫反映が終わっていない状態 */
+export const GOODS_STATUSES = ["ordered", "in_transit", "arrived", "partially_received", "received", "cancelled"] as const;
+export const OPEN_GOODS_STATUSES: readonly string[] = ["ordered", "in_transit", "arrived", "partially_received"];
+
+/** 支払い済みにする日：空なら今日。未来・おかしな日付・注文日より前は断る */
+export function parsePaidOn(raw: string, orderedOn: string, today: string): { ok: true; value: string } | { ok: false; message: string } {
+  const v = raw.normalize("NFKC").trim() || today;
+  if (!isDate(v)) return { ok: false, message: "支払った日を正しく入れてください。" };
+  if (v > today) return { ok: false, message: "支払った日が未来になっています。" };
+  if (v < orderedOn) return { ok: false, message: "支払った日が注文日より前になっています。" };
+  return { ok: true, value: v };
+}
+
 export const MAX_LINES = 50;
 export const MAX_QTY = 999;
 export const MAX_UNIT_PRICE = 10_000_000;
@@ -105,7 +123,7 @@ function int(v: unknown): number | null {
   return /^\d+$/.test(s) ? Number(s) : null;
 }
 
-function isDate(s: string): boolean {
+export function isDate(s: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
   const d = new Date(`${s}T00:00:00Z`);
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;

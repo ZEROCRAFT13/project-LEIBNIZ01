@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { ReceiveLine } from "@/components/purchases/receive-line";
 import { ShipmentPanel } from "@/components/purchases/shipment-panel";
+import { StatusPanel } from "@/components/purchases/status-panel";
 import { UploadBox } from "@/components/documents/upload-box";
 import { documentsForPurchase } from "@/lib/documents";
 import { Card, Loading, Tag } from "@/components/ui";
@@ -50,19 +51,8 @@ async function Purchase({
       <header className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-2xl font-bold">{purchase.supplier}</h1>
-          <Tag
-            tone={
-              purchase.status === "received"
-                ? "green"
-                : purchase.status === "cancelled"
-                  ? "gray"
-                  : purchase.status === "ordered"
-                    ? "amber"
-                    : "blue"
-            }
-          >
-            {label(purchaseStatusLabel, purchase.status)}
-          </Tag>
+          <Tag tone={goodsTone(purchase.status)}>{label(purchaseStatusLabel, purchase.status)}</Tag>
+          <Tag tone={purchase.paidOn ? "green" : "amber"}>{purchase.paidOn ? "支払い済み" : "未払い"}</Tag>
         </div>
         <dl className="flex flex-wrap gap-x-6 gap-y-1 text-sm text-stone-700">
           <div>
@@ -96,6 +86,19 @@ async function Purchase({
         <p role="status" className="rounded-md bg-green-100 px-4 py-3 text-green-950">
           追跡番号 <span className="font-mono font-bold">{arrivedShipment.trackingNo}</span> の荷物が届きました。箱のシリアルを読んで入荷してください。
         </p>
+      )}
+
+      {open && (
+        <Card title="状態">
+          <StatusPanel
+            purchaseId={purchase.id}
+            status={purchase.status}
+            arrivedManually={purchase.arrivedAt !== null}
+            hasDelivered={purchase.shipments.some((s) => s.deliveredAt !== null)}
+            paidOn={purchase.paidOn}
+            paidSource={purchase.paidSource}
+          />
+        </Card>
       )}
 
       <Card title="発送" aside={purchase.shipments.length > 0 ? `${purchase.shipments.length}個口` : undefined}>
@@ -217,4 +220,12 @@ function AllocNote({ line }: { line: PurchaseLineView }) {
       送料など +{yen(line.alloc)} → 原価 1個 {cost}（税抜）
     </span>
   );
+}
+
+/** モノの状態の色：到着待ちは黄、途中は青、在庫反映済みは緑 */
+function goodsTone(status: string): "amber" | "blue" | "green" | "gray" {
+  if (status === "received") return "green";
+  if (status === "cancelled") return "gray";
+  if (status === "ordered") return "amber";
+  return "blue";
 }

@@ -6,6 +6,8 @@ import {
   isTrackingNo,
   normalizeBoxLocation,
   normalizeTracking,
+  paidAtOrder,
+  parsePaidOn,
   parsePurchaseInput,
   perUnitAlloc,
   purchaseTotals,
@@ -217,5 +219,22 @@ describe("送料などを部品の原価に振り分ける", () => {
     expect(perUnitAlloc(665, 2)).toEqual({ low: 332, high: 333, highCount: 1 });
     expect(perUnitAlloc(91, 3)).toEqual({ low: 30, high: 31, highCount: 1 });
     expect(perUnitAlloc(90, 3)).toEqual({ low: 30, high: 30, highCount: 0 });
+  });
+});
+
+describe("仕入れの支払い", () => {
+  it("カード・現金・その他は注文と同時に支払い済み。振込・代引きはあとで", () => {
+    expect(["card", "cash", "other"].every(paidAtOrder)).toBe(true);
+    expect(paidAtOrder("bank")).toBe(false);
+    expect(paidAtOrder("cod")).toBe(false);
+  });
+
+  it("支払った日：空なら今日。全角の数字も読む。未来と注文日より前は断る", () => {
+    expect(parsePaidOn("", "2026-10-01", "2026-11-01")).toEqual({ ok: true, value: "2026-11-01" });
+    expect(parsePaidOn("２０２６-１０-０５", "2026-10-01", "2026-11-01")).toEqual({ ok: true, value: "2026-10-05" });
+    expect(parsePaidOn("2026-10-01", "2026-10-01", "2026-11-01")).toEqual({ ok: true, value: "2026-10-01" });
+    expect(parsePaidOn("2026-11-02", "2026-10-01", "2026-11-01")).toMatchObject({ ok: false });
+    expect(parsePaidOn("2026-09-30", "2026-10-01", "2026-11-01")).toMatchObject({ ok: false });
+    expect(parsePaidOn("2026-02-30", "2026-01-01", "2026-11-01")).toMatchObject({ ok: false });
   });
 });
