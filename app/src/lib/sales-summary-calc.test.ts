@@ -1,0 +1,65 @@
+// 売上サマリーの計算（DB を使わない。数字は作り物）
+import { describe, expect, it } from "vitest";
+import { changePct, summarizeMonth, type MonthInput, type SumsInput } from "@/lib/sales-summary-calc";
+
+const sums = (s: Partial<SumsInput>): SumsInput => ({ sales: 0, promotion: 0, refund: 0, amazonFees: 0, fbaFees: 0, ads: 0, other: 0, ...s });
+
+// 機種A：2台、売上 300,000、割引 −10,000、手数料 −30,000（うち出品の広告費 −5,000）、原価 200,000 → 粗利 60,000（広告費の後）
+const rowA = {
+  sums: sums({ sales: 300000, promotion: -10000, amazonFees: -20000, fbaFees: -5000, ads: -5000 }),
+  row: { units: 2, revenue: 290000, fees: -30000, cost: 200000, gross: 60000 },
+};
+// 機種B：1台、売上 120,000、手数料 −12,000、原価を出せない
+const rowB = {
+  sums: sums({ sales: 120000, amazonFees: -12000 }),
+  row: { units: 1, revenue: 120000, fees: -12000, cost: null, gross: null },
+};
+
+describe("月の売上サマリー", () => {
+  it("粗利（広告費の前）− 広告費 − その他の費用 = 貢献利益。原価のない機種は粗利から外し、売上を別に出す", () => {
+    const m: MonthInput = {
+      month: "2026-11",
+      rows: [rowA, rowB],
+      unallocated: sums({ ads: -20000, fbaFees: -3000, other: -4900 }),
+    };
+    const s = summarizeMonth(m);
+    expect(s).toEqual({
+      month: "2026-11",
+      units: 3,
+      revenue: 410000,
+      missingRevenue: 120000,
+      missingUnits: 1,
+      fees: 25000,
+      cost: 200000,
+      gross: 65000,
+      ads: 25000,
+      otherCosts: 7900,
+      contribution: 32100,
+      marginPct: 22.4, // 65,000 ÷ 290,000
+      tacosPct: 6.1, // 25,000 ÷ 410,000
+      hasData: true,
+    });
+    // 内訳が合う：売上 − 原価のない機種の売上 − 手数料 − 原価 = 粗利
+    expect(s.revenue - s.missingRevenue - s.fees - s.cost).toBe(s.gross);
+  });
+
+  it("原価がそろっていれば、貢献利益は機種ごとの粗利の合計 ＋ 機種にひもづかない取引の合計と同じ", () => {
+    const u = sums({ ads: -20000, amazonFees: -4900, refund: -1000 });
+    const s = summarizeMonth({ month: "2026-10", rows: [rowA], unallocated: u });
+    const uTotal = Object.values(u).reduce((a, b) => a + b, 0);
+    expect(s.contribution).toBe(rowA.row.gross + uTotal);
+    expect(s.revenue).toBe(289000);
+  });
+
+  it("取引のない月は hasData = false、率は出さない", () => {
+    const s = summarizeMonth({ month: "2026-01", rows: [], unallocated: sums({}) });
+    expect(s).toMatchObject({ hasData: false, units: 0, revenue: 0, contribution: 0, marginPct: null, tacosPct: null });
+  });
+
+  it("前の月からの増減。前の月が0以下なら出さない", () => {
+    expect(changePct(110, 100)).toBe(10);
+    expect(changePct(2, 3)).toBe(-33.3);
+    expect(changePct(5, 0)).toBeNull();
+    expect(changePct(5, -10)).toBeNull();
+  });
+});
