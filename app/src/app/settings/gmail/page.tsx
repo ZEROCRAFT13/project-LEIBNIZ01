@@ -88,6 +88,7 @@ async function Gmail({ searchParams }: { searchParams: PageProps<"/settings/gmai
           {config && (
             <p className="text-sm text-stone-600">
               {config.allowedAddress ? `この環境でつなげるアドレス：${config.allowedAddress}` : `この環境でつなげるアドレス：@${config.domain} のアドレス（GitHub の Variables の GMAIL_ADDRESS で1つに決められます）`}
+              {config.toAddress ? `。読むのは ${config.toAddress} あてに届いたメールだけです（GMAIL_TO）` : ""}
             </p>
           )}
           {config ? (
