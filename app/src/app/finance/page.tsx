@@ -21,6 +21,9 @@ export default function FinancePage() {
           <Link href="/finance/profit" className="flex h-11 items-center rounded-md border border-blue-800 px-4 font-bold text-blue-800">
             機種ごとの粗利 →
           </Link>
+          <Link href="/finance/statements" className="flex h-11 items-center rounded-md border border-blue-800 px-4 font-bold text-blue-800">
+            口座・カードの明細 →
+          </Link>
           <Link href="/settings/freee" className="flex h-11 items-center rounded-md border border-blue-800 px-4 font-bold text-blue-800">
             freee との接続 →
           </Link>
