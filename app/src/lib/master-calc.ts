@@ -49,8 +49,33 @@ export type PartModelInput = {
   makerWarrantyMonths: number | null;
   /** 仮の単価（税抜・円）。粗利の見積もりで、仕入れの記録がないときに使う */
   provisionalCost: number | null;
+  /** 1個分の箱の容積（mL）と重さ（g）。輸入の国際送料を振り分ける基準 */
+  boxVolumeMl: number | null;
+  boxWeightG: number | null;
   active: boolean;
 };
+
+/**
+ * 小数で入れた L・kg を、1000倍の整数（mL・g）にする。小数は3桁まで。空なら null。
+ * 全角の数字・小数点も読む。0 以下・max を超える値・小数4桁以上はエラー
+ */
+export function parseThousandths(raw: unknown, max: number): { ok: true; value: number | null } | { ok: false } {
+  const v = (typeof raw === "string" ? raw : "").normalize("NFKC").trim().replace(/,/g, "");
+  if (v === "") return { ok: true, value: null };
+  const m = /^(\d{1,7})(?:\.(\d{1,3}))?$/.exec(v);
+  if (!m) return { ok: false };
+  const n = Number(m[1]) * 1000 + Number((m[2] ?? "").padEnd(3, "0"));
+  if (n <= 0 || n > max * 1000) return { ok: false };
+  return { ok: true, value: n };
+}
+
+/** mL・g を、画面に出す L・kg の文字にする（余分な 0 を付けない） */
+export function formatThousandths(n: number | null): string {
+  if (n === null) return "";
+  const whole = Math.floor(n / 1000);
+  const frac = String(n % 1000).padStart(3, "0").replace(/0+$/, "");
+  return frac ? `${whole}.${frac}` : String(whole);
+}
 
 export type Parsed<T> = { ok: true; value: T } | { ok: false; errors: string[] };
 
@@ -88,6 +113,11 @@ export function parsePartModelInput(raw: Raw): Parsed<PartModelInput> {
     else provisionalCost = Number(pc);
   }
 
+  const vol = parseThousandths(raw.boxVolume, 1000);
+  if (!vol.ok) errors.push("箱の容積は L で入れてください（小数3桁まで、1000 L まで）。");
+  const wt = parseThousandths(raw.boxWeight, 1000);
+  if (!wt.ok) errors.push("箱の重さは kg で入れてください（小数3桁まで、1000 kg まで）。");
+
   if (errors.length > 0) return { ok: false, errors };
   return {
     ok: true,
@@ -101,6 +131,8 @@ export function parsePartModelInput(raw: Raw): Parsed<PartModelInput> {
       keepBox: checked(raw.keepBox),
       makerWarrantyMonths,
       provisionalCost,
+      boxVolumeMl: vol.ok ? vol.value : null,
+      boxWeightG: wt.ok ? wt.value : null,
       active: raw.active === undefined ? true : checked(raw.active),
     },
   };

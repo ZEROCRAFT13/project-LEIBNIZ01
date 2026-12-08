@@ -39,7 +39,8 @@ PostgreSQL 16 用の定義です。仕様書9章「主要データ」を表に�
 | `migrations/0030_purchase_line_close.sql` | 届かなかった分（欠品・キャンセル）を明細ごとに閉じる（`closed_qty`・`closed_reason`）。入荷できる数と送料の振り分けは届く数で。全部そろえば在庫反映済み、1個も届かずに全部閉じたら取消 |
 | `migrations/0031_freee_statements.sql` | freee の口座（`freee_walletables`。読むかどうか）と、口座・カードの明細（`statement_lines`。0001 の使っていない表を作り直す）。銀行の入金は入れさせない |
 | `migrations/0032_statement_matching.sql` | 明細と仕入れの照合。仕入先ごとの「明細に出る名前」（`supplier_statement_names`）、明細の照合の状態（未照合・照合済み・対象外）。結びついた出金の合計が仕入れの合計になると支払い済み（明細と照合）。銀行の出金は名前に合うものだけにするので、これまでの銀行の明細は消す |
-| `tests/schema_test.sql` | 動作確認（284項目）。最後に `ALL TESTS PASSED` と出れば成功 |
+| `migrations/0033_part_box_size.sql` | 型番ごとの1個分の箱の容積（`box_volume_ml`）と重さ（`box_weight_g`）。輸入の国際送料を振り分ける基準 |
+| `tests/schema_test.sql` | 動作確認（287項目）。最後に `ALL TESTS PASSED` と出れば成功 |
 
 ## 本番・検証でのマイグレーション
 

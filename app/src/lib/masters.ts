@@ -23,6 +23,8 @@ export type PartModelRow = {
   keepBox: boolean;
   makerWarrantyMonths: number | null;
   provisionalCost: number | null;
+  boxVolumeMl: number | null;
+  boxWeightG: number | null;
   active: boolean;
   inStock: number;
   skuCount: number;
@@ -30,7 +32,7 @@ export type PartModelRow = {
 
 const PART_COLUMNS = `p.id, p.category, p.maker, p.model_no AS "modelNo", p.name, p.jan_code AS "janCode",
   p.serial_required AS "serialRequired", p.keep_box AS "keepBox", p.maker_warranty_months AS "makerWarrantyMonths",
-  p.provisional_cost AS "provisionalCost", p.active,
+  p.provisional_cost AS "provisionalCost", p.box_volume_ml AS "boxVolumeMl", p.box_weight_g AS "boxWeightG", p.active,
   (SELECT count(*) FROM core.part_items i WHERE i.part_model_id = p.id AND i.status = 'in_stock')::int AS "inStock",
   (SELECT count(DISTINCT s.sku_id) FROM core.sku_slot_options o JOIN core.sku_slots s ON s.id = o.slot_id
     WHERE o.part_model_id = p.id)::int AS "skuCount"`;
@@ -70,8 +72,8 @@ export async function createPartModel(actorId: number, input: PartModelInput): P
     const id = await withActor({ kind: "user", userId: actorId }, async (client) => {
       const r = await client.query<{ id: number }>(
         `INSERT INTO core.part_models (category, maker, model_no, name, jan_code, serial_required, keep_box,
-                                       maker_warranty_months, active, provisional_cost)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+                                       maker_warranty_months, active, provisional_cost, box_volume_ml, box_weight_g)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
         [
           input.category,
           input.maker,
@@ -83,6 +85,8 @@ export async function createPartModel(actorId: number, input: PartModelInput): P
           input.makerWarrantyMonths,
           input.active,
           input.provisionalCost,
+          input.boxVolumeMl,
+          input.boxWeightG,
         ],
       );
       return r.rows[0].id;
@@ -101,7 +105,8 @@ export async function updatePartModel(actorId: number, id: number, input: PartMo
       client.query(
         `UPDATE core.part_models
             SET category = $2, maker = $3, model_no = $4, name = $5, jan_code = $6, serial_required = $7,
-                keep_box = $8, maker_warranty_months = $9, active = $10, provisional_cost = $11
+                keep_box = $8, maker_warranty_months = $9, active = $10, provisional_cost = $11,
+                box_volume_ml = $12, box_weight_g = $13
           WHERE id = $1`,
         [
           id,
@@ -115,6 +120,8 @@ export async function updatePartModel(actorId: number, id: number, input: PartMo
           input.makerWarrantyMonths,
           input.active,
           input.provisionalCost,
+          input.boxVolumeMl,
+          input.boxWeightG,
         ],
       ),
     );
