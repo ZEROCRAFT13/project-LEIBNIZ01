@@ -89,7 +89,7 @@ export class FreeeError extends Error {
   }
 }
 
-type Fetch = typeof fetch;
+export type Fetch = typeof fetch;
 
 async function tokenRequest(config: FreeeConfig, body: Record<string, string>, f: Fetch): Promise<FreeeTokens> {
   let res: Response;
