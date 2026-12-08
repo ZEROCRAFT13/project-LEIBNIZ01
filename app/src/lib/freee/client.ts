@@ -13,7 +13,14 @@ export const FREEE_API = "https://api.freee.co.jp";
 /** 接続を始めたときの使い捨ての値を入れる Cookie */
 export const FREEE_STATE_COOKIE = "zb_freee_state";
 
-export type FreeeConfig = { clientId: string; clientSecret: string; tokenKey: Buffer; appUrl: string };
+export type FreeeConfig = {
+  clientId: string;
+  clientSecret: string;
+  tokenKey: Buffer;
+  appUrl: string;
+  /** この環境でつないでよい事業所の ID（FREEE_COMPANY_ID）。空ならどれでも（手元の開発用） */
+  allowedCompanyId?: number | null;
+};
 
 /** 環境変数から設定を読む。どれかが欠けていれば null（freee はつながない） */
 export function freeeConfigFromEnv(env: Record<string, string | undefined> = process.env): FreeeConfig | null {
@@ -24,7 +31,10 @@ export function freeeConfigFromEnv(env: Record<string, string | undefined> = pro
   if (!clientId || !clientSecret || !keyRaw) return null;
   const tokenKey = Buffer.from(keyRaw, "base64");
   if (tokenKey.length !== 32) return null;
-  return { clientId, clientSecret, tokenKey, appUrl };
+  const company = env.FREEE_COMPANY_ID?.trim() ?? "";
+  if (company !== "" && !/^\d{1,15}$/.test(company)) return null; // 書き間違いなら、つながない
+  const allowedCompanyId = company === "" ? null : Number(company);
+  return { clientId, clientSecret, tokenKey, appUrl, allowedCompanyId };
 }
 
 export function freeeRedirectUri(config: Pick<FreeeConfig, "appUrl">): string {
@@ -211,4 +221,9 @@ export async function countFreeeMasters(
   const a = (await freeeGet(accessToken, "/api/1/account_items", q, f)) as { account_items?: unknown[] };
   const w = (await freeeGet(accessToken, "/api/1/walletables", q, f)) as { walletables?: unknown[] };
   return { accountItems: a.account_items?.length ?? 0, walletables: w.walletables?.length ?? 0 };
+}
+
+/** この環境でつないでよい事業所か（決めていなければ、どれでもよい） */
+export function companyAllowed(config: Pick<FreeeConfig, "allowedCompanyId">, companyId: number): boolean {
+  return config.allowedCompanyId == null || config.allowedCompanyId === companyId;
 }

@@ -106,6 +106,7 @@ app.自社ドメイン.   A   （本番の IP）
    | `ZB_BACKUP_BUCKET` | `zerobit-prod-123456-backup`（手順11。入れるまでバックアップは動かない） |
    | `GCP_BACKUP_SA` | `zb-backup@….iam.gserviceaccount.com`（手順11） |
    | `FREEE_ENABLED` | `true`（手順13。freee の Client ID・Secret を `setup.sh` で入れてから） |
+   | `FREEE_COMPANY_ID` | この環境でつないでよい freee の事業所の ID（手順13。検証はテスト用の事業所、本番は本番の事業所） |
 
    どれも秘密の値ではありません（鍵は Google Cloud の中だけにあります）。チャットに貼ってもらえれば、こちらで入れることもできます。
 5. はじめの1回は、HTTPS の証明書ができる前に反映が終わることがあります。そのときは Variables に `ZB_SMOKE_TEST` = `off` を入れておき、証明書ができたら消します。
@@ -200,7 +201,7 @@ ZERO-BIT から freee の明細を読み、仕訳を登録するための接続�
    | 本番用 | `https://app.自社ドメイン/settings/freee/callback` |
    | 検証用 | `https://stg.自社ドメイン/settings/freee/callback` |
 2. Cloud Shell で `setup.sh` をもう一度動かし（GitHub から新しい `infra/setup.sh` を保存し直してアップロード）、聞かれたら**その環境のアプリの** **Client ID** と **Client Secret** を入れる（Secret は画面に出ません。チャットには貼らない）。検証は検証用、本番は本番用
-3. GitHub の Environment（`staging`／`production`）の Variables に `FREEE_ENABLED` = `true` を足す
+3. GitHub の Environment（`staging`／`production`）の Variables に `FREEE_ENABLED` = `true` と、`FREEE_COMPANY_ID` = その環境でつなぐ事業所の ID を足す（検証はテスト用の事業所、本番は本番の事業所。ID は「freee との接続」の画面か、freee の API リファレンスの事業所一覧で分かる）。違う事業所を選ぶと ZERO-BIT が断る
 4. 反映する（検証は main に入ると自動。本番は「Run workflow」→ `production` → 承認）
 5. ZERO-BIT に代表か管理する人でログイン →「売上・入金」→「freee との接続 →」→「freee に接続」→ freee で事業所を選んで許可する
 6. 「接続を確かめる」を押し、勘定科目と口座の数が出れば完了

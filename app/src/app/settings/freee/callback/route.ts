@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { canFinance, getViewer } from "@/lib/auth/session";
-import { exchangeFreeeCode, FREEE_STATE_COOKIE, freeeConfigFromEnv, getFreeeCompanyName } from "@/lib/freee/client";
+import { companyAllowed, exchangeFreeeCode, FREEE_STATE_COOKIE, freeeConfigFromEnv, getFreeeCompanyName } from "@/lib/freee/client";
 import { saveFreeeConnection } from "@/lib/freee/connection";
 
 // freee の同意の画面から戻ってきたとき。state を照らし合わせ、コードをトークンに替えて、暗号化して保存する。
@@ -29,6 +29,8 @@ export async function GET(request: NextRequest) {
   try {
     const tokens = await exchangeFreeeCode(config, code);
     if (!tokens.companyId) return back("error=no_company");
+    // 検証は試しの事業所、本番は本番の事業所だけ（FREEE_COMPANY_ID）。違えば保存しない
+    if (!companyAllowed(config, tokens.companyId)) return back("error=wrong_company");
     const name = await getFreeeCompanyName(tokens.accessToken, tokens.companyId);
     await saveFreeeConnection(viewer.user.id, config, tokens, tokens.companyId, name);
   } catch (e) {
