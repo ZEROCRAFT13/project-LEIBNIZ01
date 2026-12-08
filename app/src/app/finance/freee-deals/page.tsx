@@ -47,6 +47,8 @@ async function Deals() {
           </p>
           {options.ok ? (
             <DealSettingsForm
+              // 保存のあとに選んだ値を出し直す（送信後に React がフォームを初めの値に戻すため、値が変わったら作り直す）
+              key={[settings.purchase_account_item?.value, settings.purchase_tax_code?.value, settings.section_manufacturing?.value].join("-")}
               options={options.options}
               current={{
                 accountItem: settings.purchase_account_item?.value ?? null,
