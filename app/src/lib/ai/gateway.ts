@@ -259,13 +259,15 @@ export type JobRow = {
   result: Record<string, unknown> | null;
   error: string | null;
   latencyMs: number | null;
+  /** 書いたトークン数（裏で考えていると、短い答えでも多くなる） */
+  outputTokens: number | null;
   model: string | null;
 };
 
 export async function listRecentJobs(limit = 30): Promise<JobRow[]> {
   return query<JobRow>(
     `SELECT j.id, j.kind, j.status, j.attempts, j.claimed_by AS "claimedBy", j.created_at AS "createdAt", j.finished_at AS "finishedAt",
-            j.result, j.error, c.latency_ms AS "latencyMs", c.model
+            j.result, j.error, c.latency_ms AS "latencyMs", c.output_tokens AS "outputTokens", c.model
        FROM core.ai_jobs j LEFT JOIN core.ai_calls c ON c.id = j.ai_call_id
       WHERE j.route = 'local'
       ORDER BY j.created_at DESC, j.id DESC LIMIT $1`,
