@@ -151,15 +151,30 @@ export async function freeeGet(accessToken: string, path: string, query: Record<
     throw new FreeeError("freee につながりませんでした。", null, null);
   }
   if (!res.ok) {
+    // どの呼び出しが、freee のどんな説明で断られたかを添える（原因を探せるように。トークンなどは入らない）
+    const detail = await freeeErrorDetail(res);
+    const where = path.replace(/^\/api\/1\//, "");
     throw new FreeeError(
       res.status === 403
-        ? "freee に断られました（403：アプリの権限が足りないか、呼び出しが多すぎます）。"
-        : `freee への問い合わせに失敗しました（${res.status}）。`,
+        ? `freee に断られました（403・${where}${detail ? `：${detail}` : ""}）。アプリの権限が足りないか、呼び出しが多すぎます。`
+        : `freee への問い合わせに失敗しました（${res.status}・${where}${detail ? `：${detail}` : ""}）。`,
       null,
       res.status,
     );
   }
   return res.json();
+}
+
+/** freee のエラーの説明（errors[].messages）を短くつなげる。読めなければ空 */
+async function freeeErrorDetail(res: Response): Promise<string> {
+  try {
+    const j = (await res.json()) as { errors?: { messages?: unknown }[]; message?: unknown };
+    const msgs = (j.errors ?? []).flatMap((e) => (Array.isArray(e.messages) ? e.messages : [])).filter((m): m is string => typeof m === "string");
+    if (msgs.length === 0 && typeof j.message === "string") msgs.push(j.message);
+    return msgs.join(" ").replace(/\s+/g, " ").slice(0, 200);
+  } catch {
+    return "";
+  }
 }
 
 /**
@@ -185,14 +200,7 @@ export async function freeePost(
   }
   if (res.ok) return { ok: true, body: await res.json() };
   // freee のエラーの説明（messages）は短く添える。トークンなどは入らない
-  let detail = "";
-  try {
-    const j = (await res.json()) as { errors?: { messages?: unknown }[] };
-    const msgs = (j.errors ?? []).flatMap((e) => (Array.isArray(e.messages) ? e.messages : [])).filter((m): m is string => typeof m === "string");
-    detail = msgs.join(" ").slice(0, 200);
-  } catch {
-    detail = "";
-  }
+  const detail = await freeeErrorDetail(res);
   const uncertain = res.status >= 500;
   return {
     ok: false,
