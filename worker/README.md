@@ -37,7 +37,17 @@
    sudo nano /etc/zerobit-worker/production.env
    ```
 
-   `ZB_GATEWAY_URL` に ZERO-BIT のアドレス（ブラウザで開いているときの `https://…`）、`ZB_WORKER_TOKEN` に合言葉を入れて保存する。
+   開いたファイルの2行を書き換える（矢印キーで動き、`=` のうしろを消して入れる）。
+
+   - `ZB_GATEWAY_URL=`：ZERO-BIT をブラウザで開いているときのアドレスの、`https://` から最初の `/` の手前まで（本番は `https://app.…`、検証は `https://stg.…`）
+   - `ZB_WORKER_TOKEN=`：ZERO-BIT で出した `zbw_…` の合言葉（SSH の画面へは右クリックで貼れる）
+
+   Ctrl+O → Enter で保存し、Ctrl+X で閉じる。書けたかは、合言葉を画面に出さずに確かめる：
+
+   ```sh
+   sudo grep -c '^ZB_WORKER_TOKEN=zbw_' /etc/zerobit-worker/production.env   # 1 と出ればよい
+   sudo grep '^ZB_GATEWAY_URL=' /etc/zerobit-worker/production.env
+   ```
 
 5. サービスとして動かす
 

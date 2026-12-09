@@ -98,7 +98,7 @@ async function Settings() {
           <AiButton op="ping" tone="primary">
             動作確認の仕事を積む
           </AiButton>
-          <p className="text-xs text-stone-500">作ったダミーの問い合わせ（配送の質問）を分類させます。結果が「配送（正しい）」なら、取りに来る・呼ぶ・返すまで動いています。</p>
+          <p className="text-xs text-stone-500">作ったダミーの問い合わせ（配送の質問）を分類させます。結果が「配送（正しい）」なら、取りに来る・呼ぶ・返すまで動いています。答えは10トークンほどなので、書いたトークンがずっと多いときは、裏で考えています。</p>
           {jobs.length > 0 && (
             <table className="w-full text-sm">
               <thead>
@@ -107,7 +107,8 @@ async function Settings() {
                   <th className="py-1 pr-3 font-medium">種類</th>
                   <th className="py-1 pr-3 font-medium">状態</th>
                   <th className="py-1 pr-3 font-medium">結果</th>
-                  <th className="py-1 text-right font-medium">かかった時間</th>
+                  <th className="py-1 pr-3 text-right font-medium">かかった時間</th>
+                  <th className="py-1 text-right font-medium">書いたトークン</th>
                 </tr>
               </thead>
               <tbody>
@@ -124,7 +125,8 @@ async function Settings() {
                         ? `${j.result.category === "delivery" ? "配送" : String(j.result.category)}（${j.result.correct ? "正しい" : "ちがう"}）`
                         : (j.error ?? "—")}
                     </td>
-                    <td className="py-2 text-right font-mono">{j.latencyMs === null ? "—" : `${(j.latencyMs / 1000).toFixed(1)}秒`}</td>
+                    <td className="py-2 pr-3 text-right font-mono">{j.latencyMs === null ? "—" : `${(j.latencyMs / 1000).toFixed(1)}秒`}</td>
+                    <td className="py-2 text-right font-mono">{j.outputTokens ?? "—"}</td>
                   </tr>
                 ))}
               </tbody>
