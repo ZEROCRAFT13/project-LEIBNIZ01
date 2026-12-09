@@ -1,0 +1,14 @@
+{
+  "name": "zerobit-worker",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ZERO-BIT のローカルLLM worker（事務所の GPU サーバーで動き、AIゲートウェイから仕事を取りに行く）",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/main.mjs",
+    "test": "node --test test/*.test.mjs"
+  }
+}
