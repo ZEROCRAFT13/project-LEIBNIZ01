@@ -105,5 +105,8 @@ describe("トークンの取得・更新", () => {
     expect((calls[0].init?.headers as Record<string, string>).Authorization).toBe("Bearer AT");
     const denied = fakeFetch([{ status: 403, body: {} }]);
     await expect(countFreeeMasters("AT", 1, denied.f)).rejects.toThrow("403");
+    // freee の説明があれば、どの呼び出しかと一緒に添える
+    const why = fakeFetch([{ status: 403, body: { status_code: 403, errors: [{ type: "status", messages: ["このアプリにはこの操作の権限がありません。"] }] } }]);
+    await expect(countFreeeMasters("AT", 1, why.f)).rejects.toThrow(/403・account_items：このアプリにはこの操作の権限がありません。/);
   });
 });
