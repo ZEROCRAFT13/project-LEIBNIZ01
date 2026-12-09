@@ -70,6 +70,15 @@ async function SettingsMenu() {
           <span className="text-sm text-stone-600">ショップ・代理店を追加する／インボイス登録番号・RMAの窓口</span>
         </Link>
       </li>
+      <li>
+        <Link
+          href="/settings/expenses"
+          className="flex flex-col gap-1 rounded-lg border border-stone-300 bg-white p-5 hover:border-blue-700"
+        >
+          <span className="font-bold">経費の区分とルール</span>
+          <span className="text-sm text-stone-600">通信費・送料などの区分を決める／摘要の名前で自動で区分を付けるルール</span>
+        </Link>
+      </li>
     </ul>
   );
 }

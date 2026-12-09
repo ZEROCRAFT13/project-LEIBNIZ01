@@ -56,8 +56,10 @@ export type StatementDetail = {
   entrySide: "income" | "expense";
   amount: number;
   description: string;
-  matchStatus: "unmatched" | "matched" | "ignored";
+  matchStatus: "unmatched" | "matched" | "ignored" | "expense";
   purchaseId: number | null;
+  /** 経費の区分（経費にしたとき） */
+  expenseCategory: string | null;
   matchedBy: "system" | "user" | null;
   matchedAt: Date | null;
 };
@@ -66,7 +68,8 @@ export async function getStatementLine(id: number): Promise<StatementDetail | nu
   if (!Number.isSafeInteger(id) || id <= 0) return null;
   const [r] = await query<StatementDetail>(
     `SELECT s.id, s.txn_date AS "txnDate", w.name AS account, s.entry_side AS "entrySide", s.amount, s.description,
-            s.match_status AS "matchStatus", s.purchase_id AS "purchaseId", s.matched_by AS "matchedBy", s.matched_at AS "matchedAt"
+            s.match_status AS "matchStatus", s.purchase_id AS "purchaseId", s.matched_by AS "matchedBy", s.matched_at AS "matchedAt",
+            (SELECT k.name FROM core.expense_categories k WHERE k.id = s.expense_category_id) AS "expenseCategory"
        FROM core.statement_lines s JOIN core.freee_walletables w ON w.id = s.walletable_id
       WHERE s.id = $1`,
     [id],
@@ -137,11 +140,12 @@ export async function matchStatement(actorId: number, lineId: number, purchaseId
   });
 }
 
-/** 照合・対象外を取り消して未照合に戻す */
+/** 照合・経費・対象外を取り消して未照合に戻す */
 export async function unmatchStatement(actorId: number, lineId: number): Promise<Result> {
   const r = await withActor({ kind: "user", userId: actorId }, (c) =>
     c.query(
-      `UPDATE core.statement_lines SET match_status = 'unmatched', purchase_id = NULL, matched_by = NULL, matched_at = NULL
+      `UPDATE core.statement_lines SET match_status = 'unmatched', purchase_id = NULL, expense_category_id = NULL,
+              matched_by = NULL, matched_at = NULL
         WHERE id = $1 AND match_status <> 'unmatched'`,
       [lineId],
     ),
@@ -150,7 +154,7 @@ export async function unmatchStatement(actorId: number, lineId: number): Promise
   return { ok: true, message: "未照合に戻しました。" };
 }
 
-/** 仕入れでない明細（引き落とし・月額サービス・返金など）を対象外にする。freee で処理する */
+/** 仕入れでも経費でもない明細（口座の間の移しかえ・事業に関係ない支払い・返金など）を対象外にする */
 export async function ignoreStatement(actorId: number, lineId: number): Promise<Result> {
   const r = await withActor({ kind: "user", userId: actorId }, (c) =>
     c.query(
@@ -160,7 +164,7 @@ export async function ignoreStatement(actorId: number, lineId: number): Promise<
     ),
   );
   if (r.rowCount !== 1) return { ok: false, message: "未照合の明細だけを対象外にできます。" };
-  return { ok: true, message: "対象外にしました（freee で処理してください）。" };
+  return { ok: true, message: "対象外にしました（仕入れにも経費にも数えません）。" };
 }
 
 // ---------- 仕入先の「明細に出る名前」 ----------
@@ -212,7 +216,7 @@ export async function checkUnmatchedStatements(): Promise<number> {
         c,
         UNMATCHED_ALARM,
         "照合していない口座・カードの明細があります",
-        `${UNMATCHED_DAYS}日以上、仕入れと結びついていない出金があります。「売上・入金」→「口座・カードの明細」の「未照合」で、仕入れと結ぶか対象外にしてください：/finance/statements?status=unmatched`,
+        `${UNMATCHED_DAYS}日以上、仕入れとも経費とも結びついていない出金があります。「売上・入金」→「口座・カードの明細」の「未照合」で、仕入れと結ぶか、経費の区分を付けるか、対象外にしてください：/finance/statements?status=unmatched`,
         "ceo",
       );
     } else {
