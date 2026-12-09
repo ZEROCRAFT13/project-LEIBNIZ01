@@ -75,6 +75,7 @@ describe("事業全体（管理会計）", () => {
   it("経費を区分ごとに税抜にして足し（1件ずつ10/11、四捨五入）、貢献利益から引く。ほかの月は入れない", () => {
     expect(businessMonth({ month: "2026-11", contribution: 100000 }, items)).toEqual({
       month: "2026-11",
+      partSales: { revenue: 0, cost: 0, profit: 0 },
       expenses: [
         { categoryId: 1, category: "通信費", amount: 2236, paid: 2460 }, // 1,236 ＋ 1,000
         { categoryId: 2, category: "外注費", amount: 50000, paid: 50000 },
@@ -85,8 +86,24 @@ describe("事業全体（管理会計）", () => {
   });
 
   it("経費のない月は、事業全体の利益 = 貢献利益", () => {
-    expect(businessMonth({ month: "2026-09", contribution: -5000 }, items)).toEqual({ month: "2026-09", expenses: [], expenseTotal: 0, businessProfit: -5000 });
+    expect(businessMonth({ month: "2026-09", contribution: -5000 }, items)).toEqual({
+      month: "2026-09",
+      partSales: { revenue: 0, cost: 0, profit: 0 },
+      expenses: [],
+      expenseTotal: 0,
+      businessProfit: -5000,
+    });
     expect(expenseExclTax(1, true)).toBe(1);
     expect(expenseExclTax(11, true)).toBe(10);
+  });
+
+  it("部品の販売（取引先へ）の差（売上 − 原価）を足す。ほかの月の販売は入れない", () => {
+    const b = businessMonth({ month: "2026-11", contribution: 100000 }, items, [
+      { month: "2026-11", revenue: 57513, cost: 57073 },
+      { month: "2026-11", revenue: 10000, cost: 10000 },
+      { month: "2026-10", revenue: 99999, cost: 0 },
+    ]);
+    expect(b.partSales).toEqual({ revenue: 67513, cost: 67073, profit: 440 });
+    expect(b.businessProfit).toBe(100000 + 440 - 52236);
   });
 });
