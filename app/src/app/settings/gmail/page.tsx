@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
-import { DisconnectGmailButton, ReadGmailButtons } from "@/components/gmail/gmail-buttons";
+import { DisconnectGmailButton, ReadGmailButtons, ReadWithAiButton } from "@/components/gmail/gmail-buttons";
 import { Card, Loading, Tag } from "@/components/ui";
 import { requirePurchaser } from "@/lib/auth/session";
 import { ymdHm } from "@/lib/format";
@@ -57,6 +57,20 @@ export default function GmailPage({ searchParams }: PageProps<"/settings/gmail">
         <Gmail searchParams={searchParams} />
       </Suspense>
     </main>
+  );
+}
+
+/** 読めなかったメールの、ローカルLLMの読み取りの様子 */
+function AiReadState({ row }: { row: Awaited<ReturnType<typeof listGmailLog>>[number] }) {
+  const job = row.aiJob;
+  if (job && (job.status === "queued" || job.status === "claimed")) {
+    return <span className="text-stone-600">ローカルLLMが読む順番を待っています{job.error ? `（${job.error}）` : ""}</span>;
+  }
+  return (
+    <span className="flex flex-col gap-1">
+      {job?.status === "failed" && job.error && <span className="text-amber-800">ローカルLLMでも読めませんでした：{job.error}</span>}
+      {!row.aiReadAt && <ReadWithAiButton id={row.id} again={Boolean(job)} />}
+    </span>
   );
 }
 
@@ -166,6 +180,8 @@ async function Gmail({ searchParams }: { searchParams: PageProps<"/settings/gmai
                 ) : (
                   <span className="text-stone-600">{m.detail}</span>
                 )}
+                {m.aiReadAt && <Tag tone="gray">ローカルLLMが読んだ</Tag>}
+                {m.result === "error" && <AiReadState row={m} />}
               </li>
             ))}
           </ul>

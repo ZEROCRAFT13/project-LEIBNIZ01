@@ -41,8 +41,8 @@ function paymentFrom(text: string): PaymentMethod | null {
   return text.trim() ? "other" : null;
 }
 
-/** 明細と合計を検算して、気になる点を足す */
-function check(order: ParsedOrder): ParsedOrder {
+/** 明細と合計を検算して、気になる点を足す（ローカルLLMが読んだ注文も、ここで同じように検算する） */
+export function checkParsedOrder(order: ParsedOrder): ParsedOrder {
   const issues = [...order.issues];
   if (!order.orderNo) issues.push("注文番号が読み取れませんでした。");
   if (!order.orderedOn) issues.push("注文日が読み取れませんでした。");
@@ -131,7 +131,7 @@ function parseDospara(text: string): ParsedOrder | null {
     }
   }
 
-  return check({
+  return checkParsedOrder({
     parser: "dospara",
     supplierName: "ドスパラ",
     orderNo,
@@ -223,7 +223,7 @@ function parseJoshin(text: string): ParsedOrder | null {
     issues.push(`ポイント・クーポンを ${yenNum(points).toLocaleString()}円 使っています。仕入れの金額の扱いを確かめてください。`);
   }
 
-  return check({
+  return checkParsedOrder({
     parser: "joshin",
     supplierName: "Joshin",
     orderNo,
@@ -296,7 +296,7 @@ function parseAmazon(text: string): ParsedOrder[] | null {
     }
     if (orderedOn) issues.push("注文日はメールの日付から入れました。ちがっていたら直してください。");
     if (parts.size > 1) issues.push(`このメールには注文が${parts.size}つ入っていたので、注文ごとに下書きを分けました。`);
-    return check({
+    return checkParsedOrder({
       parser: "amazon",
       supplierName: "Amazon",
       orderNo,
@@ -357,7 +357,7 @@ function parseSofmap(text: string): ParsedOrder | null {
   if (lines.some((l) => /\.\.\.$/.test(l.description))) {
     issues.push("商品名が途中までしか書かれていません。型番をよく確かめてください。");
   }
-  return check({
+  return checkParsedOrder({
     parser: "sofmap",
     supplierName: "ソフマップ",
     orderNo,
@@ -411,7 +411,7 @@ function parseApplied(text: string): ParsedOrder | null {
   if (fee && yenNum(fee) > 0) lines.push({ description: "送料", qty: 1, unitPrice: yenNum(fee), lineTotal: yenNum(fee), kind: "fee" });
   const totalText = text.match(/注文合計額\s*:\s*([\d,]+)\s*円?/)?.[1] ?? text.match(/お支払い?金額[^\d\n]{0,10}:\s*([\d,]+)/)?.[1];
 
-  return check({
+  return checkParsedOrder({
     parser: "applied",
     supplierName: "アプライドネット",
     orderNo,

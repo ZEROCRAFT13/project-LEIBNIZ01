@@ -17,6 +17,7 @@ import {
   type WorkerHello,
 } from "@/lib/ai/gateway-calc";
 import { JOB_KINDS, supportedKinds, type Prompt } from "@/lib/ai/jobs";
+import { enqueueOrderMailJob } from "@/lib/gmail/import";
 
 // AIゲートウェイ：事務所のローカルLLMサーバー（worker）が仕事を取りに来て、結果を返す（仕様書 7章、ルール3）。
 //   ・仕事の入力は DB に残さない。取りに来たときに組み立てて渡し、ハッシュだけを残す
@@ -351,4 +352,18 @@ export async function documentReadStatus(documentId: number): Promise<{ status: 
     [documentId],
   );
   return r ?? null;
+}
+
+/** 読めなかったショップのメールを、ローカルLLMにもう一度読ませる */
+export async function enqueueReadOrderMail(actorId: number, gmailMessageRowId: number): Promise<Result> {
+  return withActor({ kind: "user", userId: actorId }, async (c) => {
+    const m = await c.query<{ result: string }>(`SELECT result FROM core.gmail_messages WHERE id = $1`, [gmailMessageRowId]);
+    if (!m.rows[0]) return { ok: false, message: "そのメールの記録はありません。" };
+    if (m.rows[0].result !== "error") return { ok: false, message: "読めなかったメールだけを読ませられます。" };
+    const added = await enqueueOrderMailJob(c, gmailMessageRowId, actorId);
+    return {
+      ok: true,
+      message: added ? "ローカルLLMに読ませる仕事を積みました。読めれば下書きができます。" : "もう読む順番を待っています。",
+    };
+  });
 }

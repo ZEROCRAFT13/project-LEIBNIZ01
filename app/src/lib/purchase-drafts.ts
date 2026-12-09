@@ -1,5 +1,5 @@
 import "server-only";
-import { DatabaseError } from "pg";
+import { DatabaseError, type PoolClient } from "pg";
 import { query, withActor } from "@/lib/db";
 import { SUPPORTED_SHOPS, itemKey, parseOrderMails, splitLineTotal, type ParsedLine, type ParsedOrder } from "@/lib/order-mail";
 import { PAYMENT_METHODS, splitTax10, type LineInput, type PaymentMethod } from "@/lib/purchase-calc";
@@ -71,53 +71,70 @@ async function createOne(
   sourceKind: "paste" | "email",
   sourceRef: string | null,
 ): Promise<{ ok: true; id: number } | Extract<DraftResult, { ok: false }>> {
-  const [supplier] = await query<{ id: number }>(`SELECT id FROM core.suppliers WHERE name = $1`, [parsed.supplierName]);
+  // Gmail から自動で読んだときは、人でなくシステムが作る（created_by は空）
+  return withActor(actorId === null ? { kind: "system" } : { kind: "user", userId: actorId }, (c) =>
+    insertDraft(c, actorId, parsed, sourceKind, sourceRef),
+  );
+}
+
+/**
+ * 読み取った注文から下書きを1つ作る（呼ぶ側のトランザクションの中で。実行者は呼ぶ側が決める）。
+ * もうある注文・下書きなら作らずに知らせる（トランザクションは壊さない）
+ */
+export async function insertDraft(
+  c: PoolClient,
+  actorId: number | null,
+  parsed: ParsedOrder,
+  sourceKind: "paste" | "email",
+  sourceRef: string | null,
+): Promise<{ ok: true; id: number } | Extract<DraftResult, { ok: false }>> {
+  const supplier = (await c.query<{ id: number }>(`SELECT id FROM core.suppliers WHERE name = $1`, [parsed.supplierName])).rows[0];
   const issues = [...parsed.issues];
   if (!supplier) issues.push(`仕入先「${parsed.supplierName}」が登録されていません。確定の前に仕入先を選んでください。`);
 
   if (supplier && parsed.orderNo) {
-    const [dup] = await query<{ id: number }>(
-      `SELECT id FROM core.purchases WHERE supplier_id = $1 AND supplier_order_no = $2`,
-      [supplier.id, parsed.orderNo],
-    );
+    const dup = (
+      await c.query<{ id: number }>(`SELECT id FROM core.purchases WHERE supplier_id = $1 AND supplier_order_no = $2`, [supplier.id, parsed.orderNo])
+    ).rows[0];
     if (dup) {
       return { ok: false, message: "この注文は、もう仕入れとして登録されています。", existingPurchaseId: dup.id };
     }
   }
 
   const lines: DraftLine[] = parsed.lines.map((l) => ({ ...l, itemKey: itemKey(l.key ?? l.description) }));
+  await c.query("SAVEPOINT insert_draft");
   try {
-    // Gmail から自動で読んだときは、人でなくシステムが作る（created_by は空）
-    const id = await withActor(actorId === null ? { kind: "system" } : { kind: "user", userId: actorId }, async (client) => {
-      const r = await client.query<{ id: number }>(
-        `INSERT INTO core.purchase_drafts (source, source_ref, parser, supplier_id, supplier_order_no, ordered_on,
-                                           payment_method, total_amount, tax_amount, lines, issues, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
-        [
-          sourceKind,
-          sourceRef,
-          parsed.parser,
-          supplier?.id ?? null,
-          parsed.orderNo,
-          parsed.orderedOn,
-          parsed.paymentMethod,
-          parsed.total,
-          parsed.tax,
-          JSON.stringify(lines),
-          issues,
-          actorId,
-        ],
-      );
-      return r.rows[0].id;
-    });
-    return { ok: true, id };
+    const r = await c.query<{ id: number }>(
+      `INSERT INTO core.purchase_drafts (source, source_ref, parser, supplier_id, supplier_order_no, ordered_on,
+                                         payment_method, total_amount, tax_amount, lines, issues, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
+      [
+        sourceKind,
+        sourceRef,
+        parsed.parser,
+        supplier?.id ?? null,
+        parsed.orderNo,
+        parsed.orderedOn,
+        parsed.paymentMethod,
+        parsed.total,
+        parsed.tax,
+        JSON.stringify(lines),
+        issues,
+        actorId,
+      ],
+    );
+    await c.query("RELEASE SAVEPOINT insert_draft");
+    return { ok: true, id: r.rows[0].id };
   } catch (error) {
     if (error instanceof DatabaseError && error.code === "23505") {
-      const [d] = await query<{ id: number }>(
-        `SELECT id FROM core.purchase_drafts
-          WHERE status <> 'discarded' AND ((parser = $1 AND supplier_order_no = $2) OR source_ref = $3)`,
-        [parsed.parser, parsed.orderNo, sourceRef],
-      );
+      await c.query("ROLLBACK TO SAVEPOINT insert_draft");
+      const d = (
+        await c.query<{ id: number }>(
+          `SELECT id FROM core.purchase_drafts
+            WHERE status <> 'discarded' AND ((parser = $1 AND supplier_order_no = $2) OR source_ref = $3)`,
+          [parsed.parser, parsed.orderNo, sourceRef],
+        )
+      ).rows[0];
       return { ok: false, message: "この注文の下書きは、もうあります。", existingDraftId: d?.id };
     }
     throw error;
