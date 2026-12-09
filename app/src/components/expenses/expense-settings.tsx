@@ -13,7 +13,7 @@ function Message({ state }: { state: ExpenseSettingState }) {
 }
 
 /** 区分の一覧（名前を変える・使う／使わない）と、区分を足す */
-export function CategoryList({ categories }: { categories: { id: number; name: string; active: boolean; lines: number }[] }) {
+export function CategoryList({ categories }: { categories: { id: number; name: string; active: boolean; taxable: boolean; lines: number }[] }) {
   const [state, action, pending] = useActionState<ExpenseSettingState, FormData>(expenseCategoryAction, null);
   return (
     <div className="flex flex-col gap-3">
@@ -35,7 +35,15 @@ export function CategoryList({ categories }: { categories: { id: number; name: s
                 名前を変える
               </button>
             </form>
-            <span className="text-sm text-stone-600">明細 {c.lines}件</span>
+            <span className="text-sm text-stone-600">{c.lines}件</span>
+            <form action={action}>
+              <input type="hidden" name="op" value="taxable" />
+              <input type="hidden" name="id" value={c.id} />
+              <input type="hidden" name="taxable" value={c.taxable ? "0" : "1"} />
+              <button type="submit" disabled={pending} className="text-sm text-stone-700 underline" title="押すと切り替わります">
+                {c.taxable ? "消費税を含む" : "消費税を含まない"}
+              </button>
+            </form>
             <form action={action}>
               <input type="hidden" name="op" value="active" />
               <input type="hidden" name="id" value={c.id} />

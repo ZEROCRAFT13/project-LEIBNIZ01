@@ -1,6 +1,6 @@
 // 売上サマリーの計算（DB を使わない。数字は作り物）
 import { describe, expect, it } from "vitest";
-import { changePct, summarizeMonth, type MonthInput, type SumsInput } from "@/lib/sales-summary-calc";
+import { businessMonth, changePct, expenseExclTax, summarizeMonth, type ExpenseItem, type MonthInput, type SumsInput } from "@/lib/sales-summary-calc";
 
 const sums = (s: Partial<SumsInput>): SumsInput => ({ sales: 0, promotion: 0, refund: 0, amazonFees: 0, fbaFees: 0, ads: 0, other: 0, ...s });
 
@@ -61,5 +61,32 @@ describe("月の売上サマリー", () => {
     expect(changePct(2, 3)).toBe(-33.3);
     expect(changePct(5, 0)).toBeNull();
     expect(changePct(5, -10)).toBeNull();
+  });
+});
+
+describe("事業全体（管理会計）", () => {
+  const items: ExpenseItem[] = [
+    { month: "2026-11", categoryId: 1, category: "通信費", sortOrder: 10, taxable: true, amount: 1360 },
+    { month: "2026-11", categoryId: 1, category: "通信費", sortOrder: 10, taxable: true, amount: 1100 },
+    { month: "2026-11", categoryId: 2, category: "外注費", sortOrder: 20, taxable: false, amount: 50000 },
+    { month: "2026-10", categoryId: 2, category: "外注費", sortOrder: 20, taxable: false, amount: 99999 },
+  ];
+
+  it("経費を区分ごとに税抜にして足し（1件ずつ10/11、四捨五入）、貢献利益から引く。ほかの月は入れない", () => {
+    expect(businessMonth({ month: "2026-11", contribution: 100000 }, items)).toEqual({
+      month: "2026-11",
+      expenses: [
+        { categoryId: 1, category: "通信費", amount: 2236, paid: 2460 }, // 1,236 ＋ 1,000
+        { categoryId: 2, category: "外注費", amount: 50000, paid: 50000 },
+      ],
+      expenseTotal: 52236,
+      businessProfit: 47764,
+    });
+  });
+
+  it("経費のない月は、事業全体の利益 = 貢献利益", () => {
+    expect(businessMonth({ month: "2026-09", contribution: -5000 }, items)).toEqual({ month: "2026-09", expenses: [], expenseTotal: 0, businessProfit: -5000 });
+    expect(expenseExclTax(1, true)).toBe(1);
+    expect(expenseExclTax(11, true)).toBe(10);
   });
 });
