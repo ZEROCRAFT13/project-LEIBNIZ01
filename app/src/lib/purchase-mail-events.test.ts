@@ -88,7 +88,8 @@ describe("発送・配達のメールで仕入れの状態を進める", () => {
       { carrier: "yamato", tracking_no: "111100003002" },
     ]);
 
-    const events = await listMailEvents();
+    // このテストのメールの知らせだけ（ほかのテストの知らせが混ざらないように）
+    const events = (await listMailEvents()).filter((e) => /^(249-0000301-|EC00000030)/.test(e.orderNo));
     expect(events.map((e) => [e.orderNo, e.trackingNo, e.status, e.note]).sort()).toEqual([
       ["249-0000301-0000301", null, "waiting", null],
       ["EC0000003001", "111100003001", "applied", null],

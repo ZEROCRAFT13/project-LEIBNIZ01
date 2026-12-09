@@ -1,8 +1,10 @@
 // 読めなかったショップのメールの読み取り（ローカルLLMの答えの確かめ方）。入力は作ったダミー
 import { describe, expect, it } from "vitest";
-import { AI_DRAFT_NOTE, looksLikePersonalInfo, parseOrderMailReading } from "@/lib/ai/read-order-mail-calc";
+import { AI_DRAFT_NOTE, appearsInMail, looksLikePersonalInfo, parseOrderMailReading } from "@/lib/ai/read-order-mail-calc";
 
 const TODAY = "2026-12-10";
+/** 作ったダミーのメール本文（番号が本当に書いてあるかを確かめるため） */
+const MAIL = "ご注文番号：AB-0000-1111\n発送しました ヤマト運輸 お問い合わせ番号 1234-5678-9012\n注文番号 98765432 佐川急便 3333 4444 5555";
 const good = {
   mail_type: "order",
   order_no: "ab-0000-1111",
@@ -18,7 +20,7 @@ const good = {
 
 describe("ローカルLLMが読んだ注文確認メール", () => {
   it("ショップ（読み方・仕入先）はプログラムが決め、値は形をそろえて下書きの形にする。検算が合えば気になる点は AI の注意だけ", () => {
-    const r = parseOrderMailReading(good, "ソフマップ", "2026-12-02", TODAY);
+    const r = parseOrderMailReading(good, "ソフマップ", "2026-12-02", TODAY, MAIL);
     expect(r).toEqual({
       mailType: "order",
       dropped: 0,
@@ -40,7 +42,7 @@ describe("ローカルLLMが読んだ注文確認メール", () => {
   });
 
   it("合計が合わなければ、ほかの読み方と同じように気になる点に出す（モデルに計算させない）", () => {
-    const r = parseOrderMailReading({ ...good, total: 31000 }, "ソフマップ", null, TODAY);
+    const r = parseOrderMailReading({ ...good, total: 31000 }, "ソフマップ", null, TODAY, MAIL);
     if (r?.mailType !== "order") throw new Error("order");
     expect(r.order.issues.some((i) => i.includes("合いません"))).toBe(true);
   });
@@ -60,6 +62,7 @@ describe("ローカルLLMが読んだ注文確認メール", () => {
       "ソフマップ",
       null,
       TODAY,
+      MAIL,
     );
     if (r?.mailType !== "order") throw new Error("order");
     expect(r.dropped).toBe(4);
@@ -73,6 +76,7 @@ describe("ローカルLLMが読んだ注文確認メール", () => {
       "Joshin web",
       "2026-12-02",
       TODAY,
+      MAIL,
     );
     if (r?.mailType !== "order") throw new Error("order");
     expect(r.order).toMatchObject({ parser: "joshin", supplierName: "Joshin", orderNo: null, orderedOn: "2026-12-02", paymentMethod: null, total: null, tax: null });
@@ -80,12 +84,64 @@ describe("ローカルLLMが読んだ注文確認メール", () => {
     expect(r.order.issues).toContain("注文日はメールを受け取った日（2026-12-02）にしました。ちがっていたら直してください。");
   });
 
-  it("発送・そのほかのメールならそう返す。答えの形がちがう・知らないショップなら null", () => {
-    expect(parseOrderMailReading({ mail_type: "shipping" }, "ドスパラ", null, TODAY)).toEqual({ mailType: "shipping" });
-    expect(parseOrderMailReading({ mail_type: "other" }, "ドスパラ", null, TODAY)).toEqual({ mailType: "other" });
-    expect(parseOrderMailReading({ mail_type: "order", lines: "x" }, "ドスパラ", null, TODAY)).toBeNull();
-    expect(parseOrderMailReading("text", "ドスパラ", null, TODAY)).toBeNull();
-    expect(parseOrderMailReading(good, "どこかの店", null, TODAY)).toBeNull();
+  it("注文番号がメールに書いていなければ入れない（モデルが作った番号を使わない）", () => {
+    const r = parseOrderMailReading({ ...good, order_no: "ZZ-9999-9999" }, "ソフマップ", null, TODAY, MAIL);
+    if (r?.mailType !== "order") throw new Error("order");
+    expect(r.order.orderNo).toBeNull();
+    expect(r.order.issues).toContain("読み取った注文番号（ZZ-9999-9999）がメールに見つからないので、入れていません。");
+  });
+
+  it("発送のメール：注文番号と追跡番号がメールに書いてあるものだけを知らせにする", () => {
+    const r = parseOrderMailReading(
+      {
+        mail_type: "shipping",
+        shipments: [
+          { order_no: "ab-0000-1111", carrier: "yamato", tracking_no: "123456789012" },
+          { order_no: "98765432", carrier: "sagawa", tracking_no: "3333-4444-5555" },
+          { order_no: "98765432", carrier: "sagawa", tracking_no: "999999999999" }, // 書いていない追跡番号
+          { order_no: "11112222", carrier: "yamato", tracking_no: "123456789012" }, // 書いていない注文番号
+          { order_no: "98765432", carrier: "ufo", tracking_no: "333344445555" }, // 知らない運送会社
+        ],
+      },
+      "ソフマップ",
+      null,
+      TODAY,
+      MAIL,
+    );
+    expect(r).toEqual({
+      mailType: "shipping",
+      dropped: 3,
+      events: [
+        { orderNo: "AB-0000-1111", event: "shipped", carrier: "yamato", trackingNo: "123456789012" },
+        { orderNo: "98765432", event: "shipped", carrier: "sagawa", trackingNo: "333344445555" },
+      ],
+    });
+  });
+
+  it("配達済みのメール：書いてある注文番号だけ", () => {
+    expect(parseOrderMailReading({ mail_type: "delivered", order_no: "98765432" }, "Amazon.co.jp", null, TODAY, MAIL)).toEqual({
+      mailType: "delivered",
+      dropped: 0,
+      events: [{ orderNo: "98765432", event: "delivered", carrier: null, trackingNo: null }],
+    });
+    expect(parseOrderMailReading({ mail_type: "delivered", order_no: "55556666" }, "Amazon.co.jp", null, TODAY, MAIL)).toEqual({
+      mailType: "delivered",
+      dropped: 1,
+      events: [],
+    });
+  });
+
+  it("短すぎる番号は、たまたま合うので認めない", () => {
+    expect(appearsInMail(MAIL, "0000")).toBe(false);
+    expect(appearsInMail(MAIL, "AB00001111")).toBe(true);
+  });
+
+  it("そのほかのメールならそう返す。答えの形がちがう・知らないショップなら null", () => {
+    expect(parseOrderMailReading({ mail_type: "other" }, "ドスパラ", null, TODAY, MAIL)).toEqual({ mailType: "other" });
+    expect(parseOrderMailReading({ mail_type: "returned" }, "ドスパラ", null, TODAY, MAIL)).toBeNull();
+    expect(parseOrderMailReading({ mail_type: "order", lines: "x" }, "ドスパラ", null, TODAY, MAIL)).toBeNull();
+    expect(parseOrderMailReading("text", "ドスパラ", null, TODAY, MAIL)).toBeNull();
+    expect(parseOrderMailReading(good, "どこかの店", null, TODAY, MAIL)).toBeNull();
   });
 
   it("宛名・住所・電話・メールらしいもの", () => {

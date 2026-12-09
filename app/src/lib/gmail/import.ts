@@ -6,6 +6,7 @@ import { gmailConfigFromEnv, gmailGet, newMailQuery, type Fetch, type GmailConfi
 import { getGmailAccess, reportGmailHealth } from "@/lib/gmail/connection";
 import { extractMailText, type GmailPart } from "@/lib/gmail/mime";
 import { todayJst } from "@/lib/format";
+import { SHOP_OF_PARSER } from "@/lib/ai/read-order-mail-calc";
 import { looksLikeShopMail } from "@/lib/order-mail";
 import { createDraftFromMail } from "@/lib/purchase-drafts";
 import { applyWaitingMailEvents } from "@/lib/purchase-mail-events";
@@ -14,7 +15,7 @@ import { completeTask, findOpenTask } from "@/lib/tasks";
 
 // 仕入れ用のアドレスに届いた注文確認メールを Gmail から読み、仕入れの下書きを作る（仕様書 F3）。
 // 発送・配達のメールなら、注文番号・運送会社・追跡番号を読み、仕入れの「モノ」の状態を進める（purchase-mail-events.ts）。
-// 対応しているショップの注文のメールらしいのに読めなければ、ローカルLLMに読ませる仕事を積む（ai/jobs.ts の read_order_mail）。
+// 対応しているショップの注文・発送のメールらしいのに読めなければ、ローカルLLMに読ませる仕事を積む（ai/jobs.ts の read_order_mail）。
 //   ・まだ読んでいないメールだけを読む。結果（下書き・発送の知らせ・注文のメールではない・もうある・読めない）と Gmail の ID だけを残す
 //   ・本文は読み取りに使うだけで、保存もログもしない（宛名・住所が入るため）。下書きは人が確かめて確定する
 //   ・下書きができたら、確かめる ToDo（工場長）を出す。確定待ちがなくなれば閉じる
@@ -103,7 +104,7 @@ export async function importPurchaseMails(
       let detail: string;
       let events: MailEvent[] = [];
       let shop = "";
-      let aiShop: string | null = null; // ローカルLLMに読ませるショップ（決まった形で読めなかった注文のメール）
+      let aiShop: string | null = null; // ローカルLLMに読ませるショップ（決まった形で読めなかった注文・発送のメール）
       const ship = text ? parseShippingMail(text) : null;
       if (!text) {
         result = "not_order";
@@ -120,6 +121,7 @@ export async function importPurchaseMails(
           result = "error";
           detail = `${ship.supplierName}の発送のメール：${ship.issues[0] ?? "読めませんでした。"}`.slice(0, 200);
           unreadable.push(ship.supplierName);
+          aiShop = SHOP_OF_PARSER[ship.parser] ?? null;
         }
       } else {
         const d = await createDraftFromMail(null, text, {
@@ -184,8 +186,8 @@ export async function importPurchaseMails(
           UNREADABLE_TODO,
           "仕入れのメールで読めないものがありました",
           `${[...new Set(unreadable)].join("・")}のメールが読めませんでした。ショップがメールの形を変えたかもしれません。` +
-            "注文確認メールは、事務所のローカルLLMが読んで下書きを作ります（読めれば「仕入れの下書きを確かめてください」の ToDo が出ます）。" +
-            "ローカルLLMでも読めなかったメールと発送のメールは、仕入れ →「仕入れを登録」から手で登録し、" +
+            "事務所のローカルLLMがもう一度読み、注文確認メールなら下書きを、発送のメールなら追跡番号を入れます。" +
+            "ローカルLLMでも読めなかったメールは、仕入れ →「仕入れを登録」から手で登録し、" +
             "そのメールを（宛名・住所・電話番号を黒く塗ってから）開発に渡してください。読めなかったメールは設定 →「Gmail」で見られます：/settings/gmail",
           "ceo",
         );

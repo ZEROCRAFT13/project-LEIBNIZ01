@@ -20,7 +20,10 @@ function filledLabel(result: Record<string, unknown>): string {
 /** 読めなかったメールの読み取りの結果：何のメールだったか・下書きを作ったか（商品名・金額は下書きで見る） */
 function orderMailLabel(result: Record<string, unknown>): string {
   if (result.note) return String(result.note);
-  if (result.mailType === "shipping") return "発送のメールだった（手で登録）";
+  if (result.mailType === "shipping" || result.mailType === "delivered") {
+    const what = result.mailType === "shipping" ? "発送" : "配達済み";
+    return Number(result.events) > 0 ? `${what}の知らせ ${String(result.events)}件を入れた` : `${what}のメールだったが、番号が見つからない（手で登録）`;
+  }
   if (result.mailType === "other") return "注文のメールではなかった";
   if (result.duplicate) return "もうある注文だった";
   return `下書き #${String(result.draftId)} を作った（${String(result.lines)}行${Number(result.dropped) > 0 ? `・${String(result.dropped)}行は入れなかった` : ""}）`;

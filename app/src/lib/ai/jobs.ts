@@ -15,6 +15,7 @@ import { pdfText } from "@/lib/documents";
 import { readMailText, syncDraftTodo } from "@/lib/gmail/import";
 import { looksLikeShopMail, normalizeMailText } from "@/lib/order-mail";
 import { insertDraft } from "@/lib/purchase-drafts";
+import { applyWaitingMailEvents } from "@/lib/purchase-mail-events";
 import { todayJst } from "@/lib/format";
 import { loadFile } from "@/lib/storage";
 
@@ -26,6 +27,9 @@ export type BuiltJob = {
   /** Ollama の format（JSON スキーマ）。形を縛る */
   format: Record<string, unknown>;
 };
+
+/** 結果を確かめられなかった理由（形のちがいではなく、Gmail に届かないなど）。やり直しの理由として残す */
+export class AcceptError extends Error {}
 
 export type JobKind = {
   kind: string;
@@ -170,23 +174,26 @@ const readDocument: JobKind = {
 
 export const READ_ORDER_MAIL_PROMPT: Prompt = {
   name: "read_order_mail",
-  version: 1,
+  version: 2,
   body: [
     "あなたはパソコン部品を仕入れる会社の係です。ショップから届いたメールを読み、書いてある値を JSON だけで返してください。",
-    "mail_type：注文を受け付けた・確定したメールなら order、発送・配達のお知らせなら shipping、そのほか（広告など）は other",
+    "mail_type：注文を受け付けた・確定したメールなら order、発送・出荷のお知らせなら shipping、配達済み・お届け済みのお知らせなら delivered、そのほか（広告など）は other",
     "order_no：ショップの注文番号（書いてあるとおり）。なければ null",
     "ordered_on：注文日（YYYY-MM-DD）。なければ null",
     "payment：支払い方法。card（クレジットカード）、bank（銀行振込）、cod（代金引換）、cash（現金）、other（そのほか）。分からなければ null",
     "total：お支払いの合計金額（税込・円・整数）。書いてある合計をそのまま読む",
     "tax：うち消費税（円・整数）。書いていなければ null",
-    "lines：明細。商品ごとに description（商品名・型番）、qty（数量）、unit_price（税込の単価。なければ null）、line_total（税込の金額）、kind（商品は item、送料・手数料は fee）",
-    "金額は書いてあるとおりに読み、自分で計算しないでください。書いていない値は推測で埋めず null にしてください。",
+    "lines：注文の明細。商品ごとに description（商品名・型番）、qty（数量）、unit_price（税込の単価。なければ null）、line_total（税込の金額）、kind（商品は item、送料・手数料は fee）",
+    "shipments：発送のお知らせの荷物。荷物ごとに order_no（その荷物の注文番号）、carrier（yamato＝ヤマト運輸、sagawa＝佐川急便、japanpost＝日本郵便、seino＝西濃運輸、amazon＝Amazon の配送、other＝そのほか）、tracking_no（追跡番号・伝票番号・送り状番号）",
+    "金額と番号は書いてあるとおりに読み、自分で計算したり作ったりしないでください。書いていない値は推測で埋めず null にしてください。",
     "お届け先・ご注文者の名前・住所・電話番号・メールアドレスは、どの項目にも入れないでください。",
-    "mail_type が order でなければ、ほかの項目は null、lines は空にしてください。",
+    "order のときは shipments を空に、shipping のときは lines を空にしてください。delivered と other のときは lines と shipments を空にしてください。",
   ].join("\n"),
 };
 
 type GmailRow = { message_id: string; shop: string | null; result: string; received_at: Date | null };
+
+const MAIL_TYPE_LABEL = { shipping: "発送の知らせ", delivered: "配達済みの知らせ" } as const;
 
 const readOrderMail: JobKind = {
   kind: "read_order_mail",
@@ -215,18 +222,53 @@ const readOrderMail: JobKind = {
       await c.query<GmailRow>(`SELECT message_id, shop, result, received_at FROM core.gmail_messages WHERE id = $1 FOR UPDATE`, [job.subjectId])
     ).rows[0];
     if (!row || !row.shop) return null;
-    const reading = parseOrderMailReading(output, row.shop, row.received_at ? todayJst(row.received_at) : null, todayJst());
-    if (!reading) return null;
     // 読んでいる間に、ほかの読み込みで読めていたら何もしない
-    if (row.result !== "error") return { mailType: reading.mailType, note: "もう読めていたので何もしなかった" };
-    if (reading.mailType !== "order") {
-      const detail =
-        reading.mailType === "shipping"
-          ? `${row.shop}の発送のメール（ローカルLLMの見立て）。発送の登録は、まだ手でしてください`
-          : `${row.shop}のメール。ローカルLLMの見立てでは、注文・発送のメールではない`;
-      await c.query(`UPDATE core.gmail_messages SET ai_read_at = now(), detail = $2 WHERE id = $1`, [job.subjectId, detail]);
-      return { mailType: reading.mailType };
+    if (row.result !== "error") return { note: "もう読めていたので何もしなかった" };
+    // 番号が本当に書いてあるかを確かめるため、もう一度 Gmail から読む（本文は持っていない）
+    const mail = await readMailText(row.message_id);
+    if (!mail.ok) throw new AcceptError(mail.error);
+    const reading = parseOrderMailReading(
+      output,
+      row.shop,
+      row.received_at ? todayJst(row.received_at) : null,
+      todayJst(),
+      normalizeMailText(mail.text),
+    );
+    if (!reading) return null;
+    if (reading.mailType === "other") {
+      await c.query(`UPDATE core.gmail_messages SET ai_read_at = now(), detail = $2 WHERE id = $1`, [
+        job.subjectId,
+        `${row.shop}のメール。ローカルLLMの見立てでは、注文・発送のメールではない`,
+      ]);
+      return { mailType: "other" };
     }
+    if (reading.mailType === "shipping" || reading.mailType === "delivered") {
+      const label = MAIL_TYPE_LABEL[reading.mailType];
+      if (reading.events.length === 0) {
+        await c.query(`UPDATE core.gmail_messages SET ai_read_at = now(), detail = $2 WHERE id = $1`, [
+          job.subjectId,
+          `${row.shop}の${label}（ローカルLLMの見立て）。注文番号・追跡番号がメールに見つからないので、手で登録してください`,
+        ]);
+        return { mailType: reading.mailType, events: 0, dropped: reading.dropped };
+      }
+      const supplierName = MAIL_SHOPS[row.shop].supplierName;
+      for (const e of reading.events) {
+        await c.query(
+          `INSERT INTO core.purchase_mail_events (message_id, parser, supplier_name, order_no, event, carrier, tracking_no, occurred_at, by_ai)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true) ON CONFLICT DO NOTHING`,
+          [row.message_id, MAIL_SHOPS[row.shop].parser, supplierName, e.orderNo, e.event, e.carrier, e.trackingNo, row.received_at ?? new Date()],
+        );
+      }
+      const shipped = reading.events.filter((e) => e.event === "shipped").length;
+      await c.query(`UPDATE core.gmail_messages SET result = 'shipping', ai_read_at = now(), detail = $2 WHERE id = $1`, [
+        job.subjectId,
+        `${row.shop}：ローカルLLMが読んだ${shipped > 0 ? `発送の知らせ（${shipped}個口）` : "配達済みの知らせ"}`,
+      ]);
+      // 見つかった仕入れに反映する（下書きのままなら、確定されるのを待つ）
+      await applyWaitingMailEvents(c);
+      return { mailType: reading.mailType, events: reading.events.length, dropped: reading.dropped };
+    }
+    if (reading.mailType !== "order") return null; // ここには来ない（型を絞るため）
     const d = await insertDraft(c, null, reading.order, "email", `gmail:${row.message_id}`);
     if (!d.ok) {
       await c.query(`UPDATE core.gmail_messages SET result = 'duplicate', ai_read_at = now(), detail = $2 WHERE id = $1`, [
