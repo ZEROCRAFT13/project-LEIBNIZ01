@@ -106,3 +106,41 @@ export function changePct(current: number, previous: number): number | null {
   if (previous <= 0) return null;
   return Math.round(((current - previous) * 1000) / previous) / 10;
 }
+
+// ---------- 事業全体（管理会計） ----------
+//   経費（口座の出金に区分を付けたもの ＋ 手入力）を区分ごとに足し、貢献利益から引く。
+//   経費は払った額（税込）で記録しているので、区分が「消費税を含む」なら1件ずつ税抜にしてから足す（10/11、円未満は四捨五入）。
+
+export type ExpenseItem = { month: string; categoryId: number; category: string; sortOrder: number; taxable: boolean; amount: number };
+
+export type CategoryExpense = { categoryId: number; category: string; amount: number; paid: number };
+
+export type BusinessMonth = {
+  month: string;
+  /** 区分ごとの経費（税抜）と払った額（税込）。並びは区分の順 */
+  expenses: CategoryExpense[];
+  expenseTotal: number;
+  /** 事業全体の利益 = 貢献利益 − 経費 */
+  businessProfit: number;
+};
+
+/** 経費1件の税抜の額 */
+export function expenseExclTax(amount: number, taxable: boolean): number {
+  return taxable ? Math.round((amount * 10) / 11) : amount;
+}
+
+export function businessMonth(summary: Pick<MonthSummary, "month" | "contribution">, items: ExpenseItem[]): BusinessMonth {
+  const by = new Map<number, CategoryExpense & { sortOrder: number }>();
+  for (const it of items) {
+    if (it.month !== summary.month) continue;
+    const row = by.get(it.categoryId) ?? { categoryId: it.categoryId, category: it.category, amount: 0, paid: 0, sortOrder: it.sortOrder };
+    row.amount += expenseExclTax(it.amount, it.taxable);
+    row.paid += it.amount;
+    by.set(it.categoryId, row);
+  }
+  const expenses = [...by.values()]
+    .sort((a, b) => a.sortOrder - b.sortOrder || a.categoryId - b.categoryId)
+    .map(({ categoryId, category, amount, paid }) => ({ categoryId, category, amount, paid }));
+  const expenseTotal = expenses.reduce((a, e) => a + e.amount, 0);
+  return { month: summary.month, expenses, expenseTotal, businessProfit: summary.contribution - expenseTotal };
+}

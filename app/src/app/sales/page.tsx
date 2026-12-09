@@ -6,7 +6,7 @@ import { Card, Loading } from "@/components/ui";
 import { requireFinance } from "@/lib/auth/session";
 import { ymdHm } from "@/lib/format";
 import { changePct, type MonthSummary } from "@/lib/sales-summary-calc";
-import { getSalesSummary, latestPostedAt, summaryMonths } from "@/lib/sales-summary";
+import { getBusinessSummary, getSalesSummary, latestPostedAt, summaryMonths } from "@/lib/sales-summary";
 
 export const metadata: Metadata = { title: "売上サマリー | ZERO-BIT" };
 
@@ -84,24 +84,30 @@ async function Summary({ searchParams }: { searchParams: PageProps<"/sales">["se
   const months = summaryMonths();
   const month = typeof raw === "string" && months.includes(raw) ? raw : months[0];
   const [all, latest] = await Promise.all([getSalesSummary(months), latestPostedAt()]);
+  const business = await getBusinessSummary(all);
   const i = all.findIndex((s) => s.month === month);
   const cur = all[i];
   const prev: MonthSummary | undefined = all[i + 1];
+  const biz = business[i];
+  const prevBiz = business[i + 1];
+  // Amazon の取引か経費のある月
+  const active = (k: number) => all[k].hasData || business[k].expenses.length > 0;
+  const curActive = i >= 0 && active(i);
+  const prevActive = i + 1 < all.length && active(i + 1);
 
-  const withData = all.filter((s) => s.hasData);
-  const chartBars = [...all].reverse().map((s) => ({
-    month: s.month,
-    label: shortMonth(s.month),
-    value: s.hasData ? s.contribution : null,
-    href: `/sales?month=${s.month}`,
-    title: `${monthLabel(s.month)}：貢献利益 ${money(s.contribution)}（売上 ${money(s.revenue)}、${s.units}台）`,
+  const chartBars = [...all.keys()].reverse().map((k) => ({
+    month: all[k].month,
+    label: shortMonth(all[k].month),
+    value: active(k) ? business[k].businessProfit : null,
+    href: `/sales?month=${all[k].month}`,
+    title: `${monthLabel(all[k].month)}：事業全体の利益 ${money(business[k].businessProfit)}（貢献利益 ${money(all[k].contribution)}、経費 ${money(business[k].expenseTotal)}）`,
   }));
-  const newest = withData[0];
+  const newestIdx = [...all.keys()].find((k) => active(k));
 
   return (
     <>
       <p className="text-sm text-stone-600">
-        Amazon の取引の計上日（日本時間）で月を分けています。金額はすべて税抜です。
+        Amazon の取引の計上日（日本時間）、経費は払った日で月を分けています。金額はすべて税抜です。
         {latest ? `取り込んだ取引は ${ymdHm(latest)} の分まで。` : "まだ Amazon の取引を取り込んでいません（売上・入金の画面で取り込みます）。"}
       </p>
 
@@ -120,13 +126,13 @@ async function Summary({ searchParams }: { searchParams: PageProps<"/sales">["se
         ))}
       </nav>
 
-      {!cur?.hasData ? (
+      {!curActive ? (
         <Card title={monthLabel(month)}>
-          <p className="px-5 py-4 text-sm text-stone-600">この月の Amazon の取引はありません。</p>
+          <p className="px-5 py-4 text-sm text-stone-600">この月の Amazon の取引も経費もありません。</p>
         </Card>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
             <Tile label="出荷台数" value={`${cur.units}台`}>
               <Change now={cur.units} prev={prev?.hasData ? prev.units : undefined} />
             </Tile>
@@ -142,6 +148,9 @@ async function Summary({ searchParams }: { searchParams: PageProps<"/sales">["se
             <Tile label="貢献利益" value={money(cur.contribution)}>
               <Change now={cur.contribution} prev={prev?.hasData ? prev.contribution : undefined} />
             </Tile>
+            <Tile label="事業全体の利益" value={money(biz.businessProfit)} sub={`経費 ${money(biz.expenseTotal)}`}>
+              <Change now={biz.businessProfit} prev={prevActive ? prevBiz.businessProfit : undefined} />
+            </Tile>
           </div>
 
           {cur.missingUnits > 0 && (
@@ -154,7 +163,7 @@ async function Summary({ searchParams }: { searchParams: PageProps<"/sales">["se
             </p>
           )}
 
-          <Card title={`${monthLabel(month)}の内訳`} aside="売上から貢献利益まで">
+          <Card title={`${monthLabel(month)}の内訳`} aside="売上から事業全体の利益まで">
             <dl className="grid max-w-xl grid-cols-[1fr_auto] gap-x-8 gap-y-1 px-5 py-4 text-sm tabular-nums">
               <dt>売上（割引・返金を引いた額）</dt>
               <dd className="text-right">{money(cur.revenue)}</dd>
@@ -178,21 +187,41 @@ async function Summary({ searchParams }: { searchParams: PageProps<"/sales">["se
               <dd className={`border-t border-stone-300 pt-1 text-right font-bold ${cur.contribution < 0 ? "text-red-800" : ""}`}>
                 {money(cur.contribution)}
               </dd>
+              {biz.expenses.map((e) => (
+                <div key={e.categoryId} className="contents">
+                  <dt>経費：{e.category}</dt>
+                  <dd className="text-right">{money(-e.amount)}</dd>
+                </div>
+              ))}
+              {biz.expenses.length === 0 && (
+                <>
+                  <dt className="text-stone-600">経費</dt>
+                  <dd className="text-right text-stone-600">¥0</dd>
+                </>
+              )}
+              <dt className="border-t border-stone-300 pt-1 font-bold">事業全体の利益</dt>
+              <dd className={`border-t border-stone-300 pt-1 text-right font-bold ${biz.businessProfit < 0 ? "text-red-800" : ""}`}>
+                {money(biz.businessProfit)}
+              </dd>
             </dl>
             <p className="px-5 pb-4 text-sm text-stone-600">
-              原価は機種ごとの粗利と同じ出し方です（組み込んだ部品の記録 → 仕入れの平均 → 仮の単価）。ACOS・ROAS とキャンペーン別の数字は、広告 API がつながったら足します。
+              原価は機種ごとの粗利と同じ出し方です（組み込んだ部品の記録 → 仕入れの平均 → 仮の単価）。経費は口座の明細に付けた区分と手入力の分を税抜にして数えます（
+              <Link href={`/finance/expenses?month=${month}`} className="text-blue-800 underline">
+                この月の経費
+              </Link>
+              ）。ACOS・ROAS とキャンペーン別の数字は、広告 API がつながったら足します。
             </p>
           </Card>
         </>
       )}
 
-      {withData.length > 0 && (
-        <Card title="月ごとの貢献利益" aside="棒を押すとその月を開きます">
+      {newestIdx !== undefined && (
+        <Card title="月ごとの事業全体の利益" aside="棒を押すとその月を開きます">
           <div className="px-5 py-4">
             <MonthBarChart
               bars={chartBars}
-              caption="直近12か月の貢献利益（税抜）。数字は下の表にもあります"
-              latestLabel={newest ? money(newest.contribution) : null}
+              caption="直近12か月の事業全体の利益（貢献利益 − 経費、税抜）。数字は下の表にもあります"
+              latestLabel={money(business[newestIdx].businessProfit)}
             />
           </div>
         </Card>
@@ -200,7 +229,7 @@ async function Summary({ searchParams }: { searchParams: PageProps<"/sales">["se
 
       <Card title="月ごとの数字" aside="新しい順">
         <div className="overflow-x-auto px-5 py-4">
-          <table className="w-full min-w-[52rem] text-sm tabular-nums">
+          <table className="w-full min-w-[64rem] text-sm tabular-nums">
             <thead>
               <tr className="border-b border-stone-300 text-left text-stone-600">
                 <th className="py-1 pr-3 font-medium">月</th>
@@ -210,11 +239,13 @@ async function Summary({ searchParams }: { searchParams: PageProps<"/sales">["se
                 <th className="py-1 pr-3 text-right font-medium">粗利率</th>
                 <th className="py-1 pr-3 text-right font-medium">広告費</th>
                 <th className="py-1 pr-3 text-right font-medium">売上に対する広告費</th>
-                <th className="py-1 text-right font-medium">貢献利益</th>
+                <th className="py-1 pr-3 text-right font-medium">貢献利益</th>
+                <th className="py-1 pr-3 text-right font-medium">経費</th>
+                <th className="py-1 text-right font-medium">事業全体の利益</th>
               </tr>
             </thead>
             <tbody>
-              {all.map((s) => (
+              {all.map((s, k) => (
                 <tr
                   key={s.month}
                   className={`border-b border-stone-100 last:border-0 ${s.month === month ? "bg-blue-50" : ""}`}
@@ -224,7 +255,7 @@ async function Summary({ searchParams }: { searchParams: PageProps<"/sales">["se
                       {monthLabel(s.month)}
                     </Link>
                   </td>
-                  {s.hasData ? (
+                  {active(k) ? (
                     <>
                       <td className="py-2 pr-3 text-right">{s.units}台</td>
                       <td className="py-2 pr-3 text-right">{money(s.revenue)}</td>
@@ -235,11 +266,15 @@ async function Summary({ searchParams }: { searchParams: PageProps<"/sales">["se
                       <td className="py-2 pr-3 text-right">{s.marginPct === null ? "—" : `${s.marginPct}%`}</td>
                       <td className="py-2 pr-3 text-right">{money(s.ads)}</td>
                       <td className="py-2 pr-3 text-right">{s.tacosPct === null ? "—" : `${s.tacosPct}%`}</td>
-                      <td className={`py-2 text-right font-bold ${s.contribution < 0 ? "text-red-800" : ""}`}>{money(s.contribution)}</td>
+                      <td className={`py-2 pr-3 text-right ${s.contribution < 0 ? "text-red-800" : ""}`}>{money(s.contribution)}</td>
+                      <td className="py-2 pr-3 text-right">{money(business[k].expenseTotal)}</td>
+                      <td className={`py-2 text-right font-bold ${business[k].businessProfit < 0 ? "text-red-800" : ""}`}>
+                        {money(business[k].businessProfit)}
+                      </td>
                     </>
                   ) : (
-                    <td colSpan={7} className="py-2 text-stone-500">
-                      取引なし
+                    <td colSpan={9} className="py-2 text-stone-500">
+                      取引・経費なし
                     </td>
                   )}
                 </tr>

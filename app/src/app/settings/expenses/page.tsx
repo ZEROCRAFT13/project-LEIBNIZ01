@@ -46,7 +46,10 @@ async function Settings() {
         </div>
       </Card>
       <Card title="区分">
-        <div className="px-5 py-4">
+        <div className="flex flex-col gap-3 px-5 py-4">
+          <p className="text-sm text-stone-700">
+            売上サマリーは税抜でそろえるので、「消費税を含む」区分は払った額 × 10/11 で数えます。税のかからない支払い（個人への外注費・保険料など）の区分は「消費税を含まない」に切り替えてください。
+          </p>
           <CategoryList categories={categories} />
         </div>
       </Card>

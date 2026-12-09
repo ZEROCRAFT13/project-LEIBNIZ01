@@ -2,7 +2,8 @@ import "server-only";
 import { query } from "@/lib/db";
 import { recentMonths } from "@/lib/gross-profit-calc";
 import { getMonthProfit } from "@/lib/gross-profit";
-import { summarizeMonth, type MonthSummary } from "@/lib/sales-summary-calc";
+import { expenseItems } from "@/lib/expenses";
+import { businessMonth, summarizeMonth, type BusinessMonth, type MonthSummary } from "@/lib/sales-summary-calc";
 
 // 売上サマリー（Amazon。仕様書 F14）。月の分け方は機種ごとの粗利と同じ（Amazon の取引の計上日、日本時間）。
 
@@ -27,4 +28,10 @@ export async function getSalesSummary(months: string[] = summaryMonths()): Promi
 export async function latestPostedAt(): Promise<Date | null> {
   const [r] = await query<{ at: Date | null }>(`SELECT max(posted_at) AS at FROM core.amazon_transactions`);
   return r?.at ?? null;
+}
+
+/** 月ごとの事業全体（貢献利益 − 経費）。summaries と同じ並び */
+export async function getBusinessSummary(summaries: MonthSummary[]): Promise<BusinessMonth[]> {
+  const items = await expenseItems(summaries.map((s) => s.month));
+  return summaries.map((s) => businessMonth(s, items));
 }

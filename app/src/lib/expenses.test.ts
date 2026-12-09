@@ -3,6 +3,11 @@ import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getPool, query } from "@/lib/db";
 import {
+  addManualExpense,
+  expenseItems,
+  listMonthExpenses,
+  removeManualExpense,
+  setExpenseCategoryTaxable,
   addExpenseCategory,
   addExpenseRule,
   classifyStatement,
@@ -15,6 +20,7 @@ import { saveFreeeConnection } from "@/lib/freee/connection";
 import { listStatementLines, syncFreeeStatements } from "@/lib/freee/statements";
 import { addStatementName, getStatementLine, unmatchStatement } from "@/lib/statement-matching";
 import { listSuppliers } from "@/lib/purchasing";
+import { businessMonth } from "@/lib/sales-summary-calc";
 
 const config = { clientId: "c", clientSecret: "s", tokenKey: randomBytes(32), appUrl: "https://app.example.jp" };
 const COMPANY = 7000041;
@@ -101,4 +107,40 @@ describe("経費の区分とルール", () => {
     expect(await classifyStatement(owner, dospara.id, zappi)).toMatchObject({ ok: false });
     expect(await setExpenseCategoryActive(owner, zappi, true)).toMatchObject({ ok: true });
   });
+
+  it("手入力の経費を入れられる。先の日付・0円・使わない区分は入れられない。消せる", async () => {
+    const gaichu = await categoryId("外注費");
+    expect(await addManualExpense(owner, { spentOn: "2026-12-05", categoryId: String(gaichu), amount: "５０,０００円", memo: "外注A" }, "2026-12-08")).toMatchObject({
+      ok: true,
+      message: "外注費 50,000円を入れました。",
+    });
+    expect(await addManualExpense(owner, { spentOn: "2026-12-09", categoryId: String(gaichu), amount: "1", memo: "" }, "2026-12-08")).toMatchObject({ ok: false });
+    expect(await addManualExpense(owner, { spentOn: "2026-12-05", categoryId: String(gaichu), amount: "0", memo: "" }, "2026-12-08")).toMatchObject({ ok: false });
+    expect(await addManualExpense(owner, { spentOn: "2026-12-05", categoryId: "", amount: "100", memo: "" }, "2026-12-08")).toMatchObject({ ok: false });
+    const tmp = await addManualExpense(owner, { spentOn: "2026-12-06", categoryId: String(gaichu), amount: "100", memo: "まちがい" }, "2026-12-08");
+    expect(tmp.ok).toBe(true);
+    const wrong = (await listMonthExpenses("2026-12")).find((e) => e.kind === "manual" && e.text === "まちがい")!;
+    expect(await removeManualExpense(owner, wrong.id)).toMatchObject({ ok: true });
+  });
+
+  it("月の経費は、明細に付けた区分と手入力を合わせる。外注費を「消費税を含まない」にすると払った額のまま数える", async () => {
+    expect(await setExpenseCategoryTaxable(owner, await categoryId("外注費"), false)).toMatchObject({ ok: true });
+    const entries = (await listMonthExpenses("2026-12")).filter((e) => e.kind === "manual" || e.text.includes("000001") || e.text.includes("ケイタイ") || e.text.includes("CAFE"));
+    expect(entries.map((e) => [e.kind, e.category, e.amount])).toEqual(
+      expect.arrayContaining([
+        ["manual", "外注費", 50000],
+        ["statement", "通信費", 1360],
+        ["statement", "通信費", 4400],
+      ]),
+    );
+    const items = (await expenseItems(["2026-12"])).filter((i) => ["通信費", "外注費"].includes(i.category));
+    const b = businessMonth({ month: "2026-12", contribution: 100000 }, items);
+    // 通信費 1,360 → 1,236、4,400 → 4,000。外注費 50,000（税を含まない）
+    expect(b.expenses).toEqual([
+      { categoryId: await categoryId("通信費"), category: "通信費", amount: 5236, paid: 5760 },
+      { categoryId: await categoryId("外注費"), category: "外注費", amount: 50000, paid: 50000 },
+    ]);
+    expect(b.businessProfit).toBe(100000 - 55236);
+  });
 });
+

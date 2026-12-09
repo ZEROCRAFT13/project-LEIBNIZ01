@@ -8,6 +8,7 @@ import {
   removeExpenseRule,
   renameExpenseCategory,
   setExpenseCategoryActive,
+  setExpenseCategoryTaxable,
 } from "@/lib/expenses";
 
 // 経費の区分とルールの設定。最初に requireFinance で「代表・管理がログインしているか」を確かめる。
@@ -25,7 +26,9 @@ export async function expenseCategoryAction(_prev: ExpenseSettingState, formData
         ? await renameExpenseCategory(viewer.user.id, id, formData.get("name"))
         : op === "active"
           ? await setExpenseCategoryActive(viewer.user.id, id, formData.get("active") === "1")
-          : { ok: false as const, message: "操作がわかりません。" };
+          : op === "taxable"
+            ? await setExpenseCategoryTaxable(viewer.user.id, id, formData.get("taxable") === "1")
+            : { ok: false as const, message: "操作がわかりません。" };
   if (r.ok) refresh();
   return { ...r, at: Date.now() };
 }

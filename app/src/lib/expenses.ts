@@ -2,6 +2,8 @@ import "server-only";
 import type { PoolClient } from "pg";
 import { query, withActor, type Actor } from "@/lib/db";
 import { autoExpenseCategory, type ExpenseRule } from "@/lib/expense-calc";
+import { isDate } from "@/lib/purchase-calc";
+import type { ExpenseItem } from "@/lib/sales-summary-calc";
 import { loadStatementNames } from "@/lib/statement-matching";
 import { parseStatementName } from "@/lib/statement-match-calc";
 
@@ -10,12 +12,13 @@ import { parseStatementName } from "@/lib/statement-match-calc";
 
 type Result = { ok: true; message: string } | { ok: false; message: string };
 
-export type ExpenseCategory = { id: number; name: string; sortOrder: number; active: boolean; lines: number };
+export type ExpenseCategory = { id: number; name: string; sortOrder: number; active: boolean; taxable: boolean; lines: number };
 
 export async function listExpenseCategories(): Promise<ExpenseCategory[]> {
   return query<ExpenseCategory>(
-    `SELECT c.id, c.name, c.sort_order AS "sortOrder", c.active,
-            (SELECT count(*) FROM core.statement_lines s WHERE s.expense_category_id = c.id)::int AS lines
+    `SELECT c.id, c.name, c.sort_order AS "sortOrder", c.active, c.taxable,
+            ((SELECT count(*) FROM core.statement_lines s WHERE s.expense_category_id = c.id)
+             + (SELECT count(*) FROM core.manual_expenses m WHERE m.category_id = c.id))::int AS lines
        FROM core.expense_categories c ORDER BY c.sort_order, c.id`,
   );
 }
@@ -64,6 +67,15 @@ export async function setExpenseCategoryActive(actorId: number, id: number, acti
     if (r.rowCount !== 1) return { ok: false, message: "その区分はありません。" };
     return { ok: true, message: active ? "使うようにしました。" : "使わないようにしました。" };
   });
+}
+
+/** 払った額に消費税（10%）が入っているか（入っていれば、売上サマリーで税抜にして数える） */
+export async function setExpenseCategoryTaxable(actorId: number, id: number, taxable: boolean): Promise<Result> {
+  const r = await withActor({ kind: "user", userId: actorId }, (c) =>
+    c.query(`UPDATE core.expense_categories SET taxable = $2 WHERE id = $1`, [id, taxable]),
+  );
+  if (r.rowCount !== 1) return { ok: false, message: "その区分はありません。" };
+  return { ok: true, message: taxable ? "消費税を含む区分にしました（税抜にして数えます）。" : "消費税を含まない区分にしました（払った額のまま数えます）。" };
 }
 
 // ---------- ルール ----------
@@ -144,4 +156,82 @@ export async function classifyStatement(actorId: number, lineId: number, categor
     if (r.rowCount !== 1) return { ok: false, message: "未照合の出金だけを経費にできます。" };
     return { ok: true, message: `経費（${cat.rows[0].name}）にしました。` };
   });
+}
+
+// ---------- 月ごとの経費（売上サマリーの「事業全体」と、経費の画面） ----------
+
+/** 月ごとの経費1件ずつ（口座の出金に区分を付けたもの ＋ 手入力）。税抜にするのは sales-summary-calc */
+export async function expenseItems(months: string[]): Promise<ExpenseItem[]> {
+  if (months.length === 0) return [];
+  return query<ExpenseItem>(
+    `WITH e AS (
+       SELECT to_char(s.txn_date, 'YYYY-MM') AS month, s.expense_category_id AS category_id, s.amount
+         FROM core.statement_lines s WHERE s.match_status = 'expense' AND to_char(s.txn_date, 'YYYY-MM') = ANY($1::text[])
+       UNION ALL
+       SELECT to_char(m.spent_on, 'YYYY-MM'), m.category_id, m.amount
+         FROM core.manual_expenses m WHERE to_char(m.spent_on, 'YYYY-MM') = ANY($1::text[])
+     )
+     SELECT e.month, k.id AS "categoryId", k.name AS category, k.sort_order AS "sortOrder", k.taxable, e.amount
+       FROM e JOIN core.expense_categories k ON k.id = e.category_id
+      ORDER BY e.month, k.sort_order, k.id`,
+    [months],
+  );
+}
+
+export type ExpenseEntry = {
+  kind: "statement" | "manual";
+  id: number;
+  date: string;
+  category: string;
+  amount: number;
+  /** 明細の摘要か、手入力のメモ */
+  text: string;
+};
+
+/** その月の経費の一覧（日付の新しい順） */
+export async function listMonthExpenses(month: string): Promise<ExpenseEntry[]> {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return [];
+  return query<ExpenseEntry>(
+    `SELECT 'statement' AS kind, s.id, s.txn_date AS date, k.name AS category, s.amount, s.description AS text
+       FROM core.statement_lines s JOIN core.expense_categories k ON k.id = s.expense_category_id
+      WHERE s.match_status = 'expense' AND to_char(s.txn_date, 'YYYY-MM') = $1
+     UNION ALL
+     SELECT 'manual', m.id, m.spent_on, k.name, m.amount, m.memo
+       FROM core.manual_expenses m JOIN core.expense_categories k ON k.id = m.category_id
+      WHERE to_char(m.spent_on, 'YYYY-MM') = $1
+     ORDER BY date DESC, kind, id DESC`,
+    [month],
+  );
+}
+
+/** 手入力の経費を入れる。日付・区分・金額（円、税込で払った額）・メモ（人の名前は書かない） */
+export async function addManualExpense(
+  actorId: number,
+  input: { spentOn: unknown; categoryId: unknown; amount: unknown; memo: unknown },
+  today: string,
+): Promise<Result> {
+  const spentOn = typeof input.spentOn === "string" ? input.spentOn : "";
+  if (!isDate(spentOn) || spentOn > today) return { ok: false, message: "日付を正しく入れてください（今日より先の日は入れられません）。" };
+  const amountText = typeof input.amount === "string" ? input.amount.normalize("NFKC").replace(/[,，円¥\s]/g, "") : "";
+  if (!/^\d{1,9}$/.test(amountText) || Number(amountText) <= 0 || Number(amountText) > 100_000_000) {
+    return { ok: false, message: "金額を円の整数で入れてください（1億円まで）。" };
+  }
+  const memo = typeof input.memo === "string" ? input.memo.normalize("NFKC").trim() : "";
+  if (memo.length > 200) return { ok: false, message: "メモは200文字までです。" };
+  const categoryId = Number(input.categoryId);
+  return withActor({ kind: "user", userId: actorId }, async (c) => {
+    const cat = await c.query<{ name: string }>(`SELECT name FROM core.expense_categories WHERE id = $1 AND active`, [categoryId]);
+    if (!cat.rows[0]) return { ok: false, message: "区分を選んでください。" };
+    await c.query(
+      `INSERT INTO core.manual_expenses (spent_on, category_id, amount, memo, created_by) VALUES ($1, $2, $3, $4, $5)`,
+      [spentOn, categoryId, Number(amountText), memo, actorId],
+    );
+    return { ok: true, message: `${cat.rows[0].name} ${Number(amountText).toLocaleString("ja-JP")}円を入れました。` };
+  });
+}
+
+export async function removeManualExpense(actorId: number, id: number): Promise<Result> {
+  const r = await withActor({ kind: "user", userId: actorId }, (c) => c.query(`DELETE FROM core.manual_expenses WHERE id = $1`, [id]));
+  if (r.rowCount !== 1) return { ok: false, message: "その経費はありません。" };
+  return { ok: true, message: "消しました。" };
 }
