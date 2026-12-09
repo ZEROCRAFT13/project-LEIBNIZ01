@@ -25,7 +25,11 @@ describe("モデルの報告と固定", () => {
       model: "gemma4:12b-it-q4_K_M",
       digest: "abcdef0123456789",
       version: "0.1.0",
+      gpu: null,
     });
+    // GPU に載っている割合（0〜1 だけ。おかしな値は空にする）
+    expect(parseWorkerHello({ model: "m", digest: "abcdef012345", version: "0.2.0", gpu: 0.4567 })?.gpu).toBe(0.457);
+    expect(parseWorkerHello({ model: "m", digest: "abcdef012345", version: "0.2.0", gpu: 2 })?.gpu).toBeNull();
     expect(parseWorkerHello({ model: "gemma4", digest: "xyz", version: "0.1.0" })).toBeNull();
     expect(parseWorkerHello({ model: "a b", digest: "abcdef012345", version: "0.1.0" })).toBeNull();
     expect(parseWorkerHello(null)).toBeNull();

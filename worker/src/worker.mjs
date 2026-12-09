@@ -1,4 +1,4 @@
-import { VERSION, chatOutput, chatRequest, findDigest, shortError, waitMs } from "./lib.mjs";
+import { VERSION, chatOutput, chatRequest, findDigest, gpuShare, shortError, waitMs } from "./lib.mjs";
 
 // ZERO-BIT の AIゲートウェイから仕事を取りに行き、同じサーバーの Ollama で動かして、結果を返す。
 // 仕事の中身はメモリの中だけで扱い、ディスクにもログにも書かない。
@@ -33,6 +33,16 @@ export function createWorker(config, { fetch = globalThis.fetch, log = console.l
     digest = d;
     digestAt = now();
     return d;
+  }
+
+  /** 使うモデルのうち GPU に載っている割合（聞けなければ null。仕事は止めない） */
+  async function gpu() {
+    try {
+      const res = await call(`${config.ollama}/api/ps`, {}, 5_000);
+      return res.ok ? gpuShare(await res.json(), config.model) : null;
+    } catch {
+      return null;
+    }
   }
 
   async function gateway(path, body) {
@@ -75,7 +85,9 @@ export function createWorker(config, { fetch = globalThis.fetch, log = console.l
   async function tick() {
     try {
       const d = await modelDigest();
-      const res = await gateway("/api/ai/worker/claim", { model: config.model, digest: d, version: VERSION });
+      const share = await gpu();
+      if (share !== null && share < 0.99) report(`offgpu:${Math.round(share * 100)}`, `モデルが GPU に ${Math.round(share * 100)}% しか載っていません（CPU で動くので遅い）。sudo systemctl restart ollama を試してください`);
+      const res = await gateway("/api/ai/worker/claim", { model: config.model, digest: d, version: VERSION, gpu: share });
       if (res.status === 401) {
         report("unauthorized", "ZERO-BIT に断られました（合言葉がちがうか、止められています）");
         return waitMs("unauthorized", 0);

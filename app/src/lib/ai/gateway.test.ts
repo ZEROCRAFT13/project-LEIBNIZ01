@@ -17,7 +17,7 @@ import {
 
 const MODEL = "gemma4:12b-it-q4_K_M";
 const DIGEST = "a1b2c3d4e5f6";
-const hello = { model: MODEL, digest: `${DIGEST}0011223344`, version: "0.1.0" };
+const hello = { model: MODEL, digest: `${DIGEST}0011223344`, version: "0.1.0", gpu: 1 };
 let owner: number;
 let token: string;
 let worker: Worker;
@@ -106,6 +106,14 @@ describe("AIゲートウェイ", () => {
     expect((await localHealth()).stale).toBe(false); // さっき来たばかり
     await query(`UPDATE core.ai_workers SET last_seen_at = now() - interval '30 minutes'`);
     expect(await localHealth()).toMatchObject({ stale: true, waiting: 1 });
+    // 来ていても、GPU に全部載っていなければ知らせる（報告がないときは前の値のまま）
+    expect((await localHealth()).offGpu).toEqual([]);
+    expect(await claimJob(worker, { ...hello, gpu: 0 })).toMatchObject({ status: "job" });
+    expect((await localHealth()).offGpu).toEqual([{ name: "zc-llm01", share: 0 }]);
+    await claimJob(worker, { ...hello, gpu: null });
+    expect((await localHealth()).offGpu).toEqual([{ name: "zc-llm01", share: 0 }]);
+    await claimJob(worker, hello);
+    expect((await localHealth()).offGpu).toEqual([]);
     expect(await revokeWorker(owner, worker.id)).toMatchObject({ ok: true });
     expect(await authenticateWorker(token)).toBeNull();
   });

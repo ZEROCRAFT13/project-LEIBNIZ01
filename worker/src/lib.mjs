@@ -1,7 +1,7 @@
 // worker の決め方（ネットにつながないので、そのままテストできる）。
 // 仕事の中身（入力・出力）はディスクにもログにも書かない。ログに出すのは仕事の番号・種類・結果の状態・かかった時間だけ。
 
-export const VERSION = "0.1.0";
+export const VERSION = "0.2.0";
 
 /** 環境変数から設定を読む。足りなければ理由を投げる（合言葉そのものはメッセージに入れない） */
 export function loadConfig(env) {
@@ -23,6 +23,13 @@ export function findDigest(tags, model) {
   const m = (tags?.models ?? []).find((x) => x?.name === model || x?.model === model);
   const d = typeof m?.digest === "string" ? m.digest.toLowerCase().replace(/^sha256:/, "") : "";
   return /^[0-9a-f]{12,64}$/.test(d) ? d : null;
+}
+
+/** Ollama の /api/ps から、使うモデルのうち GPU に載っている割合（0〜1）。載っていなければ null */
+export function gpuShare(ps, model) {
+  const m = (ps?.models ?? []).find((x) => x?.name === model || x?.model === model);
+  if (!m || !Number.isFinite(m.size) || m.size <= 0 || !Number.isFinite(m.size_vram)) return null;
+  return Math.max(0, Math.min(1, m.size_vram / m.size));
 }
 
 /** ゲートウェイから受け取った仕事を、Ollama の /api/chat の中身にする（流さずに1回で受け取る） */
