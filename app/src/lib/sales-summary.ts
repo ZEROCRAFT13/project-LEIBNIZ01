@@ -3,6 +3,7 @@ import { query } from "@/lib/db";
 import { recentMonths } from "@/lib/gross-profit-calc";
 import { getMonthProfit } from "@/lib/gross-profit";
 import { expenseItems } from "@/lib/expenses";
+import { partSaleMonths } from "@/lib/part-sales";
 import { businessMonth, summarizeMonth, type BusinessMonth, type MonthSummary } from "@/lib/sales-summary-calc";
 
 // 売上サマリー（Amazon。仕様書 F14）。月の分け方は機種ごとの粗利と同じ（Amazon の取引の計上日、日本時間）。
@@ -30,8 +31,9 @@ export async function latestPostedAt(): Promise<Date | null> {
   return r?.at ?? null;
 }
 
-/** 月ごとの事業全体（貢献利益 − 経費）。summaries と同じ並び */
+/** 月ごとの事業全体（貢献利益 ＋ 部品の販売の差 − 経費）。summaries と同じ並び */
 export async function getBusinessSummary(summaries: MonthSummary[]): Promise<BusinessMonth[]> {
-  const items = await expenseItems(summaries.map((s) => s.month));
-  return summaries.map((s) => businessMonth(s, items));
+  const months = summaries.map((s) => s.month);
+  const [items, partSales] = await Promise.all([expenseItems(months), partSaleMonths(months)]);
+  return summaries.map((s) => businessMonth(s, items, partSales));
 }

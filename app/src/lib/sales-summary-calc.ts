@@ -115,12 +115,17 @@ export type ExpenseItem = { month: string; categoryId: number; category: string;
 
 export type CategoryExpense = { categoryId: number; category: string; amount: number; paid: number };
 
+/** 部品の販売（取引先へ）。月ごと。売上 = 部品の値段の合計（税抜）＋ 振込手数料、原価 = 部品の原価 */
+export type PartSaleMonth = { month: string; revenue: number; cost: number };
+
 export type BusinessMonth = {
   month: string;
+  /** 部品の販売の売上・原価・差（その月の確定した販売） */
+  partSales: { revenue: number; cost: number; profit: number };
   /** 区分ごとの経費（税抜）と払った額（税込）。並びは区分の順 */
   expenses: CategoryExpense[];
   expenseTotal: number;
-  /** 事業全体の利益 = 貢献利益 − 経費 */
+  /** 事業全体の利益 = 貢献利益 ＋ 部品の販売の差 − 経費 */
   businessProfit: number;
 };
 
@@ -129,7 +134,11 @@ export function expenseExclTax(amount: number, taxable: boolean): number {
   return taxable ? Math.round((amount * 10) / 11) : amount;
 }
 
-export function businessMonth(summary: Pick<MonthSummary, "month" | "contribution">, items: ExpenseItem[]): BusinessMonth {
+export function businessMonth(
+  summary: Pick<MonthSummary, "month" | "contribution">,
+  items: ExpenseItem[],
+  partSales: PartSaleMonth[] = [],
+): BusinessMonth {
   const by = new Map<number, CategoryExpense & { sortOrder: number }>();
   for (const it of items) {
     if (it.month !== summary.month) continue;
@@ -142,5 +151,15 @@ export function businessMonth(summary: Pick<MonthSummary, "month" | "contributio
     .sort((a, b) => a.sortOrder - b.sortOrder || a.categoryId - b.categoryId)
     .map(({ categoryId, category, amount, paid }) => ({ categoryId, category, amount, paid }));
   const expenseTotal = expenses.reduce((a, e) => a + e.amount, 0);
-  return { month: summary.month, expenses, expenseTotal, businessProfit: summary.contribution - expenseTotal };
+  const ps = partSales.filter((p) => p.month === summary.month);
+  const revenue = ps.reduce((a, p) => a + p.revenue, 0);
+  const cost = ps.reduce((a, p) => a + p.cost, 0);
+  const profit = revenue - cost;
+  return {
+    month: summary.month,
+    partSales: { revenue, cost, profit },
+    expenses,
+    expenseTotal,
+    businessProfit: summary.contribution + profit - expenseTotal,
+  };
 }

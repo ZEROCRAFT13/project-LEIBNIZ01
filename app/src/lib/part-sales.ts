@@ -3,6 +3,7 @@ import type { PoolClient } from "pg";
 import { query, withActor } from "@/lib/db";
 import { parseFee, saleTotals, type SaleItemCost } from "@/lib/part-sale-calc";
 import { isDate } from "@/lib/purchase-calc";
+import type { PartSaleMonth } from "@/lib/sales-summary-calc";
 
 // 部品の販売（別法人の取引先へ、部品を原価＋振込手数料で売る）。金額の決め方は part-sale-calc、部品の状態は DB の trigger（0043）。
 // 下書き → 部品を入れる（在庫から外れる）→ 確定（値段が固まる）→ 入金を確認。入金前なら取り消して在庫に戻せる。
@@ -305,5 +306,18 @@ export async function sellableModels(): Promise<{ id: number; name: string; mode
        FROM core.part_items i JOIN core.part_models pm ON pm.id = i.part_model_id
       WHERE i.status = 'in_stock' AND i.asset_class = 'parts_inventory' AND NOT pm.serial_required
       GROUP BY pm.id ORDER BY pm.name`,
+  );
+}
+
+/** 月ごとの部品の販売（確定したもの。取り消しは入れない）。売上 = 小計（税抜）＋ 振込手数料、原価 = 部品の原価の合計 */
+export async function partSaleMonths(months: string[]): Promise<PartSaleMonth[]> {
+  if (months.length === 0) return [];
+  return query<PartSaleMonth>(
+    `SELECT to_char(s.sold_on, 'YYYY-MM') AS month,
+            (s.subtotal + s.fee_amount)::bigint AS revenue,
+            coalesce((SELECT sum(i.cost) FROM core.part_sale_items i WHERE i.sale_id = s.id AND i.returned_at IS NULL), 0)::bigint AS cost
+       FROM core.part_sales s
+      WHERE s.status = 'confirmed' AND to_char(s.sold_on, 'YYYY-MM') = ANY($1::text[])`,
+    [months],
   );
 }

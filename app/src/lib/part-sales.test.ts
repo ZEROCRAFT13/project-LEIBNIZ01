@@ -10,6 +10,7 @@ import {
   discardDraftSale,
   getPartSale,
   listPartners,
+  partSaleMonths,
   removeSaleItem,
   setPartSalePaid,
 } from "@/lib/part-sales";
@@ -111,6 +112,9 @@ describe("部品の販売", () => {
     expect(await addSaleItemByCode(owner, r.id, "SALE-GPU-001")).toMatchObject({ ok: true });
     expect(await confirmPartSale(owner, r.id)).toMatchObject({ ok: true });
     expect(await getPartSale(r.id)).toMatchObject({ subtotal: 50345, tax: 5034, total: 55379 });
+    // 月ごと：取り消した販売は入れない。売上 = 小計 ＋ 振込手数料（0）、原価 = 部品の原価
+    const dec = (await partSaleMonths(["2026-12"])).filter((m) => m.revenue === 50345);
+    expect(dec).toEqual([{ month: "2026-12", revenue: 50345, cost: 50345 }]);
   });
 
   it("下書きを捨てると部品は在庫に戻る。空の下書きは確定できない", async () => {
