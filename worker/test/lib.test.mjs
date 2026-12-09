@@ -1,7 +1,7 @@
 // worker の決め方（ネットにつながない）
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chatOutput, chatRequest, findDigest, loadConfig, waitMs } from "../src/lib.mjs";
+import { chatOutput, chatRequest, findDigest, gpuShare, loadConfig, waitMs } from "../src/lib.mjs";
 
 const TOKEN = "zbw_" + "A".repeat(43);
 
@@ -58,4 +58,12 @@ test("待ち時間：仕事がなければ5秒、固定待ちは1分、断られ
   assert.equal(waitMs("error", 1), 5000);
   assert.equal(waitMs("error", 3), 20000);
   assert.equal(waitMs("error", 20), 300000);
+});
+
+test("GPU に載っている割合：使うモデルの size_vram ÷ size。載っていなければ null", () => {
+  const ps = { models: [{ name: "gemma4:12b-it-q4_K_M", size: 6700, size_vram: 6700 }, { name: "other", size: 100, size_vram: 0 }] };
+  assert.equal(gpuShare(ps, "gemma4:12b-it-q4_K_M"), 1);
+  assert.equal(gpuShare({ models: [{ name: "gemma4:12b-it-q4_K_M", size: 6700, size_vram: 0 }] }, "gemma4:12b-it-q4_K_M"), 0);
+  assert.equal(gpuShare(ps, "qwen"), null);
+  assert.equal(gpuShare(null, "x"), null);
 });

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { AiButton, IssueWorkerForm } from "@/components/ai/ai-settings";
 import { Card, Loading, Tag } from "@/components/ui";
-import { modelMatches } from "@/lib/ai/gateway-calc";
+import { GPU_SHARE_OK, modelMatches } from "@/lib/ai/gateway-calc";
 import { getLocalModel, listRecentJobs, listWorkers, localHealth } from "@/lib/ai/gateway";
 import { requireManager } from "@/lib/auth/session";
 import { ymdHm } from "@/lib/format";
@@ -68,6 +68,15 @@ async function Settings() {
                     {reported && (
                       <span>
                         <span className="font-mono">{reported.model}</span>（<span className="font-mono">{reported.digest.slice(0, 12)}</span>）・worker {w.lastVersion}
+                        {w.lastGpuShare !== null && (
+                          <span className="ml-2">
+                            {w.lastGpuShare >= GPU_SHARE_OK ? (
+                              <Tag tone="green">GPU で動いている</Tag>
+                            ) : (
+                              <Tag tone="red">GPU に {Math.round(w.lastGpuShare * 100)}%（遅い）</Tag>
+                            )}
+                          </span>
+                        )}
                         {pin && <span className="ml-2">{matches ? <Tag tone="green">固定と同じ</Tag> : <Tag tone="red">固定とちがう</Tag>}</span>}
                       </span>
                     )}

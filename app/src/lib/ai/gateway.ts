@@ -2,6 +2,7 @@ import "server-only";
 import type { PoolClient } from "pg";
 import { query, withActor } from "@/lib/db";
 import {
+  GPU_SHARE_OK,
   inputSha256,
   LEASE_MINUTES,
   MAX_ATTEMPTS,
@@ -49,8 +50,9 @@ export type ClaimResponse =
 export async function claimJob(worker: Worker, hello: WorkerHello): Promise<ClaimResponse> {
   return withActor({ kind: "ai" }, async (c) => {
     await c.query(
-      `UPDATE core.ai_workers SET last_seen_at = now(), last_model = $2, last_model_digest = $3, last_version = $4 WHERE id = $1`,
-      [worker.id, hello.model, hello.digest, hello.version],
+      `UPDATE core.ai_workers SET last_seen_at = now(), last_model = $2, last_model_digest = $3, last_version = $4,
+              last_gpu_share = coalesce($5, last_gpu_share) WHERE id = $1`,
+      [worker.id, hello.model, hello.digest, hello.version, hello.gpu],
     );
     const pin = (await c.query<{ model: string; digest: string }>(`SELECT model, digest FROM core.ai_local_model WHERE id = 1`)).rows[0];
     if (!pin) return { status: "unpinned" };
@@ -184,12 +186,15 @@ export type WorkerRow = {
   lastModel: string | null;
   lastModelDigest: string | null;
   lastVersion: string | null;
+  /** 使うモデルのうち GPU に載っている割合（最後に報告された値） */
+  lastGpuShare: number | null;
 };
 
 export async function listWorkers(): Promise<WorkerRow[]> {
   return query<WorkerRow>(
     `SELECT id, name, created_at AS "createdAt", revoked_at AS "revokedAt", last_seen_at AS "lastSeenAt",
-            last_model AS "lastModel", last_model_digest AS "lastModelDigest", last_version AS "lastVersion"
+            last_model AS "lastModel", last_model_digest AS "lastModelDigest", last_version AS "lastVersion",
+            last_gpu_share AS "lastGpuShare"
        FROM core.ai_workers ORDER BY revoked_at IS NOT NULL, name`,
   );
 }
@@ -275,11 +280,24 @@ export async function listRecentJobs(limit = 30): Promise<JobRow[]> {
   );
 }
 
-export type LocalHealth = { lastSeenAt: Date | null; waiting: number; oldestWaitingAt: Date | null; stale: boolean };
+export type LocalHealth = {
+  lastSeenAt: Date | null;
+  waiting: number;
+  oldestWaitingAt: Date | null;
+  stale: boolean;
+  /** 最近（10分以内）来た worker のうち、GPU に全部載っていないもの */
+  offGpu: { name: string; share: number }[];
+};
 
-/** ローカルLLMの様子：worker が最後に来た時刻と、待っている仕事。仕事が待っているのに来ていなければ stale */
+/** ローカルLLMの様子：worker が最後に来た時刻と、待っている仕事。仕事が待っているのに来ていなければ stale。GPU で動いていない worker */
 export async function localHealth(): Promise<LocalHealth> {
-  const [r] = await query<{ lastSeenAt: Date | null; waiting: number; oldestWaitingAt: Date | null; stale: boolean }>(
+  const offGpu = await query<{ name: string; share: number }>(
+    `SELECT name, last_gpu_share AS share FROM core.ai_workers
+      WHERE revoked_at IS NULL AND last_seen_at > now() - make_interval(mins => $1) AND last_gpu_share < $2
+      ORDER BY name`,
+    [WORKER_STALE_MINUTES, GPU_SHARE_OK],
+  );
+  const [r] = await query<Omit<LocalHealth, "offGpu">>(
     `SELECT (SELECT max(last_seen_at) FROM core.ai_workers WHERE revoked_at IS NULL) AS "lastSeenAt",
             count(*)::int AS waiting, min(created_at) AS "oldestWaitingAt",
             (count(*) > 0
@@ -288,5 +306,5 @@ export async function localHealth(): Promise<LocalHealth> {
        FROM core.ai_jobs WHERE route = 'local' AND status = 'queued' AND kind = ANY($1::text[])`,
     [supportedKinds(), WORKER_STALE_MINUTES],
   );
-  return r;
+  return { ...r, offGpu };
 }

@@ -9,6 +9,9 @@ import { createHash, randomBytes } from "node:crypto";
 export const WORKER_TOKEN_PREFIX = "zbw_";
 export const LEASE_MINUTES = 10;
 export const MAX_ATTEMPTS = 3;
+/** GPU に載っている割合がこれより小さければ「GPU で動いていない」とみる（一部でも CPU だと、とても遅い） */
+export const GPU_SHARE_OK = 0.99;
+
 /** これより長く来なければ「ローカルLLMが止まっている」とみる */
 export const WORKER_STALE_MINUTES = 10;
 
@@ -32,7 +35,8 @@ export function parseWorkerName(raw: unknown): { ok: true; value: string } | { o
   return { ok: true, value: v };
 }
 
-export type WorkerHello = { model: string; digest: string; version: string };
+/** gpu：使うモデルのうち GPU に載っている割合（0〜1。モデルがまだ載っていなければ null） */
+export type WorkerHello = { model: string; digest: string; version: string; gpu: number | null };
 
 /** worker の報告。digest は Ollama の ID（16進。ollama list の12文字か、全体の64文字） */
 export function parseWorkerHello(body: unknown): WorkerHello | null {
@@ -44,7 +48,9 @@ export function parseWorkerHello(body: unknown): WorkerHello | null {
   if (!/^[A-Za-z0-9._:/-]{1,100}$/.test(model)) return null;
   if (!/^[0-9a-f]{12,64}$/.test(digest)) return null;
   if (!/^[A-Za-z0-9._-]{1,40}$/.test(version)) return null;
-  return { model, digest, version };
+  const g = b.gpu;
+  const gpu = typeof g === "number" && Number.isFinite(g) && g >= 0 && g <= 1 ? Math.round(g * 1000) / 1000 : null;
+  return { model, digest, version, gpu };
 }
 
 /** 固定したモデルに合うか。ID は短い形（12文字）でも長い形でも、頭がそろえば同じとみる */
