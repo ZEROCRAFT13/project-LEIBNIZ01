@@ -84,7 +84,8 @@ describe("組立用の端末を登録する", () => {
   });
 });
 
-describe("組立端末でPINを入れる", () => {
+// PIN は scrypt でわざと遅く確かめるので、GitHub の小さなマシンでは 5秒を超えることがある
+describe("組立端末でPINを入れる", { timeout: 30_000 }, () => {
   it("PINが設定されている、組立の役割を持つ人の名前が出る", async () => {
     const names = (await listPinWorkers()).map((w) => w.name);
     expect(names).toEqual(["佐藤（バイト）", "高橋（バイト）"]);
@@ -141,7 +142,8 @@ describe("組立端末でPINを入れる", () => {
   });
 });
 
-describe("バイトの追加とPIN", () => {
+// PIN は scrypt でわざと遅く確かめるので、GitHub の小さなマシンでは 5秒を超えることがある
+describe("バイトの追加とPIN", { timeout: 30_000 }, () => {
   let suzuki: number;
 
   it("名前だけで追加でき、メールアドレスは作らない", async () => {
