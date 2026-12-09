@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import { AmazonSyncAlert } from "@/components/amazon-sync-status";
 import { BackupAlert } from "@/components/backup-alert";
 import { FbaRestockAlert } from "@/components/fba-restock-alert";
+import { LocalLlmAlert } from "@/components/local-llm-alert";
 import { Loading } from "@/components/ui";
 import { countOpenTasks } from "@/lib/tasks";
 import { canAssemble, canDocuments, canFinance, canInspect, canManage, canPurchase, requireUser } from "@/lib/auth/session";
@@ -116,6 +117,7 @@ async function Menu({ searchParams }: { searchParams: PageProps<"/">["searchPara
       )}
       <AmazonSyncAlert />
       {canManage(viewer) && <BackupAlert />}
+      {canManage(viewer) && <LocalLlmAlert />}
       {canManage(viewer) && <FbaRestockAlert />}
       <Link
         href="/todo"

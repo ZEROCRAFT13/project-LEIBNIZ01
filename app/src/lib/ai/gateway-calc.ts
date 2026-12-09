@@ -1,0 +1,67 @@
+// AIゲートウェイの決め方（DB を使わないので、そのままテストできる）。
+//   ・worker の合言葉：ランダムな文字列。DB には SHA-256 だけを残す
+//   ・worker が取りに来たときの報告（モデル名・ID・worker の版）の形を確かめる
+//   ・ローカルのモデルは、代表が固定した名前と ID に合う worker だけに仕事を渡す
+//   ・Ollama の呼び方（考える部分を切る・モデルを載せたまま・読める長さ 8192・揺らぎなし）はここで決めて worker に渡す
+
+import { createHash, randomBytes } from "node:crypto";
+
+export const WORKER_TOKEN_PREFIX = "zbw_";
+export const LEASE_MINUTES = 10;
+export const MAX_ATTEMPTS = 3;
+/** これより長く来なければ「ローカルLLMが止まっている」とみる */
+export const WORKER_STALE_MINUTES = 10;
+
+export function newWorkerToken(): string {
+  return WORKER_TOKEN_PREFIX + randomBytes(32).toString("base64url");
+}
+
+export function tokenSha256(token: string): string {
+  return createHash("sha256").update(token, "utf8").digest("hex");
+}
+
+/** Authorization: Bearer zbw_... から合言葉を取り出す（形がちがえば null） */
+export function bearerToken(header: string | null): string | null {
+  const m = header?.match(/^Bearer\s+(zbw_[A-Za-z0-9_-]{43})$/);
+  return m ? m[1] : null;
+}
+
+export function parseWorkerName(raw: unknown): { ok: true; value: string } | { ok: false; message: string } {
+  const v = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  if (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(v)) return { ok: false, message: "名前は英小文字・数字・ハイフンで2〜41文字にしてください（例：zc-llm01）。" };
+  return { ok: true, value: v };
+}
+
+export type WorkerHello = { model: string; digest: string; version: string };
+
+/** worker の報告。digest は Ollama の ID（16進。ollama list の12文字か、全体の64文字） */
+export function parseWorkerHello(body: unknown): WorkerHello | null {
+  if (!body || typeof body !== "object") return null;
+  const b = body as Record<string, unknown>;
+  const model = typeof b.model === "string" ? b.model.trim() : "";
+  const digest = typeof b.digest === "string" ? b.digest.trim().toLowerCase().replace(/^sha256:/, "") : "";
+  const version = typeof b.version === "string" ? b.version.trim() : "";
+  if (!/^[A-Za-z0-9._:/-]{1,100}$/.test(model)) return null;
+  if (!/^[0-9a-f]{12,64}$/.test(digest)) return null;
+  if (!/^[A-Za-z0-9._-]{1,40}$/.test(version)) return null;
+  return { model, digest, version };
+}
+
+/** 固定したモデルに合うか。ID は短い形（12文字）でも長い形でも、頭がそろえば同じとみる */
+export function modelMatches(pin: { model: string; digest: string }, hello: { model: string; digest: string }): boolean {
+  if (pin.model !== hello.model) return false;
+  const [a, b] = pin.digest.length <= hello.digest.length ? [pin.digest, hello.digest] : [hello.digest, pin.digest];
+  return a.length >= 12 && b.startsWith(a);
+}
+
+/** worker に渡す Ollama の呼び方 */
+export const OLLAMA_OPTIONS = {
+  think: false,
+  keep_alive: "24h",
+  options: { temperature: 0, num_ctx: 8192 },
+} as const;
+
+/** 入力のハッシュ（中身は残さず、同じ入力かだけ分かるように） */
+export function inputSha256(messages: { role: string; content: string }[]): string {
+  return createHash("sha256").update(JSON.stringify(messages), "utf8").digest("hex");
+}
