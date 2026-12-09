@@ -95,6 +95,11 @@ async function Menu({ searchParams }: { searchParams: PageProps<"/">["searchPara
             title: "自社出荷",
             text: "Amazon の自社出荷の注文に、出荷待ちの個体を管理番号で結びつけ、送り状番号を入れて発送する",
           },
+          {
+            href: "/internal",
+            title: "自社用の部品と機器",
+            text: "在庫の部品を自社用（サーバーなど）に払い出す。どの機器に付いているか、予備がどこにあるかを見る",
+          },
         ]
       : []),
     ...(canManage(viewer)

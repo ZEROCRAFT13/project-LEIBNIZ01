@@ -3,6 +3,7 @@ import type { PoolClient } from "pg";
 import { query, withActor } from "@/lib/db";
 import { parseFee, saleTotals, type SaleItemCost } from "@/lib/part-sale-calc";
 import { isDate } from "@/lib/purchase-calc";
+import { findStockItemByCode } from "@/lib/stock-lookup";
 import type { PartSaleMonth } from "@/lib/sales-summary-calc";
 
 // 部品の販売（別法人の取引先へ、部品を原価＋振込手数料で売る）。金額の決め方は part-sale-calc、部品の状態は DB の trigger（0043）。
@@ -49,41 +50,13 @@ async function lockDraft(c: PoolClient, saleId: number): Promise<string | null> 
 
 /** バーコード（シリアルか JAN）で部品を1個入れる。JAN はシリアルのない部品だけで、古い在庫から */
 export async function addSaleItemByCode(actorId: number, saleId: number, raw: unknown): Promise<Result> {
-  const code = typeof raw === "string" ? raw.normalize("NFKC").trim().toUpperCase() : "";
-  if (code === "" || code.length > 100) return { ok: false, message: "バーコードを読んでください。" };
   return withActor({ kind: "user", userId: actorId }, async (c) => {
     const err = await lockDraft(c, saleId);
     if (err) return { ok: false, message: err };
-    const bySerial = await c.query<{ id: number; name: string; status: string; asset_class: string }>(
-      `SELECT p.id, pm.name, p.status, p.asset_class FROM core.part_items p JOIN core.part_models pm ON pm.id = p.part_model_id
-        WHERE upper(p.serial_no) = $1 FOR UPDATE OF p`,
-      [code],
-    );
-    let item: { id: number; name: string } | null = null;
-    if (bySerial.rows.length > 0) {
-      const ok = bySerial.rows.filter((r) => r.status === "in_stock" && r.asset_class === "parts_inventory");
-      if (ok.length !== 1) {
-        return { ok: false, message: ok.length > 1 ? `シリアル ${code} の部品が2つ以上あります。` : `${bySerial.rows[0].name}（${code}）は在庫にありません。` };
-      }
-      item = ok[0];
-    } else {
-      const model = await c.query<{ id: number; name: string; serial_required: boolean }>(
-        `SELECT id, name, serial_required FROM core.part_models WHERE jan_code = $1`,
-        [code],
-      );
-      const m = model.rows[0];
-      if (!m) return { ok: false, message: `「${code}」の部品は見つかりません。` };
-      if (m.serial_required) return { ok: false, message: `${m.name} はシリアル番号のバーコードを読んでください。` };
-      const r = await c.query<{ id: number }>(
-        `SELECT id FROM core.part_items WHERE part_model_id = $1 AND status = 'in_stock' AND asset_class = 'parts_inventory'
-          ORDER BY received_at, id LIMIT 1 FOR UPDATE SKIP LOCKED`,
-        [m.id],
-      );
-      if (!r.rows[0]) return { ok: false, message: `${m.name} の在庫がありません。` };
-      item = { id: r.rows[0].id, name: m.name };
-    }
-    await c.query(`INSERT INTO core.part_sale_items (sale_id, part_item_id) VALUES ($1, $2)`, [saleId, item.id]);
-    return { ok: true, message: `${item.name} を入れました。` };
+    const found = await findStockItemByCode(c, raw);
+    if (!found.ok) return found;
+    await c.query(`INSERT INTO core.part_sale_items (sale_id, part_item_id) VALUES ($1, $2)`, [saleId, found.item.id]);
+    return { ok: true, message: `${found.item.name} を入れました。` };
   });
 }
 

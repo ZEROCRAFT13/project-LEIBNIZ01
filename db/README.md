@@ -50,7 +50,8 @@ PostgreSQL 16 用の定義です。仕様書9章「主要データ」を表に�
 | `migrations/0041_expense_categories.sql` | 経費の区分（`expense_categories`）とルール（`expense_rules`）。明細の状態に「経費」（`expense_category_id`）を足す。管理会計用 |
 | `migrations/0042_manual_expenses.sql` | 手入力の経費（`manual_expenses`）。口座を通らない支払い・個人への支払いを日付・区分・金額で入れる。管理会計用 |
 | `migrations/0043_part_sales.sql` | 部品の販売（`part_sales`・`part_sale_items`）。別法人の取引先（仕入先の種類 `partner`）へ、部品を原価＋振込手数料で売る。下書きに入れた部品は在庫から外れ、取り消すと戻る |
-| `tests/schema_test.sql` | 動作確認（337項目）。最後に `ALL TESTS PASSED` と出れば成功 |
+| `migrations/0044_internal_parts.sql` | 自社用の部品の払い出し（`internal_parts`）と自社の機器（`internal_assets`）。払い出すと在庫から外れ（自社用）、機器に付けるか置き場所つきの予備にする。在庫に戻す・廃棄できる |
+| `tests/schema_test.sql` | 動作確認（344項目）。最後に `ALL TESTS PASSED` と出れば成功 |
 
 ## 本番・検証でのマイグレーション
 
