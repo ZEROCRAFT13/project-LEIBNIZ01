@@ -19,7 +19,8 @@
     "amazon:reconcile": "npm --prefix app run amazon -- reconcile",
     "amazon:watch": "npm --prefix app run amazon -- watch",
     "db:migrate": "node scripts/db.mjs migrate",
-    "db:psql": "node scripts/db.mjs psql"
+    "db:psql": "node scripts/db.mjs psql",
+    "worker:test": "npm --prefix worker test"
   },
   "engines": {
     "node": ">=22"
