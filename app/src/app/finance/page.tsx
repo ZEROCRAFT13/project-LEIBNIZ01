@@ -33,6 +33,9 @@ export default function FinancePage() {
           <Link href="/finance/expenses" className="flex h-11 items-center rounded-md border border-blue-800 px-4 font-bold text-blue-800">
             経費 →
           </Link>
+          <Link href="/finance/part-sales" className="flex h-11 items-center rounded-md border border-blue-800 px-4 font-bold text-blue-800">
+            部品の販売 →
+          </Link>
           <Link href="/settings/freee" className="flex h-11 items-center rounded-md border border-blue-800 px-4 font-bold text-blue-800">
             freee との接続 →
           </Link>

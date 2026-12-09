@@ -49,7 +49,8 @@ PostgreSQL 16 用の定義です。仕様書9章「主要データ」を表に�
 | `migrations/0040_purchase_mail_events.sql` | 発送・配達のメールの知らせ（`purchase_mail_events`）。注文番号・運送会社・追跡番号だけを残し、仕入れが見つかったら発送（輸送中）・到着済みに反映する。仕入れが下書きのうちは待つ。Gmail の結果に `shipping` を足す |
 | `migrations/0041_expense_categories.sql` | 経費の区分（`expense_categories`）とルール（`expense_rules`）。明細の状態に「経費」（`expense_category_id`）を足す。管理会計用 |
 | `migrations/0042_manual_expenses.sql` | 手入力の経費（`manual_expenses`）。口座を通らない支払い・個人への支払いを日付・区分・金額で入れる。管理会計用 |
-| `tests/schema_test.sql` | 動作確認（329項目）。最後に `ALL TESTS PASSED` と出れば成功 |
+| `migrations/0043_part_sales.sql` | 部品の販売（`part_sales`・`part_sale_items`）。別法人の取引先（仕入先の種類 `partner`）へ、部品を原価＋振込手数料で売る。下書きに入れた部品は在庫から外れ、取り消すと戻る |
+| `tests/schema_test.sql` | 動作確認（337項目）。最後に `ALL TESTS PASSED` と出れば成功 |
 
 ## 本番・検証でのマイグレーション
 
