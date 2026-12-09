@@ -49,6 +49,11 @@ async function Menu({ searchParams }: { searchParams: PageProps<"/">["searchPara
     ...(canFinance(viewer)
       ? [
           {
+            href: "/sales",
+            title: "売上サマリー",
+            text: "月ごとの出荷台数・売上・粗利・広告費・貢献利益を、前の月と比べて見る（Amazon）",
+          },
+          {
             href: "/finance",
             title: "売上・入金（Amazon）",
             text: "Amazon の入金ごとに、売上・割引・手数料・広告費・返金を分けて見る。入金額と取引の合計の検算つき",

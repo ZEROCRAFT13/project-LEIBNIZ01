@@ -4,6 +4,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getPool, query } from "@/lib/db";
 import { getMonthProfit } from "@/lib/gross-profit";
+import { getSalesSummary } from "@/lib/sales-summary";
 
 let sku: number;
 let gpu: number;
@@ -161,6 +162,24 @@ describe("月ごと・機種ごとの粗利（テスト用 DB）", () => {
     expect(u.row).toMatchObject({ units: 1, cost: null, gross: null });
     expect(p.unallocated).toMatchObject({ ads: -40_000, total: -40_000 });
     expect(p.totals.afterUnallocated).toBe(p.totals.gross - 40_000);
+  });
+
+  it("売上サマリー：粗利（広告費の前）− 広告費 = 貢献利益。原価のない出品の売上は別に出す", async () => {
+    const [may] = await getSalesSummary(["2026-05"]);
+    expect(may).toMatchObject({
+      month: "2026-05",
+      units: 3,
+      revenue: 647_000,
+      missingRevenue: 50_000,
+      missingUnits: 1,
+      fees: 70_000,
+      cost: 234_000,
+      gross: 293_000,
+      ads: 40_000,
+      otherCosts: 0,
+      contribution: 253_000,
+      hasData: true,
+    });
   });
 
   it("4月の取引は5月に入らない。形のちがう月は null", async () => {

@@ -22,6 +22,7 @@ export async function AccountNav() {
           ...(canInspect(viewer) ? [{ href: "/inspection", label: "検品" }] : []),
           ...(canManage(viewer) ? [{ href: "/fba", label: "FBA納品" }] : []),
           ...(canManage(viewer) ? [{ href: "/fbm", label: "自社出荷" }] : []),
+          ...(canFinance(viewer) ? [{ href: "/sales", label: "売上サマリー" }] : []),
           ...(canFinance(viewer) ? [{ href: "/finance", label: "売上・入金" }] : []),
           ...(canManage(viewer) ? [{ href: "/settings", label: "設定" }] : []),
         ];
