@@ -79,6 +79,15 @@ async function SettingsMenu() {
           <span className="text-sm text-stone-600">通信費・送料などの区分を決める／摘要の名前で自動で区分を付けるルール</span>
         </Link>
       </li>
+      <li>
+        <Link
+          href="/settings/ai"
+          className="flex flex-col gap-1 rounded-lg border border-stone-300 bg-white p-5 hover:border-blue-700"
+        >
+          <span className="font-bold">ローカルLLM</span>
+          <span className="text-sm text-stone-600">事務所の GPU サーバー（worker）の合言葉を発行する／使うモデルを固定する／動作を確かめる</span>
+        </Link>
+      </li>
     </ul>
   );
 }

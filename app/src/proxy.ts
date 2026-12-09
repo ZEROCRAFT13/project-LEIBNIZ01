@@ -13,5 +13,6 @@ export function proxy(request: NextRequest) {
 export const config = {
   // ログイン画面・Google から戻る窓口・画像や部品のファイルは、ログインなしで開ける。
   // 定期実行の窓口（/api/jobs/）は Cookie ではなく合言葉で確かめる（各 route.ts の jobSecretOk）。/api/health は動いているかの確認だけ
-  matcher: ["/((?!login|auth/|api/jobs/|api/health|_next/static|_next/image|favicon\\.ico).*)"],
+  // ローカルLLMサーバーの窓口（/api/ai/worker/）は worker ごとの合言葉で確かめる（lib/ai/gateway の authenticateWorker）
+  matcher: ["/((?!login|auth/|api/jobs/|api/ai/worker/|api/health|_next/static|_next/image|favicon\\.ico).*)"],
 };

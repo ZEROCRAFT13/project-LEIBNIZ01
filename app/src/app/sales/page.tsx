@@ -91,7 +91,7 @@ async function Summary({ searchParams }: { searchParams: PageProps<"/sales">["se
   const biz = business[i];
   const prevBiz = business[i + 1];
   // Amazon の取引か経費のある月
-  const active = (k: number) => all[k].hasData || business[k].expenses.length > 0;
+  const active = (k: number) => all[k].hasData || business[k].expenses.length > 0 || business[k].partSales.revenue > 0;
   const curActive = i >= 0 && active(i);
   const prevActive = i + 1 < all.length && active(i + 1);
 
@@ -148,7 +148,11 @@ async function Summary({ searchParams }: { searchParams: PageProps<"/sales">["se
             <Tile label="貢献利益" value={money(cur.contribution)}>
               <Change now={cur.contribution} prev={prev?.hasData ? prev.contribution : undefined} />
             </Tile>
-            <Tile label="事業全体の利益" value={money(biz.businessProfit)} sub={`経費 ${money(biz.expenseTotal)}`}>
+            <Tile
+              label="事業全体の利益"
+              value={money(biz.businessProfit)}
+              sub={`経費 ${money(biz.expenseTotal)}${biz.partSales.revenue > 0 ? `・部品の販売 ${money(biz.partSales.profit)}` : ""}`}
+            >
               <Change now={biz.businessProfit} prev={prevActive ? prevBiz.businessProfit : undefined} />
             </Tile>
           </div>
@@ -187,6 +191,17 @@ async function Summary({ searchParams }: { searchParams: PageProps<"/sales">["se
               <dd className={`border-t border-stone-300 pt-1 text-right font-bold ${cur.contribution < 0 ? "text-red-800" : ""}`}>
                 {money(cur.contribution)}
               </dd>
+              {biz.partSales.revenue > 0 && (
+                <>
+                  <dt>
+                    部品の販売（取引先へ）の差
+                    <span className="ml-1 text-stone-600">
+                      売上 {money(biz.partSales.revenue)}・原価 {money(biz.partSales.cost)}
+                    </span>
+                  </dt>
+                  <dd className="text-right">{money(biz.partSales.profit)}</dd>
+                </>
+              )}
               {biz.expenses.map((e) => (
                 <div key={e.categoryId} className="contents">
                   <dt>経費：{e.category}</dt>
@@ -220,7 +235,7 @@ async function Summary({ searchParams }: { searchParams: PageProps<"/sales">["se
           <div className="px-5 py-4">
             <MonthBarChart
               bars={chartBars}
-              caption="直近12か月の事業全体の利益（貢献利益 − 経費、税抜）。数字は下の表にもあります"
+              caption="直近12か月の事業全体の利益（貢献利益 ＋ 部品の販売の差 − 経費、税抜）。数字は下の表にもあります"
               latestLabel={money(business[newestIdx].businessProfit)}
             />
           </div>

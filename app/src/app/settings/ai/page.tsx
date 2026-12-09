@@ -1,0 +1,137 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { Suspense } from "react";
+import { AiButton, IssueWorkerForm } from "@/components/ai/ai-settings";
+import { Card, Loading, Tag } from "@/components/ui";
+import { modelMatches } from "@/lib/ai/gateway-calc";
+import { getLocalModel, listRecentJobs, listWorkers, localHealth } from "@/lib/ai/gateway";
+import { requireManager } from "@/lib/auth/session";
+import { ymdHm } from "@/lib/format";
+
+export const metadata: Metadata = { title: "ローカルLLM | ZERO-BIT" };
+
+export default function AiSettingsPage() {
+  return (
+    <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-5 px-4 py-8 sm:px-6">
+      <Link href="/settings" className="text-sm text-blue-800 hover:underline">
+        ← 設定
+      </Link>
+      <h1 className="text-2xl font-bold">ローカルLLM</h1>
+      <Suspense fallback={<Loading />}>
+        <Settings />
+      </Suspense>
+    </main>
+  );
+}
+
+const STATUS: Record<string, [string, "gray" | "blue" | "green" | "amber" | "red"]> = {
+  queued: ["待ち", "amber"],
+  claimed: ["実行中", "blue"],
+  done: ["完了", "green"],
+  failed: ["失敗", "red"],
+};
+
+async function Settings() {
+  await requireManager("/settings/ai");
+  const [workers, pin, jobs, health] = await Promise.all([listWorkers(), getLocalModel(), listRecentJobs(), localHealth()]);
+  return (
+    <>
+      <p className="text-sm text-stone-700">
+        個人情報を含む AI の仕事は、事務所の GPU サーバー（worker）が ZERO-BIT に取りに来て、サーバーの中の Ollama で動かします。サーバーに外から入る口は作りません。
+        呼び出しはすべて、モデルとその ID・プロンプトの版と一緒に記録します。
+      </p>
+
+      <Card title="使うモデル" aside="固定したモデルとちがう worker には仕事を渡しません">
+        <div className="px-5 py-4 text-sm">
+          {pin ? (
+            <p>
+              <span className="font-mono font-bold">{pin.model}</span>（ID <span className="font-mono">{pin.digest.slice(0, 12)}</span>）　{ymdHm(pin.pinnedAt)} に固定
+            </p>
+          ) : (
+            <p className="text-amber-900">まだ固定していません。worker が一度取りに来たら、下の一覧で「このモデルに固定する」を押してください。</p>
+          )}
+        </div>
+      </Card>
+
+      <Card title="サーバー（worker）" aside={health.lastSeenAt ? `最後に来た：${ymdHm(health.lastSeenAt)}` : "まだ来ていません"}>
+        <div className="flex flex-col gap-4 px-5 py-4">
+          {workers.length > 0 && (
+            <ul className="flex flex-col divide-y divide-stone-100">
+              {workers.map((w) => {
+                const reported = w.lastModel && w.lastModelDigest ? { model: w.lastModel, digest: w.lastModelDigest } : null;
+                const matches = pin && reported ? modelMatches(pin, reported) : false;
+                return (
+                  <li key={w.id} className={`flex flex-wrap items-center gap-x-4 gap-y-2 py-3 text-sm ${w.revokedAt ? "opacity-50" : ""}`}>
+                    <span className="font-mono font-bold">{w.name}</span>
+                    {w.revokedAt ? <Tag tone="gray">止めた</Tag> : null}
+                    <span className="text-stone-600">最後に来た：{w.lastSeenAt ? ymdHm(w.lastSeenAt) : "まだ"}</span>
+                    {reported && (
+                      <span>
+                        <span className="font-mono">{reported.model}</span>（<span className="font-mono">{reported.digest.slice(0, 12)}</span>）・worker {w.lastVersion}
+                        {pin && <span className="ml-2">{matches ? <Tag tone="green">固定と同じ</Tag> : <Tag tone="red">固定とちがう</Tag>}</span>}
+                      </span>
+                    )}
+                    {!w.revokedAt && (
+                      <span className="ml-auto flex gap-2">
+                        {reported && !matches && (
+                          <AiButton op="pin" id={w.id}>
+                            このモデルに固定する
+                          </AiButton>
+                        )}
+                        <AiButton op="revoke" id={w.id} tone="danger">
+                          止める
+                        </AiButton>
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <IssueWorkerForm />
+          <p className="text-xs text-stone-500">合言葉をなくしたり漏れたりしたら、「止める」を押してから、別の名前で登録し直してください。</p>
+        </div>
+      </Card>
+
+      <Card title="仕事" aside="新しい順、30件">
+        <div className="flex flex-col gap-3 px-5 py-4">
+          <AiButton op="ping" tone="primary">
+            動作確認の仕事を積む
+          </AiButton>
+          <p className="text-xs text-stone-500">作ったダミーの問い合わせ（配送の質問）を分類させます。結果が「配送（正しい）」なら、取りに来る・呼ぶ・返すまで動いています。</p>
+          {jobs.length > 0 && (
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-stone-300 text-left text-stone-600">
+                  <th className="py-1 pr-3 font-medium">積んだ</th>
+                  <th className="py-1 pr-3 font-medium">種類</th>
+                  <th className="py-1 pr-3 font-medium">状態</th>
+                  <th className="py-1 pr-3 font-medium">結果</th>
+                  <th className="py-1 text-right font-medium">かかった時間</th>
+                </tr>
+              </thead>
+              <tbody>
+                {jobs.map((j) => (
+                  <tr key={j.id} className="border-b border-stone-100 last:border-0">
+                    <td className="py-2 pr-3 whitespace-nowrap">{ymdHm(j.createdAt)}</td>
+                    <td className="py-2 pr-3">{j.kind === "ping" ? "動作確認" : j.kind === "read_document" ? "書類の読み取り（まだ作っていません）" : j.kind}</td>
+                    <td className="py-2 pr-3">
+                      <Tag tone={STATUS[j.status]?.[1] ?? "gray"}>{STATUS[j.status]?.[0] ?? j.status}</Tag>
+                      {j.attempts > 1 && <span className="ml-1 text-xs text-stone-500">{j.attempts}回目</span>}
+                    </td>
+                    <td className="py-2 pr-3">
+                      {j.kind === "ping" && j.result
+                        ? `${j.result.category === "delivery" ? "配送" : String(j.result.category)}（${j.result.correct ? "正しい" : "ちがう"}）`
+                        : (j.error ?? "—")}
+                    </td>
+                    <td className="py-2 text-right font-mono">{j.latencyMs === null ? "—" : `${(j.latencyMs / 1000).toFixed(1)}秒`}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </Card>
+    </>
+  );
+}

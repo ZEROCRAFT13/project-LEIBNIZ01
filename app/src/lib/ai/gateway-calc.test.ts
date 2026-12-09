@@ -1,0 +1,40 @@
+// AIゲートウェイの決め方（DB を使わない）
+import { describe, expect, it } from "vitest";
+import { bearerToken, modelMatches, newWorkerToken, parseWorkerHello, parseWorkerName, tokenSha256 } from "@/lib/ai/gateway-calc";
+
+describe("worker の合言葉", () => {
+  it("zbw_ で始まるランダムな文字列。Bearer から取り出せる。DB には SHA-256 だけ", () => {
+    const t = newWorkerToken();
+    expect(t).toMatch(/^zbw_[A-Za-z0-9_-]{43}$/);
+    expect(newWorkerToken()).not.toBe(t);
+    expect(bearerToken(`Bearer ${t}`)).toBe(t);
+    expect(bearerToken(t)).toBeNull();
+    expect(bearerToken("Bearer zbw_short")).toBeNull();
+    expect(tokenSha256(t)).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("worker の名前は英小文字・数字・ハイフン", () => {
+    expect(parseWorkerName(" ZC-LLM01 ")).toEqual({ ok: true, value: "zc-llm01" });
+    expect(parseWorkerName("サーバー").ok).toBe(false);
+  });
+});
+
+describe("モデルの報告と固定", () => {
+  it("名前・ID・版の形を確かめる（sha256: は取る）", () => {
+    expect(parseWorkerHello({ model: "gemma4:12b-it-q4_K_M", digest: "sha256:ABCDEF0123456789", version: "0.1.0" })).toEqual({
+      model: "gemma4:12b-it-q4_K_M",
+      digest: "abcdef0123456789",
+      version: "0.1.0",
+    });
+    expect(parseWorkerHello({ model: "gemma4", digest: "xyz", version: "0.1.0" })).toBeNull();
+    expect(parseWorkerHello({ model: "a b", digest: "abcdef012345", version: "0.1.0" })).toBeNull();
+    expect(parseWorkerHello(null)).toBeNull();
+  });
+
+  it("固定した名前が同じで、ID の短い形と長い形の頭がそろえば合う", () => {
+    const pin = { model: "gemma4:12b-it-q4_K_M", digest: "abcdef012345" };
+    expect(modelMatches(pin, { model: "gemma4:12b-it-q4_K_M", digest: "abcdef0123456789aaaa" })).toBe(true);
+    expect(modelMatches(pin, { model: "gemma4:12b-it-q4_K_M", digest: "abcdef012346" })).toBe(false);
+    expect(modelMatches(pin, { model: "gemma4:26b", digest: "abcdef012345" })).toBe(false);
+  });
+});
