@@ -1,6 +1,7 @@
 "use server";
 
 import { refresh } from "next/cache";
+import { enqueueReadOrderMail } from "@/lib/ai/gateway";
 import { requirePurchaser } from "@/lib/auth/session";
 import { gmailConfigFromEnv } from "@/lib/gmail/client";
 import { disconnectGmail } from "@/lib/gmail/connection";
@@ -33,4 +34,14 @@ export async function disconnectGmailAction(_prev: GmailState, formData: FormDat
   const done = await disconnectGmail(viewer.user.id);
   refresh();
   return { ok: done, message: done ? "Gmail との接続を解除しました。" : "つないでいません。", at: Date.now() };
+}
+
+/** 読めなかったショップのメールを、ローカルLLMに（もう一度）読ませる */
+export async function readMailWithAiAction(_prev: GmailState, formData: FormData): Promise<GmailState> {
+  const viewer = await requirePurchaser("/settings/gmail");
+  const id = Number(formData.get("id"));
+  if (!Number.isSafeInteger(id) || id <= 0) return { ok: false, message: "そのメールの記録はありません。", at: Date.now() };
+  const r = await enqueueReadOrderMail(viewer.user.id, id);
+  if (r.ok) refresh();
+  return { ...r, at: Date.now() };
 }

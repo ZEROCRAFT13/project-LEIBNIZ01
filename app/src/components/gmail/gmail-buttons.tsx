@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState, useState } from "react";
-import { disconnectGmailAction, readGmailNowAction, type GmailState } from "@/app/settings/gmail/actions";
+import { disconnectGmailAction, readGmailNowAction, readMailWithAiAction, type GmailState } from "@/app/settings/gmail/actions";
 
 function Message({ state }: { state: GmailState }) {
   if (!state) return null;
@@ -44,6 +44,20 @@ export function DisconnectGmailButton() {
       </label>
       <button type="submit" disabled={pending || !sure} className="h-11 self-start rounded-md border border-red-800 px-4 font-bold text-red-800 disabled:opacity-60">
         接続を解除
+      </button>
+      <Message state={state} />
+    </form>
+  );
+}
+
+/** 読めなかったメールを、ローカルLLMに読ませる */
+export function ReadWithAiButton({ id, again }: { id: number; again: boolean }) {
+  const [state, action, pending] = useActionState<GmailState, FormData>(readMailWithAiAction, null);
+  return (
+    <form action={action} className="flex flex-wrap items-center gap-2">
+      <input type="hidden" name="id" value={id} />
+      <button type="submit" disabled={pending} className="h-9 rounded-md border border-stone-400 px-3 text-sm disabled:opacity-60">
+        {again ? "ローカルLLMでもう一度読む" : "ローカルLLMで読む"}
       </button>
       <Message state={state} />
     </form>

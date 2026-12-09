@@ -54,7 +54,8 @@ PostgreSQL 16 用の定義です。仕様書9章「主要データ」を表に�
 | `migrations/0045_ai_gateway.sql` | AIゲートウェイ：ローカルLLMサーバー（`ai_workers`、合言葉は SHA-256 だけ）、使うモデルの固定（`ai_local_model`）、仕事の種類の制限と結果・失敗の列、`ai_calls` を追記のみに |
 | `migrations/0046_ai_worker_gpu.sql` | worker が報告する「使うモデルのうち GPU に載っている割合」（`ai_workers.last_gpu_share`） |
 | `migrations/0047_document_ai_read.sql` | 書類の読み取り（ローカルLLM）：AI が読んだ時刻と、AI が入れた項目（`ai_fields`）。空いている項目だけに入れ、確定は人がする |
-| `tests/schema_test.sql` | 動作確認（352項目）。最後に `ALL TESTS PASSED` と出れば成功 |
+| `migrations/0048_order_mail_ai_read.sql` | 読めなかったショップのメールの読み取り（ローカルLLM）：メールの記録に番号・ショップ・AI が読んだ時刻。本文は持たず、読むときに Gmail から読み直す |
+| `tests/schema_test.sql` | 動作確認（355項目）。最後に `ALL TESTS PASSED` と出れば成功 |
 
 ## 本番・検証でのマイグレーション
 

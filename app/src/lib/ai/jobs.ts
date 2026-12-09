@@ -10,7 +10,11 @@ import {
   READ_DOCUMENT_FORMAT,
   READABLE_IMAGES,
 } from "@/lib/ai/read-document-calc";
+import { AI_DRAFT_NOTE, MAIL_SHOPS, MAX_MAIL_CHARS, parseOrderMailReading, READ_ORDER_MAIL_FORMAT } from "@/lib/ai/read-order-mail-calc";
 import { pdfText } from "@/lib/documents";
+import { readMailText, syncDraftTodo } from "@/lib/gmail/import";
+import { looksLikeShopMail, normalizeMailText } from "@/lib/order-mail";
+import { insertDraft } from "@/lib/purchase-drafts";
 import { todayJst } from "@/lib/format";
 import { loadFile } from "@/lib/storage";
 
@@ -162,7 +166,92 @@ const readDocument: JobKind = {
 };
 
 /** ゲートウェイが今扱える仕事（足すまでは列に残ったまま） */
-export const JOB_KINDS: Record<string, JobKind> = { ping, read_document: readDocument };
+// ---------- 読めなかったショップのメール：注文確認メールから仕入れの下書きを作る ----------
+
+export const READ_ORDER_MAIL_PROMPT: Prompt = {
+  name: "read_order_mail",
+  version: 1,
+  body: [
+    "あなたはパソコン部品を仕入れる会社の係です。ショップから届いたメールを読み、書いてある値を JSON だけで返してください。",
+    "mail_type：注文を受け付けた・確定したメールなら order、発送・配達のお知らせなら shipping、そのほか（広告など）は other",
+    "order_no：ショップの注文番号（書いてあるとおり）。なければ null",
+    "ordered_on：注文日（YYYY-MM-DD）。なければ null",
+    "payment：支払い方法。card（クレジットカード）、bank（銀行振込）、cod（代金引換）、cash（現金）、other（そのほか）。分からなければ null",
+    "total：お支払いの合計金額（税込・円・整数）。書いてある合計をそのまま読む",
+    "tax：うち消費税（円・整数）。書いていなければ null",
+    "lines：明細。商品ごとに description（商品名・型番）、qty（数量）、unit_price（税込の単価。なければ null）、line_total（税込の金額）、kind（商品は item、送料・手数料は fee）",
+    "金額は書いてあるとおりに読み、自分で計算しないでください。書いていない値は推測で埋めず null にしてください。",
+    "お届け先・ご注文者の名前・住所・電話番号・メールアドレスは、どの項目にも入れないでください。",
+    "mail_type が order でなければ、ほかの項目は null、lines は空にしてください。",
+  ].join("\n"),
+};
+
+type GmailRow = { message_id: string; shop: string | null; result: string; received_at: Date | null };
+
+const readOrderMail: JobKind = {
+  kind: "read_order_mail",
+  prompt: READ_ORDER_MAIL_PROMPT,
+  containsPii: true, // 宛名・住所が入ったメール（ローカルLLMだけで扱う）
+  async build(c, job) {
+    const row = (await c.query<GmailRow>(`SELECT message_id, shop, result, received_at FROM core.gmail_messages WHERE id = $1`, [job.subjectId])).rows[0];
+    if (!row) return { error: "そのメールの記録はありません" };
+    if (row.result !== "error") return { error: "もう読めているメールです" };
+    const mail = await readMailText(row.message_id);
+    if (!mail.ok) return { error: mail.error };
+    const shop = row.shop ?? looksLikeShopMail(mail.text);
+    if (!shop || !MAIL_SHOPS[shop]) return { error: "対応しているショップのメールではありません" };
+    if (!row.shop) await c.query(`UPDATE core.gmail_messages SET shop = $2 WHERE id = $1`, [job.subjectId, shop]);
+    const text = clipText(normalizeMailText(mail.text), MAX_MAIL_CHARS);
+    return {
+      messages: [
+        { role: "system", content: READ_ORDER_MAIL_PROMPT.body },
+        { role: "user", content: `ショップ：${shop}\n次のメールを読んでください。\n---\n${text}` },
+      ],
+      format: READ_ORDER_MAIL_FORMAT,
+    };
+  },
+  async accept(c, job, output) {
+    const row = (
+      await c.query<GmailRow>(`SELECT message_id, shop, result, received_at FROM core.gmail_messages WHERE id = $1 FOR UPDATE`, [job.subjectId])
+    ).rows[0];
+    if (!row || !row.shop) return null;
+    const reading = parseOrderMailReading(output, row.shop, row.received_at ? todayJst(row.received_at) : null, todayJst());
+    if (!reading) return null;
+    // 読んでいる間に、ほかの読み込みで読めていたら何もしない
+    if (row.result !== "error") return { mailType: reading.mailType, note: "もう読めていたので何もしなかった" };
+    if (reading.mailType !== "order") {
+      const detail =
+        reading.mailType === "shipping"
+          ? `${row.shop}の発送のメール（ローカルLLMの見立て）。発送の登録は、まだ手でしてください`
+          : `${row.shop}のメール。ローカルLLMの見立てでは、注文・発送のメールではない`;
+      await c.query(`UPDATE core.gmail_messages SET ai_read_at = now(), detail = $2 WHERE id = $1`, [job.subjectId, detail]);
+      return { mailType: reading.mailType };
+    }
+    const d = await insertDraft(c, null, reading.order, "email", `gmail:${row.message_id}`);
+    if (!d.ok) {
+      await c.query(`UPDATE core.gmail_messages SET result = 'duplicate', ai_read_at = now(), detail = $2 WHERE id = $1`, [
+        job.subjectId,
+        `ローカルLLMが読んだ：${d.message}`.slice(0, 200),
+      ]);
+      return { mailType: "order", duplicate: true };
+    }
+    await c.query(
+      `UPDATE core.gmail_messages SET result = 'draft', draft_id = $2, ai_read_at = now(), detail = 'ローカルLLMが読んで下書きを作った' WHERE id = $1`,
+      [job.subjectId, d.id],
+    );
+    await syncDraftTodo(c);
+    // 結果には件数だけ（商品名・金額は下書きにだけ置く）
+    return {
+      mailType: "order",
+      draftId: d.id,
+      lines: reading.order.lines.length,
+      dropped: reading.dropped,
+      issues: reading.order.issues.filter((i) => i !== AI_DRAFT_NOTE).length,
+    };
+  },
+};
+
+export const JOB_KINDS: Record<string, JobKind> = { ping, read_document: readDocument, read_order_mail: readOrderMail };
 
 export function supportedKinds(): string[] {
   return Object.keys(JOB_KINDS);

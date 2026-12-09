@@ -17,6 +17,15 @@ function filledLabel(result: Record<string, unknown>): string {
   return typeof result.note === "string" ? result.note : "入れる項目なし";
 }
 
+/** 読めなかったメールの読み取りの結果：何のメールだったか・下書きを作ったか（商品名・金額は下書きで見る） */
+function orderMailLabel(result: Record<string, unknown>): string {
+  if (result.note) return String(result.note);
+  if (result.mailType === "shipping") return "発送のメールだった（手で登録）";
+  if (result.mailType === "other") return "注文のメールではなかった";
+  if (result.duplicate) return "もうある注文だった";
+  return `下書き #${String(result.draftId)} を作った（${String(result.lines)}行${Number(result.dropped) > 0 ? `・${String(result.dropped)}行は入れなかった` : ""}）`;
+}
+
 export const metadata: Metadata = { title: "ローカルLLM | ZERO-BIT" };
 
 export default function AiSettingsPage() {
@@ -140,6 +149,10 @@ async function Settings() {
                         <Link href={`/documents/${j.subjectId}`} className="text-blue-800 underline">
                           書類 #{j.subjectId} の読み取り
                         </Link>
+                      ) : j.kind === "read_order_mail" ? (
+                        <Link href="/settings/gmail" className="text-blue-800 underline">
+                          読めなかったメールの読み取り
+                        </Link>
                       ) : (
                         j.kind
                       )}
@@ -153,7 +166,9 @@ async function Settings() {
                         ? `${j.result.category === "delivery" ? "配送" : String(j.result.category)}（${j.result.correct ? "正しい" : "ちがう"}）`
                         : j.kind === "read_document" && j.result
                           ? filledLabel(j.result)
-                          : (j.error ?? "—")}
+                          : j.kind === "read_order_mail" && j.result
+                            ? orderMailLabel(j.result)
+                            : (j.error ?? "—")}
                     </td>
                     <td className="py-2 pr-3 text-right font-mono">{j.latencyMs === null ? "—" : `${(j.latencyMs / 1000).toFixed(1)}秒`}</td>
                     <td className="py-2 text-right font-mono">{j.outputTokens ?? "—"}</td>

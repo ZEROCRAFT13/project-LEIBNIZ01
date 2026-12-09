@@ -1,7 +1,8 @@
 import "server-only";
 import { notifyOnce } from "@/lib/amazon/order-sync";
 import { query, withActor, type Actor } from "@/lib/db";
-import { gmailGet, newMailQuery, type Fetch, type GmailConfig } from "@/lib/gmail/client";
+import type { PoolClient } from "pg";
+import { gmailConfigFromEnv, gmailGet, newMailQuery, type Fetch, type GmailConfig } from "@/lib/gmail/client";
 import { getGmailAccess, reportGmailHealth } from "@/lib/gmail/connection";
 import { extractMailText, type GmailPart } from "@/lib/gmail/mime";
 import { todayJst } from "@/lib/format";
@@ -13,6 +14,7 @@ import { completeTask, findOpenTask } from "@/lib/tasks";
 
 // 仕入れ用のアドレスに届いた注文確認メールを Gmail から読み、仕入れの下書きを作る（仕様書 F3）。
 // 発送・配達のメールなら、注文番号・運送会社・追跡番号を読み、仕入れの「モノ」の状態を進める（purchase-mail-events.ts）。
+// 対応しているショップの注文のメールらしいのに読めなければ、ローカルLLMに読ませる仕事を積む（ai/jobs.ts の read_order_mail）。
 //   ・まだ読んでいないメールだけを読む。結果（下書き・発送の知らせ・注文のメールではない・もうある・読めない）と Gmail の ID だけを残す
 //   ・本文は読み取りに使うだけで、保存もログもしない（宛名・住所が入るため）。下書きは人が確かめて確定する
 //   ・下書きができたら、確かめる ToDo（工場長）を出す。確定待ちがなくなれば閉じる
@@ -101,6 +103,7 @@ export async function importPurchaseMails(
       let detail: string;
       let events: MailEvent[] = [];
       let shop = "";
+      let aiShop: string | null = null; // ローカルLLMに読ませるショップ（決まった形で読めなかった注文のメール）
       const ship = text ? parseShippingMail(text) : null;
       if (!text) {
         result = "not_order";
@@ -138,7 +141,10 @@ export async function importPurchaseMails(
           detail = shop
             ? `${shop}の注文・発送のメールらしいが読めない（メールの形が変わったかもしれない）`
             : "注文確認メールではない（対応していないショップ）";
-          if (shop) unreadable.push(shop);
+          if (shop) {
+            unreadable.push(shop);
+            aiShop = shop;
+          }
         } else {
           result = "error";
           detail = d.message.slice(0, 200);
@@ -150,12 +156,13 @@ export async function importPurchaseMails(
       else if (result === "not_order") summary.notOrder += 1;
       else summary.errors += 1;
       await withActor(actor, async (c) => {
-        const r = await c.query(
-          `INSERT INTO core.gmail_messages (message_id, connection_id, received_at, result, draft_id, detail)
-           VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (message_id) DO NOTHING`,
-          [id, access.connectionId, receivedAt, result, draftId, detail],
+        const r = await c.query<{ id: number }>(
+          `INSERT INTO core.gmail_messages (message_id, connection_id, received_at, result, draft_id, detail, shop)
+           VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (message_id) DO NOTHING RETURNING id`,
+          [id, access.connectionId, receivedAt, result, draftId, detail, aiShop],
         );
         if (r.rowCount !== 1) return; // ほかの読み込みが先に記録した
+        if (aiShop) await enqueueOrderMailJob(c, r.rows[0].id, null);
         for (const e of events) {
           await c.query(
             `INSERT INTO core.purchase_mail_events (message_id, parser, supplier_name, order_no, event, carrier, tracking_no, occurred_at)
@@ -177,25 +184,13 @@ export async function importPurchaseMails(
           UNREADABLE_TODO,
           "仕入れのメールで読めないものがありました",
           `${[...new Set(unreadable)].join("・")}のメールが読めませんでした。ショップがメールの形を変えたかもしれません。` +
-            "このメールの注文は、下書き・発送の登録ができていません。仕入れ →「仕入れを登録」から手で登録し、" +
+            "注文確認メールは、事務所のローカルLLMが読んで下書きを作ります（読めれば「仕入れの下書きを確かめてください」の ToDo が出ます）。" +
+            "ローカルLLMでも読めなかったメールと発送のメールは、仕入れ →「仕入れを登録」から手で登録し、" +
             "そのメールを（宛名・住所・電話番号を黒く塗ってから）開発に渡してください。読めなかったメールは設定 →「Gmail」で見られます：/settings/gmail",
           "ceo",
         );
       }
-      // 確定待ちの下書きがあれば ToDo（工場長）、なくなれば閉じる
-      const open = await c.query<{ n: number }>(`SELECT count(*)::int AS n FROM core.purchase_drafts WHERE status = 'open'`);
-      if (open.rows[0].n > 0) {
-        await notifyOnce(
-          c,
-          DRAFT_TODO,
-          "仕入れの下書きを確かめてください",
-          "注文確認メールから仕入れの下書きができています。仕入れ →「下書き」で、部品の型番を選んで確定してください：/purchases/drafts",
-          "factory_manager",
-        );
-      } else {
-        const t = await findOpenTask(c, "system", DRAFT_TODO);
-        if (t) await completeTask(c, { kind: "system" }, t.id, null, { auto: true });
-      }
+      await syncDraftTodo(c);
     });
   } catch (e) {
     const message = e instanceof Error ? e.message : "不明なエラー";
@@ -206,13 +201,83 @@ export async function importPurchaseMails(
   return { ok: true, summary };
 }
 
-export type GmailLogRow = { messageId: string; receivedAt: Date | null; result: string; draftId: number | null; detail: string | null; processedAt: Date };
+/** 確定待ちの下書きがあれば ToDo（工場長）、なくなれば閉じる */
+export async function syncDraftTodo(c: PoolClient): Promise<void> {
+  const open = await c.query<{ n: number }>(`SELECT count(*)::int AS n FROM core.purchase_drafts WHERE status = 'open'`);
+  if (open.rows[0].n > 0) {
+    await notifyOnce(
+      c,
+      DRAFT_TODO,
+      "仕入れの下書きを確かめてください",
+      "注文確認メールから仕入れの下書きができています。仕入れ →「下書き」で、部品の型番を選んで確定してください：/purchases/drafts",
+      "factory_manager",
+    );
+  } else {
+    const t = await findOpenTask(c, "system", DRAFT_TODO);
+    if (t) await completeTask(c, { kind: "system" }, t.id, null, { auto: true });
+  }
+}
+
+/** 読めなかった注文のメールを、ローカルLLMに読ませる仕事を積む（待っている・読んでいる仕事があれば積まない） */
+export async function enqueueOrderMailJob(c: PoolClient, gmailMessageRowId: number, actorId: number | null): Promise<boolean> {
+  const open = await c.query(
+    `SELECT 1 FROM core.ai_jobs WHERE kind = 'read_order_mail' AND subject_type = 'gmail_message' AND subject_id = $1 AND status IN ('queued', 'claimed')`,
+    [gmailMessageRowId],
+  );
+  if (open.rowCount) return false;
+  await c.query(
+    `INSERT INTO core.ai_jobs (kind, route, subject_type, subject_id, created_by) VALUES ('read_order_mail', 'local', 'gmail_message', $1, $2)`,
+    [gmailMessageRowId, actorId],
+  );
+  return true;
+}
+
+// ローカルLLMに渡すために、メールを Gmail から読み直す（本文は持っていないため）。テストでは Gmail をまねる
+let gmailForJobs: { config: GmailConfig | null; f: Fetch } | null = null;
+export function useGmailForTest(config: GmailConfig | null, f: Fetch): void {
+  gmailForJobs = { config, f };
+}
+
+/** Gmail からメールの本文を読み直す（保存もログもしない） */
+export async function readMailText(messageId: string): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
+  const config = gmailForJobs ? gmailForJobs.config : gmailConfigFromEnv();
+  const f = gmailForJobs?.f ?? fetch;
+  if (!config) return { ok: false, error: "Gmail の設定がありません" };
+  if (!/^[0-9a-f]{8,32}$/.test(messageId)) return { ok: false, error: "メールの ID の形がちがいます" };
+  const access = await getGmailAccess(config, undefined, f);
+  if (!access.ok) return { ok: false, error: `Gmail につながりません：${access.error}`.slice(0, 200) };
+  try {
+    const msg = (await gmailGet(access.accessToken, `/messages/${messageId}`, { format: "full" }, f)) as MessageReply;
+    const text = msg.payload ? extractMailText(msg.payload) : null;
+    return text ? { ok: true, text } : { ok: false, error: "メールに本文がありません" };
+  } catch {
+    return { ok: false, error: "Gmail からメールを読めませんでした（消されたかもしれません）" };
+  }
+}
+
+export type GmailLogRow = {
+  id: number;
+  messageId: string;
+  receivedAt: Date | null;
+  result: string;
+  draftId: number | null;
+  detail: string | null;
+  processedAt: Date;
+  shop: string | null;
+  aiReadAt: Date | null;
+  /** ローカルLLMの読み取りの仕事（いちばん新しいもの） */
+  aiJob: { status: string; error: string | null } | null;
+};
 
 /** 最近読んだメールの結果（本文・件名は持っていない） */
 export async function listGmailLog(limit = 30): Promise<GmailLogRow[]> {
   return query<GmailLogRow>(
-    `SELECT message_id AS "messageId", received_at AS "receivedAt", result, draft_id AS "draftId", detail, processed_at AS "processedAt"
-       FROM core.gmail_messages ORDER BY processed_at DESC LIMIT $1`,
+    `SELECT m.id::int AS id, m.message_id AS "messageId", m.received_at AS "receivedAt", m.result, m.draft_id AS "draftId", m.detail,
+            m.processed_at AS "processedAt", m.shop, m.ai_read_at AS "aiReadAt",
+            (SELECT json_build_object('status', j.status, 'error', j.error) FROM core.ai_jobs j
+              WHERE j.kind = 'read_order_mail' AND j.subject_type = 'gmail_message' AND j.subject_id = m.id
+              ORDER BY j.id DESC LIMIT 1) AS "aiJob"
+       FROM core.gmail_messages m ORDER BY m.processed_at DESC LIMIT $1`,
     [limit],
   );
 }
