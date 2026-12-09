@@ -18,7 +18,8 @@ export async function listExpenseCategories(): Promise<ExpenseCategory[]> {
   return query<ExpenseCategory>(
     `SELECT c.id, c.name, c.sort_order AS "sortOrder", c.active, c.taxable,
             ((SELECT count(*) FROM core.statement_lines s WHERE s.expense_category_id = c.id)
-             + (SELECT count(*) FROM core.manual_expenses m WHERE m.category_id = c.id))::int AS lines
+             + (SELECT count(*) FROM core.manual_expenses m WHERE m.category_id = c.id)
+             + (SELECT count(*) FROM core.internal_parts p WHERE p.expense_category_id = c.id AND p.returned_at IS NULL))::int AS lines
        FROM core.expense_categories c ORDER BY c.sort_order, c.id`,
   );
 }
@@ -160,18 +161,24 @@ export async function classifyStatement(actorId: number, lineId: number, categor
 
 // ---------- 月ごとの経費（売上サマリーの「事業全体」と、経費の画面） ----------
 
-/** 月ごとの経費1件ずつ（口座の出金に区分を付けたもの ＋ 手入力）。税抜にするのは sales-summary-calc */
+/**
+ * 月ごとの経費1件ずつ（口座の出金に区分を付けたもの ＋ 手入力 ＋ 自社用に払い出した部品）。税抜にするのは sales-summary-calc。
+ * 払い出した部品の原価はもう税抜なので、消費税を含まない（taxable = false）として渡す
+ */
 export async function expenseItems(months: string[]): Promise<ExpenseItem[]> {
   if (months.length === 0) return [];
   return query<ExpenseItem>(
     `WITH e AS (
-       SELECT to_char(s.txn_date, 'YYYY-MM') AS month, s.expense_category_id AS category_id, s.amount
+       SELECT to_char(s.txn_date, 'YYYY-MM') AS month, s.expense_category_id AS category_id, s.amount, NULL::boolean AS taxable
          FROM core.statement_lines s WHERE s.match_status = 'expense' AND to_char(s.txn_date, 'YYYY-MM') = ANY($1::text[])
        UNION ALL
-       SELECT to_char(m.spent_on, 'YYYY-MM'), m.category_id, m.amount
+       SELECT to_char(m.spent_on, 'YYYY-MM'), m.category_id, m.amount, NULL::boolean
          FROM core.manual_expenses m WHERE to_char(m.spent_on, 'YYYY-MM') = ANY($1::text[])
+       UNION ALL
+       SELECT to_char(p.issued_on, 'YYYY-MM'), p.expense_category_id, p.cost, false
+         FROM core.internal_parts p WHERE p.returned_at IS NULL AND to_char(p.issued_on, 'YYYY-MM') = ANY($1::text[])
      )
-     SELECT e.month, k.id AS "categoryId", k.name AS category, k.sort_order AS "sortOrder", k.taxable, e.amount
+     SELECT e.month, k.id AS "categoryId", k.name AS category, k.sort_order AS "sortOrder", coalesce(e.taxable, k.taxable) AS taxable, e.amount
        FROM e JOIN core.expense_categories k ON k.id = e.category_id
       ORDER BY e.month, k.sort_order, k.id`,
     [months],
@@ -179,12 +186,12 @@ export async function expenseItems(months: string[]): Promise<ExpenseItem[]> {
 }
 
 export type ExpenseEntry = {
-  kind: "statement" | "manual";
+  kind: "statement" | "manual" | "internal";
   id: number;
   date: string;
   category: string;
   amount: number;
-  /** 明細の摘要か、手入力のメモ */
+  /** 明細の摘要か、手入力のメモか、払い出した部品と用途 */
   text: string;
 };
 
@@ -199,6 +206,13 @@ export async function listMonthExpenses(month: string): Promise<ExpenseEntry[]> 
      SELECT 'manual', m.id, m.spent_on, k.name, m.amount, m.memo
        FROM core.manual_expenses m JOIN core.expense_categories k ON k.id = m.category_id
       WHERE to_char(m.spent_on, 'YYYY-MM') = $1
+     UNION ALL
+     SELECT 'internal', p.id, p.issued_on, k.name, p.cost, pm.name || '（自社用：' || p.purpose || '）'
+       FROM core.internal_parts p
+       JOIN core.expense_categories k ON k.id = p.expense_category_id
+       JOIN core.part_items i ON i.id = p.part_item_id
+       JOIN core.part_models pm ON pm.id = i.part_model_id
+      WHERE p.returned_at IS NULL AND to_char(p.issued_on, 'YYYY-MM') = $1
      ORDER BY date DESC, kind, id DESC`,
     [month],
   );

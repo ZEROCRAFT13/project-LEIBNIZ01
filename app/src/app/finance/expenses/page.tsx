@@ -52,7 +52,7 @@ async function Expenses({ searchParams }: { searchParams: PageProps<"/finance/ex
         <Link href="/finance/statements?status=unmatched" className="text-blue-800 underline">
           口座・カードの明細
         </Link>
-        」で区分を付けると、ここに入ります。口座を通らない支払い（現金・ほかのカード）や、個人への支払い（外注費など）は下で手で入れてください。売上サマリーでは税抜にして数えます（区分ごとに設定）。
+        」で区分を付けると、ここに入ります。口座を通らない支払い（現金・ほかのカード）や、個人への支払い（外注費など）は下で手で入れてください。自社用に払い出した部品も、払い出した月にここに入ります。売上サマリーでは税抜にして数えます（区分ごとに設定）。
       </p>
 
       <nav className="flex flex-wrap gap-2" aria-label="月">
@@ -117,6 +117,10 @@ async function Expenses({ searchParams }: { searchParams: PageProps<"/finance/ex
                         {e.kind === "statement" ? (
                           <Link href={`/finance/statements/${e.id}`} className="text-blue-800 underline">
                             口座の明細
+                          </Link>
+                        ) : e.kind === "internal" ? (
+                          <Link href="/internal" className="text-blue-800 underline">
+                            自社用の部品（税抜の原価）
                           </Link>
                         ) : (
                           <span className="flex items-center gap-2">
