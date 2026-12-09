@@ -28,7 +28,7 @@ export type IntakeResult =
   | { status: "rejected"; name: string; reason: string };
 
 /** PDF の文字を取り出す（文字のないPDF＝スキャンの画像だけのものは空になる） */
-async function pdfText(bytes: Uint8Array): Promise<string> {
+export async function pdfText(bytes: Uint8Array): Promise<string> {
   try {
     const { extractText, getDocumentProxy } = await import("unpdf");
     const pdf = await getDocumentProxy(new Uint8Array(bytes));
@@ -235,6 +235,9 @@ export type DocumentView = DocumentRow & {
   mimeType: string;
   byteSize: number;
   invoiceRegNo: string | null;
+  /** ローカルLLMが入れた項目（人が確かめるまで印を出す） */
+  aiFields: string[];
+  aiReadAt: Date | null;
   linkedPurchases: { id: number; supplier: string; orderNo: string | null; orderedOn: string }[];
 };
 
@@ -243,7 +246,7 @@ export async function getDocument(id: number): Promise<DocumentView | null> {
   const [d] = await query<Omit<DocumentView, "linkedPurchases" | "purchases">>(
     `SELECT id, kind, original_name AS "originalName", source, received_at AS "receivedAt", issued_on AS "issuedOn",
             counterparty, amount, review_status AS "reviewStatus", mime_type AS "mimeType", byte_size AS "byteSize",
-            invoice_reg_no AS "invoiceRegNo"
+            invoice_reg_no AS "invoiceRegNo", ai_fields AS "aiFields", ai_read_at AS "aiReadAt"
        FROM core.documents WHERE id = $1`,
     [id],
   );
@@ -293,7 +296,8 @@ export async function updateDocumentMeta(
   const r = await withActor({ kind: "user", userId: actorId }, (client) =>
     client.query(
       `UPDATE core.documents
-          SET kind = $2, issued_on = $3, counterparty = $4, amount = $5, invoice_reg_no = $6, review_status = $7
+          SET kind = $2, issued_on = $3, counterparty = $4, amount = $5, invoice_reg_no = $6, review_status = $7,
+              ai_fields = '{}'  -- 人が見て保存したので、AI が読んだ印は外す
         WHERE id = $1`,
       [id, meta.kind, meta.issuedOn, meta.counterparty, meta.amount, meta.invoiceRegNo, done ? "done" : "needs_review"],
     ),

@@ -8,6 +8,15 @@ import { getLocalModel, listRecentJobs, listWorkers, localHealth } from "@/lib/a
 import { requireManager } from "@/lib/auth/session";
 import { ymdHm } from "@/lib/format";
 
+const FIELD_LABEL: Record<string, string> = { kind: "種類", issued_on: "日付", counterparty: "取引先", amount: "金額", invoice_reg_no: "登録番号" };
+
+/** 書類の読み取りの結果：入れた項目だけ（値は書類の画面で見る） */
+function filledLabel(result: Record<string, unknown>): string {
+  const filled = Array.isArray(result.filled) ? (result.filled as unknown[]).map((f) => FIELD_LABEL[String(f)] ?? String(f)) : [];
+  if (filled.length > 0) return `${filled.join("・")}を入れた`;
+  return typeof result.note === "string" ? result.note : "入れる項目なし";
+}
+
 export const metadata: Metadata = { title: "ローカルLLM | ZERO-BIT" };
 
 export default function AiSettingsPage() {
@@ -124,7 +133,17 @@ async function Settings() {
                 {jobs.map((j) => (
                   <tr key={j.id} className="border-b border-stone-100 last:border-0">
                     <td className="py-2 pr-3 whitespace-nowrap">{ymdHm(j.createdAt)}</td>
-                    <td className="py-2 pr-3">{j.kind === "ping" ? "動作確認" : j.kind === "read_document" ? "書類の読み取り（まだ作っていません）" : j.kind}</td>
+                    <td className="py-2 pr-3">
+                      {j.kind === "ping" ? (
+                        "動作確認"
+                      ) : j.kind === "read_document" && j.subjectType === "document" ? (
+                        <Link href={`/documents/${j.subjectId}`} className="text-blue-800 underline">
+                          書類 #{j.subjectId} の読み取り
+                        </Link>
+                      ) : (
+                        j.kind
+                      )}
+                    </td>
                     <td className="py-2 pr-3">
                       <Tag tone={STATUS[j.status]?.[1] ?? "gray"}>{STATUS[j.status]?.[0] ?? j.status}</Tag>
                       {j.attempts > 1 && <span className="ml-1 text-xs text-stone-500">{j.attempts}回目</span>}
@@ -132,7 +151,9 @@ async function Settings() {
                     <td className="py-2 pr-3">
                       {j.kind === "ping" && j.result
                         ? `${j.result.category === "delivery" ? "配送" : String(j.result.category)}（${j.result.correct ? "正しい" : "ちがう"}）`
-                        : (j.error ?? "—")}
+                        : j.kind === "read_document" && j.result
+                          ? filledLabel(j.result)
+                          : (j.error ?? "—")}
                     </td>
                     <td className="py-2 pr-3 text-right font-mono">{j.latencyMs === null ? "—" : `${(j.latencyMs / 1000).toFixed(1)}秒`}</td>
                     <td className="py-2 text-right font-mono">{j.outputTokens ?? "—"}</td>

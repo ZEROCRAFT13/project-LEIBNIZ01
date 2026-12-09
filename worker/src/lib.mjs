@@ -1,7 +1,7 @@
 // worker の決め方（ネットにつながないので、そのままテストできる）。
 // 仕事の中身（入力・出力）はディスクにもログにも書かない。ログに出すのは仕事の番号・種類・結果の状態・かかった時間だけ。
 
-export const VERSION = "0.2.0";
+export const VERSION = "0.3.0";
 
 /** 環境変数から設定を読む。足りなければ理由を投げる（合言葉そのものはメッセージに入れない） */
 export function loadConfig(env) {
@@ -38,7 +38,15 @@ export function chatRequest(job, model) {
   if (!Array.isArray(job.messages) || job.messages.length === 0) throw new Error("仕事の形がちがいます");
   return {
     model,
-    messages: job.messages.map((m) => ({ role: m.role, content: m.content })),
+    messages: job.messages.map((m) => {
+      const msg = { role: m.role, content: m.content };
+      // 書類の写真などは base64 の文字列で受け取り、そのまま Ollama に渡す（ディスクには書かない）
+      if (Array.isArray(m.images) && m.images.length > 0) {
+        if (!m.images.every((x) => typeof x === "string" && /^[A-Za-z0-9+/=]+$/.test(x))) throw new Error("仕事の画像の形がちがいます");
+        msg.images = m.images;
+      }
+      return msg;
+    }),
     format: job.format,
     think: job.think ?? false,
     keep_alive: job.keep_alive ?? "24h",

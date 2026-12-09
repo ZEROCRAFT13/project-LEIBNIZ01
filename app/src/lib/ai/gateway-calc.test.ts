@@ -1,6 +1,6 @@
 // AIゲートウェイの決め方（DB を使わない）
 import { describe, expect, it } from "vitest";
-import { bearerToken, modelMatches, newWorkerToken, parseWorkerHello, parseWorkerName, tokenSha256 } from "@/lib/ai/gateway-calc";
+import { bearerToken, modelMatches, newWorkerToken, parseWorkerHello, parseWorkerName, tokenSha256, versionAtLeast } from "@/lib/ai/gateway-calc";
 
 describe("worker の合言葉", () => {
   it("zbw_ で始まるランダムな文字列。Bearer から取り出せる。DB には SHA-256 だけ", () => {
@@ -40,5 +40,15 @@ describe("モデルの報告と固定", () => {
     expect(modelMatches(pin, { model: "gemma4:12b-it-q4_K_M", digest: "abcdef0123456789aaaa" })).toBe(true);
     expect(modelMatches(pin, { model: "gemma4:12b-it-q4_K_M", digest: "abcdef012346" })).toBe(false);
     expect(modelMatches(pin, { model: "gemma4:26b", digest: "abcdef012345" })).toBe(false);
+  });
+});
+
+describe("worker の版", () => {
+  it("画像を渡すのは 0.3.0 以上だけ（数字で比べる）", () => {
+    expect(versionAtLeast("0.3.0", "0.3.0")).toBe(true);
+    expect(versionAtLeast("0.10.0", "0.3.0")).toBe(true);
+    expect(versionAtLeast("1.0.0", "0.3.0")).toBe(true);
+    expect(versionAtLeast("0.2.9", "0.3.0")).toBe(false);
+    expect(versionAtLeast("0.1.0", "0.3.0")).toBe(false);
   });
 });

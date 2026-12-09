@@ -74,6 +74,7 @@ sudo systemctl restart 'zerobit-worker@*'
 - 「ZERO-BIT に断られました」：合言葉がちがうか、ZERO-BIT で止められています。登録し直して設定ファイルを書き換え、`sudo systemctl restart zerobit-worker@production`
 - 「固定されたモデルと…ちがいます」：サーバーのモデルを替えたとき。ZERO-BIT で新しいモデルを固定し直す（替える前に答えを比べる）
 - 「Ollama に … がありません」：`ollama pull gemma4:12b-it-q4_K_M`
+- 書類の写真の読み取りが「画像を読むには worker を 0.3.0 以上にしてください」で止まっている：上の「新しい版にする」をする（ZERO-BIT の「ローカルLLM」で worker の版が 0.3.0 以上になっていることを確かめる）
 - 停電のあと：ディスクのパスフレーズを入れるまで、Ollama も worker も動きません。ZERO-BIT のホームに「ローカルLLMが止まっているようです」と出ます
 
 ## テスト

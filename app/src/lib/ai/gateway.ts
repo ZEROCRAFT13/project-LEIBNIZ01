@@ -4,6 +4,8 @@ import { query, withActor } from "@/lib/db";
 import {
   GPU_SHARE_OK,
   inputSha256,
+  MIN_VERSION_FOR_IMAGES,
+  versionAtLeast,
   LEASE_MINUTES,
   MAX_ATTEMPTS,
   modelMatches,
@@ -64,25 +66,36 @@ export async function claimJob(worker: Worker, hello: WorkerHello): Promise<Clai
         WHERE route = 'local' AND status = 'claimed' AND lease_until < now() AND attempts >= $1`,
       [MAX_ATTEMPTS],
     );
+    const skip: number[] = []; // この回で取れなかった仕事（古い worker では読めない画像など）
     for (let tries = 0; tries < 5; tries++) {
       const r = await c.query<{ id: number; kind: string; subject_type: string; subject_id: number }>(
         `UPDATE core.ai_jobs j
             SET status = 'claimed', claimed_by = $1, lease_until = now() + make_interval(mins => $3), attempts = j.attempts + 1, error = NULL
           WHERE j.id = (
             SELECT id FROM core.ai_jobs
-             WHERE route = 'local' AND kind = ANY($2::text[]) AND attempts < $4
+             WHERE route = 'local' AND kind = ANY($2::text[]) AND attempts < $4 AND NOT (id = ANY($5::bigint[]))
                AND (status = 'queued' OR (status = 'claimed' AND lease_until < now()))
              ORDER BY priority DESC, created_at LIMIT 1
              FOR UPDATE SKIP LOCKED)
           RETURNING j.id, j.kind, j.subject_type, j.subject_id`,
-        [worker.name, supportedKinds(), LEASE_MINUTES, MAX_ATTEMPTS],
+        [worker.name, supportedKinds(), LEASE_MINUTES, MAX_ATTEMPTS, skip],
       );
       const job = r.rows[0];
       if (!job) return { status: "idle" };
       const kind = JOB_KINDS[job.kind];
       const built = await kind.build(c, { subjectType: job.subject_type, subjectId: job.subject_id });
-      if (!built) {
-        await c.query(`UPDATE core.ai_jobs SET status = 'failed', error = 'もとのデータがありません', finished_at = now() WHERE id = $1`, [job.id]);
+      if ("error" in built) {
+        await c.query(`UPDATE core.ai_jobs SET status = 'failed', error = $2, finished_at = now() WHERE id = $1`, [job.id, built.error.slice(0, 300)]);
+        continue;
+      }
+      // 画像を渡す仕事は、画像を Ollama に渡せる版の worker にだけ渡す（古い worker なら列に戻し、回数も戻す）
+      if (built.messages.some((m) => m.images?.length) && !versionAtLeast(hello.version, MIN_VERSION_FOR_IMAGES)) {
+        await c.query(
+          `UPDATE core.ai_jobs SET status = 'queued', claimed_by = NULL, lease_until = NULL, attempts = attempts - 1,
+                  error = $2 WHERE id = $1`,
+          [job.id, `画像を読むには worker を ${MIN_VERSION_FOR_IMAGES} 以上にしてください`],
+        );
+        skip.push(job.id);
         continue;
       }
       await promptId(c, kind.prompt);
@@ -256,6 +269,8 @@ export async function enqueuePing(actorId: number): Promise<Result> {
 export type JobRow = {
   id: number;
   kind: string;
+  subjectType: string;
+  subjectId: number;
   status: string;
   attempts: number;
   claimedBy: string | null;
@@ -271,7 +286,7 @@ export type JobRow = {
 
 export async function listRecentJobs(limit = 30): Promise<JobRow[]> {
   return query<JobRow>(
-    `SELECT j.id, j.kind, j.status, j.attempts, j.claimed_by AS "claimedBy", j.created_at AS "createdAt", j.finished_at AS "finishedAt",
+    `SELECT j.id, j.kind, j.subject_type AS "subjectType", j.subject_id::int AS "subjectId", j.status, j.attempts, j.claimed_by AS "claimedBy", j.created_at AS "createdAt", j.finished_at AS "finishedAt",
             j.result, j.error, c.latency_ms AS "latencyMs", c.output_tokens AS "outputTokens", c.model
        FROM core.ai_jobs j LEFT JOIN core.ai_calls c ON c.id = j.ai_call_id
       WHERE j.route = 'local'
@@ -307,4 +322,33 @@ export async function localHealth(): Promise<LocalHealth> {
     [supportedKinds(), WORKER_STALE_MINUTES],
   );
   return { ...r, offGpu };
+}
+
+/** 書類をローカルLLMにもう一度読ませる（待っている・読んでいる仕事があれば積まない） */
+export async function enqueueReadDocument(actorId: number, documentId: number): Promise<Result> {
+  return withActor({ kind: "user", userId: actorId }, async (c) => {
+    const d = await c.query<{ review_status: string }>(`SELECT review_status FROM core.documents WHERE id = $1`, [documentId]);
+    if (!d.rows[0]) return { ok: false, message: "その書類はありません。" };
+    if (d.rows[0].review_status === "done") return { ok: false, message: "確認済みの書類は読み直しません。" };
+    const open = await c.query(
+      `SELECT 1 FROM core.ai_jobs WHERE kind = 'read_document' AND subject_type = 'document' AND subject_id = $1 AND status IN ('queued', 'claimed')`,
+      [documentId],
+    );
+    if (open.rowCount) return { ok: true, message: "もう読む順番を待っています。" };
+    await c.query(
+      `INSERT INTO core.ai_jobs (kind, route, subject_type, subject_id, created_by) VALUES ('read_document', 'local', 'document', $1, $2)`,
+      [documentId, actorId],
+    );
+    return { ok: true, message: "ローカルLLMに読ませる仕事を積みました。数十秒で、空いている項目に入ります。" };
+  });
+}
+
+/** 書類の読み取りの様子（書類の画面に出す）：待っている・失敗した理由 */
+export async function documentReadStatus(documentId: number): Promise<{ status: string; error: string | null } | null> {
+  const [r] = await query<{ status: string; error: string | null }>(
+    `SELECT status, error FROM core.ai_jobs WHERE kind = 'read_document' AND subject_type = 'document' AND subject_id = $1
+      ORDER BY id DESC LIMIT 1`,
+    [documentId],
+  );
+  return r ?? null;
 }

@@ -2,8 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
-import { DocumentMetaForm, PurchaseLinks } from "@/components/documents/document-editor";
+import { DocumentMetaForm, PurchaseLinks, ReadAgainButton } from "@/components/documents/document-editor";
 import { Card, Loading, Tag } from "@/components/ui";
+import { documentReadStatus } from "@/lib/ai/gateway";
 import { requireDocuments } from "@/lib/auth/session";
 import { getDocument, recentPurchaseOptions } from "@/lib/documents";
 import { ymdHm } from "@/lib/format";
@@ -29,7 +30,7 @@ async function DocumentView({ params }: { params: PageProps<"/documents/[id]">["
   await requireDocuments(`/documents/${encodeURIComponent(id)}`);
   const doc = /^\d{1,15}$/.test(id) ? await getDocument(Number(id)) : null;
   if (!doc) notFound();
-  const options = await recentPurchaseOptions();
+  const [options, readStatus] = await Promise.all([recentPurchaseOptions(), documentReadStatus(doc.id)]);
   const fileUrl = `/documents/${doc.id}/file`;
   const isImage = doc.mimeType.startsWith("image/") && doc.mimeType !== "image/heic";
 
@@ -75,6 +76,7 @@ async function DocumentView({ params }: { params: PageProps<"/documents/[id]">["
           <Card title="項目">
             <div className="p-5">
               <DocumentMetaForm
+                key={`${doc.aiReadAt?.getTime() ?? 0}-${doc.reviewStatus}`}
                 documentId={doc.id}
                 meta={{
                   kind: doc.kind,
@@ -83,10 +85,21 @@ async function DocumentView({ params }: { params: PageProps<"/documents/[id]">["
                   amount: doc.amount,
                   invoiceRegNo: doc.invoiceRegNo,
                   reviewStatus: doc.reviewStatus,
+                  aiFields: doc.aiFields,
                 }}
               />
             </div>
           </Card>
+          {doc.reviewStatus !== "done" && (
+            <Card title="ローカルLLMの読み取り">
+              <div className="flex flex-col gap-2 p-5">
+                <p className="text-sm text-stone-600">
+                  事務所のサーバーで読みます（外には出しません）。読んだ値は空いている項目にだけ入り、紫の印が付きます。確かめてから「確認済みにする」を押してください。
+                </p>
+                <ReadAgainButton documentId={doc.id} status={readStatus} />
+              </div>
+            </Card>
+          )}
           <Card title="ひもづけ">
             <div className="p-5">
               <PurchaseLinks

@@ -53,7 +53,8 @@ PostgreSQL 16 用の定義です。仕様書9章「主要データ」を表に�
 | `migrations/0044_internal_parts.sql` | 自社用の部品の払い出し（`internal_parts`）と自社の機器（`internal_assets`）。払い出すと在庫から外れ（自社用）、機器に付けるか置き場所つきの予備にする。在庫に戻す・廃棄できる |
 | `migrations/0045_ai_gateway.sql` | AIゲートウェイ：ローカルLLMサーバー（`ai_workers`、合言葉は SHA-256 だけ）、使うモデルの固定（`ai_local_model`）、仕事の種類の制限と結果・失敗の列、`ai_calls` を追記のみに |
 | `migrations/0046_ai_worker_gpu.sql` | worker が報告する「使うモデルのうち GPU に載っている割合」（`ai_workers.last_gpu_share`） |
-| `tests/schema_test.sql` | 動作確認（351項目）。最後に `ALL TESTS PASSED` と出れば成功 |
+| `migrations/0047_document_ai_read.sql` | 書類の読み取り（ローカルLLM）：AI が読んだ時刻と、AI が入れた項目（`ai_fields`）。空いている項目だけに入れ、確定は人がする |
+| `tests/schema_test.sql` | 動作確認（352項目）。最後に `ALL TESTS PASSED` と出れば成功 |
 
 ## 本番・検証でのマイグレーション
 
