@@ -1,0 +1,43 @@
+# ZERO-BIT のローカルLLM worker（環境ごとに1つ。%i は production か staging）
+# 置き場所：/etc/systemd/system/zerobit-worker@.service
+# 設定：/etc/zerobit-worker/%i.env（ZB_GATEWAY_URL と ZB_WORKER_TOKEN。root だけが読める）
+[Unit]
+Description=ZERO-BIT local LLM worker (%i)
+After=network-online.target ollama.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=zbworker
+Group=zbworker
+EnvironmentFile=/etc/zerobit-worker/%i.env
+WorkingDirectory=/opt/zerobit/repo/worker
+ExecStart=/usr/bin/node src/main.mjs
+Restart=always
+RestartSec=10
+# 仕事の途中で止めるときは、終わるまで待つ（Ollama の呼び出しは最大5分）
+TimeoutStopSec=330
+
+# 守り：書けるところを作らない（仕事の中身をディスクに残さない）。外への通信は IPv4/IPv6 だけ
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
