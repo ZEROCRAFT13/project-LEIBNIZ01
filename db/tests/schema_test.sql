@@ -1629,4 +1629,11 @@ UPDATE core.ai_workers SET last_gpu_share = 0.5 WHERE name = 'zc-llm01';
 SELECT pg_temp.expect_error($$UPDATE core.ai_workers SET last_gpu_share = 1.5 WHERE name = 'zc-llm01'$$, 'GPU に載っている割合が1を超える');
 RESET ROLE;
 
+-- ---------- 書類の読み取り（0047_document_ai_read） ----------
+SET ROLE zb_app;
+SELECT pg_temp.expect_error(
+  $$UPDATE core.documents SET ai_fields = ARRAY['storage_uri'] WHERE id = (SELECT min(id) FROM core.documents)$$,
+  'AI が入れた項目に、決まっていない名前を入れる');
+RESET ROLE;
+
 \echo ALL TESTS PASSED

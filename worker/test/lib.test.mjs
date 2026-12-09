@@ -47,6 +47,10 @@ test("仕事を Ollama の /api/chat にする。モデルがちがう仕事は�
     stream: false,
   });
   assert.throws(() => chatRequest({ ...job, model: "other" }, "gemma4:12b-it-q4_K_M"));
+  // 書類の写真は images をそのまま渡す。base64 でないものは断る
+  const withImage = { ...job, messages: [{ role: "user", content: "u", images: ["aGVsbG8="] }] };
+  assert.deepEqual(chatRequest(withImage, "gemma4:12b-it-q4_K_M").messages, [{ role: "user", content: "u", images: ["aGVsbG8="] }]);
+  assert.throws(() => chatRequest({ ...job, messages: [{ role: "user", content: "u", images: ["not base64!"] }] }, "gemma4:12b-it-q4_K_M"));
   assert.deepEqual(chatOutput({ message: { content: '{"category":"delivery"}' }, eval_count: 9 }), { output: '{"category":"delivery"}', outputTokens: 9 });
   assert.equal(chatOutput({}), null);
 });

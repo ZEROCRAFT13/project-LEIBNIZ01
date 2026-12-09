@@ -71,3 +71,16 @@ export const OLLAMA_OPTIONS = {
 export function inputSha256(messages: { role: string; content: string }[]): string {
   return createHash("sha256").update(JSON.stringify(messages), "utf8").digest("hex");
 }
+
+/** worker の版が、ある版以上か（例：画像を読む仕事は 0.3.0 以上） */
+export function versionAtLeast(version: string, min: string): boolean {
+  const a = version.split(".").map((x) => Number.parseInt(x, 10) || 0);
+  const b = min.split(".").map((x) => Number.parseInt(x, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
+  }
+  return true;
+}
+
+/** 画像を渡す仕事を受け取れる worker の版 */
+export const MIN_VERSION_FOR_IMAGES = "0.3.0";

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useActionState, useState } from "react";
 import {
   linkPurchaseAction,
+  readDocumentAgainAction,
   saveDocumentMetaAction,
   unlinkPurchaseAction,
   type DocState,
@@ -18,6 +19,8 @@ type Meta = {
   amount: number | null;
   invoiceRegNo: string | null;
   reviewStatus: string;
+  /** ローカルLLMが入れた項目（kind / issued_on / counterparty / amount / invoice_reg_no） */
+  aiFields: string[];
 };
 
 const inputClass = "h-11 rounded-md border border-stone-400 bg-white px-3";
@@ -34,6 +37,12 @@ function Message({ state }: { state: DocState }) {
   );
 }
 
+/** ローカルLLMが入れた値の印（確かめるまで出す） */
+function AiMark({ show }: { show: boolean }) {
+  if (!show) return null;
+  return <span className="ml-2 rounded bg-violet-100 px-1.5 py-0.5 text-xs font-normal text-violet-900">AI が読んだ値・確かめてください</span>;
+}
+
 // 書類の項目（電子帳簿保存法で探せるように、日付・取引先・金額）を入れて、確認済みにする
 export function DocumentMetaForm({ documentId, meta }: { documentId: number; meta: Meta }) {
   const [state, action, pending] = useActionState<DocState, FormData>(saveDocumentMetaAction, null);
@@ -45,12 +54,16 @@ export function DocumentMetaForm({ documentId, meta }: { documentId: number; met
     invoiceRegNo: meta.invoiceRegNo ?? "",
   });
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
+  const ai = (field: string) => meta.reviewStatus !== "done" && meta.aiFields.includes(field);
 
   return (
     <form action={action} className="flex flex-col gap-3">
       <input type="hidden" name="documentId" value={documentId} />
       <label className="flex flex-col gap-1 text-sm font-medium">
-        種類
+        <span>
+          種類
+          <AiMark show={ai("kind")} />
+        </span>
         <select name="kind" value={form.kind} onChange={(e) => set({ kind: e.target.value })} className={inputClass}>
           {DOCUMENT_KINDS.map((k) => (
             <option key={k} value={k}>
@@ -60,7 +73,10 @@ export function DocumentMetaForm({ documentId, meta }: { documentId: number; met
         </select>
       </label>
       <label className="flex flex-col gap-1 text-sm font-medium">
-        日付（発行日・購入日）
+        <span>
+          日付（発行日・購入日）
+          <AiMark show={ai("issued_on")} />
+        </span>
         <input
           name="issuedOn"
           type="date"
@@ -70,7 +86,10 @@ export function DocumentMetaForm({ documentId, meta }: { documentId: number; met
         />
       </label>
       <label className="flex flex-col gap-1 text-sm font-medium">
-        取引先
+        <span>
+          取引先
+          <AiMark show={ai("counterparty")} />
+        </span>
         <input
           name="counterparty"
           value={form.counterparty}
@@ -80,7 +99,10 @@ export function DocumentMetaForm({ documentId, meta }: { documentId: number; met
         />
       </label>
       <label className="flex flex-col gap-1 text-sm font-medium">
-        金額（税込・円）
+        <span>
+          金額（税込・円）
+          <AiMark show={ai("amount")} />
+        </span>
         <input
           name="amount"
           inputMode="numeric"
@@ -90,7 +112,10 @@ export function DocumentMetaForm({ documentId, meta }: { documentId: number; met
         />
       </label>
       <label className="flex flex-col gap-1 text-sm font-medium">
-        インボイス登録番号（あれば）
+        <span>
+          インボイス登録番号（あれば）
+          <AiMark show={ai("invoice_reg_no")} />
+        </span>
         <input
           name="invoiceRegNo"
           value={form.invoiceRegNo}
@@ -122,6 +147,30 @@ export function DocumentMetaForm({ documentId, meta }: { documentId: number; met
           </button>
         )}
       </div>
+    </form>
+  );
+}
+
+// ローカルLLMにもう一度読ませる（空いている項目にだけ入る）
+export function ReadAgainButton({ documentId, status }: { documentId: number; status: { status: string; error: string | null } | null }) {
+  const [state, action, pending] = useActionState<DocState, FormData>(readDocumentAgainAction, null);
+  const waiting = status?.status === "queued" || status?.status === "claimed";
+  return (
+    <form action={action} className="flex flex-col gap-2">
+      <input type="hidden" name="documentId" value={documentId} />
+      {waiting && (
+        <p className="text-sm text-stone-600">
+          ローカルLLMが読む順番を待っています。読み終わると、空いている項目に入ります（画面を開き直すと出ます）。
+          {status?.error && <span className="block text-amber-800">{status.error}</span>}
+        </p>
+      )}
+      {status?.status === "failed" && status.error && <p className="text-sm text-amber-800">前回は読めませんでした：{status.error}</p>}
+      <Message state={state} />
+      {!waiting && (
+        <button type="submit" disabled={pending} className="h-11 self-start rounded-md border border-stone-400 px-4 text-sm disabled:opacity-60">
+          ローカルLLMでもう一度読む
+        </button>
+      )}
     </form>
   );
 }

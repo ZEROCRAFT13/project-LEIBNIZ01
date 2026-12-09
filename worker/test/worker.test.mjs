@@ -44,7 +44,7 @@ test("仕事を取り、Ollama で動かして結果を返す。モデルの ID 
   const { w, calls, logs } = fake([{ status: "job", job }]);
   assert.equal(await w.tick(), 0);
   const claim = calls.find((c) => c.url.endsWith("/claim"));
-  assert.deepEqual(claim.body, { model: config.model, digest: DIGEST, version: "0.2.0", gpu: 1 });
+  assert.deepEqual(claim.body, { model: config.model, digest: DIGEST, version: "0.3.0", gpu: 1 });
   assert.equal(claim.auth, `Bearer ${config.token}`);
   const chat = calls.find((c) => c.url.endsWith("/api/chat"));
   assert.equal(chat.url, "http://127.0.0.1:11434/api/chat");

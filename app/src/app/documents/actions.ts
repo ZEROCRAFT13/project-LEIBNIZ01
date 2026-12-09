@@ -1,6 +1,7 @@
 "use server";
 
 import { refresh } from "next/cache";
+import { enqueueReadDocument } from "@/lib/ai/gateway";
 import { requireDocuments } from "@/lib/auth/session";
 import { parseDocumentMeta } from "@/lib/document-calc";
 import {
@@ -62,6 +63,16 @@ export async function saveDocumentMetaAction(_prev: DocState, formData: FormData
   });
   if (!parsed.ok) return { ok: false, message: parsed.errors.join(" "), at: Date.now() };
   const r = await updateDocumentMeta(viewer.user.id, id, parsed.value, formData.get("done") === "1");
+  if (r.ok) refresh();
+  return { ...r, at: Date.now() };
+}
+
+/** ローカルLLMにもう一度読ませる（空いている項目にだけ入る。人が入れた値は変えない） */
+export async function readDocumentAgainAction(_prev: DocState, formData: FormData): Promise<DocState> {
+  const id = documentId(formData);
+  const viewer = await requireDocuments(`/documents/${Number.isSafeInteger(id) ? id : ""}`);
+  if (!Number.isSafeInteger(id) || id <= 0) return { ok: false, message: "その書類はありません。", at: Date.now() };
+  const r = await enqueueReadDocument(viewer.user.id, id);
   if (r.ok) refresh();
   return { ...r, at: Date.now() };
 }
