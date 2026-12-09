@@ -35,7 +35,7 @@ async function Statements({ searchParams }: { searchParams: PageProps<"/finance/
   await requireFinance("/finance/statements");
   const { account, status } = await searchParams;
   const accountId = typeof account === "string" && /^\d{1,15}$/.test(account) ? Number(account) : null;
-  const statusFilter = status === "unmatched" || status === "matched" || status === "ignored" ? status : null;
+  const statusFilter = status === "unmatched" || status === "matched" || status === "ignored" || status === "expense" ? status : null;
   const configured = freeeConfigFromEnv() !== null;
   const [connection, health, walletables, lines] = await Promise.all([
     getFreeeConnection(),
@@ -60,6 +60,11 @@ async function Statements({ searchParams }: { searchParams: PageProps<"/finance/
         <div className="flex flex-col gap-3 px-5 py-4">
           <p className="text-sm text-stone-700">
             freee が銀行・カードから取り込んだ明細を、毎日 4:41 に読みます（過去60日分を読み直します）。カードはすべて、銀行は出金だけを読みます（入金は振込人の名前が入るので読みません）。
+            銀行の出金は、仕入先の「明細に出る名前」・デビット・
+            <Link href="/settings/expenses" className="text-blue-800 underline">
+              経費のルール
+            </Link>
+            のどれかに当たるものだけを残します（振込の相手の名前は残しません）。
           </p>
           {health.lastError && (
             <p role="alert" className="rounded-md bg-red-100 px-3 py-2 text-sm text-red-900">
@@ -136,6 +141,7 @@ const STATUS_FILTERS = [
   [null, "すべて"],
   ["unmatched", "未照合"],
   ["matched", "照合済み"],
+  ["expense", "経費"],
   ["ignored", "対象外"],
 ] as const;
 
@@ -183,6 +189,15 @@ function MatchCell({ row }: { row: StatementRow }) {
         <span>{row.supplier}</span>
         <Tag tone={row.goodsStatus === "received" ? "green" : "blue"}>{label(purchaseStatusLabel, row.goodsStatus ?? "")}</Tag>
         {row.paidSource === "statement" ? <Tag tone="green">支払い済み</Tag> : <Tag tone="amber">残りの明細待ち</Tag>}
+        {open}
+      </span>
+    );
+  }
+  if (row.matchStatus === "expense") {
+    return (
+      <span className="flex items-center gap-2">
+        <Tag tone="blue">経費</Tag>
+        <span>{row.expenseCategory}</span>
         {open}
       </span>
     );

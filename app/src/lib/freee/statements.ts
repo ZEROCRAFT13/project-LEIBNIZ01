@@ -11,7 +11,8 @@ import {
   statementWindow,
   type WalletableType,
 } from "@/lib/freee/statements-calc";
-import { suppliersInDescription } from "@/lib/statement-match-calc";
+import { keepBankLine } from "@/lib/expense-calc";
+import { applyExpenseRules, loadExpenseRules } from "@/lib/expenses";
 import { autoMatchStatements, loadStatementNames } from "@/lib/statement-matching";
 import { completeTask, findOpenTask } from "@/lib/tasks";
 
@@ -33,8 +34,11 @@ export type StatementSyncSummary = {
   inserted: number;
   updated: number;
   skipped: number;
-  /** 銀行の出金のうち、仕入先の名前に合わず入れなかった数 */
+  /** 残さなかった銀行の出金（仕入先・デビット・経費のルールのどれにも当たらない）の件数と合計 */
   notSupplier: number;
+  notSupplierAmount: number;
+  /** ルールで経費の区分を付けた明細 */
+  expenses: number;
   /** 自動で照合した数 */
   matched: number;
 };
@@ -66,7 +70,7 @@ export async function syncFreeeStatements(
       ]),
     );
 
-  const summary: StatementSyncSummary = { walletables: 0, read: 0, fetched: 0, inserted: 0, updated: 0, skipped: 0, notSupplier: 0, matched: 0 };
+  const summary: StatementSyncSummary = { walletables: 0, read: 0, fetched: 0, inserted: 0, updated: 0, skipped: 0, notSupplier: 0, notSupplierAmount: 0, matched: 0, expenses: 0 };
   const access = await getFreeeAccess(config, actor, f);
   if (!access.ok) {
     await finish(false, access.error, summary);
@@ -95,6 +99,7 @@ export async function syncFreeeStatements(
     });
 
     const names = await loadStatementNames();
+    const rules = await loadExpenseRules();
     const { startDate, endDate } = statementWindow(today, LOOKBACK_DAYS);
     for (const w of rows) {
       summary.read += 1;
@@ -115,8 +120,10 @@ export async function syncFreeeStatements(
         const m = mapWalletTxns(await freeeGet(accessToken, "/api/1/wallet_txns", q, f), w.type);
         summary.fetched += m.count;
         summary.skipped += m.skipped;
-        const keep = w.type === "bank_account" ? m.lines.filter((l) => suppliersInDescription(l.description, names).length > 0) : m.lines;
+        // 銀行は、仕入先の名前・デビット・経費のルールのどれかに当たる出金だけ残す（振込の相手の名前を残さない）
+        const keep = w.type === "bank_account" ? m.lines.filter((l) => keepBankLine(l.description, names, rules)) : m.lines;
         summary.notSupplier += m.lines.length - keep.length;
+        summary.notSupplierAmount += m.lines.filter((l) => !keep.includes(l)).reduce((a, l) => a + l.amount, 0);
         await withActor(actor, async (c) => {
           for (const l of keep) {
             const r = await c.query<{ inserted: boolean }>(
@@ -133,7 +140,9 @@ export async function syncFreeeStatements(
                      matched_by   = CASE WHEN (core.statement_lines.amount, core.statement_lines.entry_side) IS DISTINCT FROM (EXCLUDED.amount, EXCLUDED.entry_side)
                                          THEN NULL ELSE core.statement_lines.matched_by END,
                      matched_at   = CASE WHEN (core.statement_lines.amount, core.statement_lines.entry_side) IS DISTINCT FROM (EXCLUDED.amount, EXCLUDED.entry_side)
-                                         THEN NULL ELSE core.statement_lines.matched_at END
+                                         THEN NULL ELSE core.statement_lines.matched_at END,
+                     expense_category_id = CASE WHEN (core.statement_lines.amount, core.statement_lines.entry_side) IS DISTINCT FROM (EXCLUDED.amount, EXCLUDED.entry_side)
+                                         THEN NULL ELSE core.statement_lines.expense_category_id END
                WHERE (core.statement_lines.txn_date, core.statement_lines.entry_side, core.statement_lines.amount, core.statement_lines.description)
                      IS DISTINCT FROM (EXCLUDED.txn_date, EXCLUDED.entry_side, EXCLUDED.amount, EXCLUDED.description)
                RETURNING (xmax = 0) AS inserted`,
@@ -152,6 +161,8 @@ export async function syncFreeeStatements(
     return { ok: false, error: message };
   }
   summary.matched = await autoMatchStatements(actor);
+  // 仕入れと結ばなかった出金に、経費のルールで区分を付ける
+  summary.expenses = await applyExpenseRules(actor);
   await finish(true, null, summary);
   return { ok: true, summary };
 }
@@ -185,8 +196,10 @@ export type StatementRow = {
   entrySide: "income" | "expense";
   amount: number;
   description: string;
-  matchStatus: "unmatched" | "matched" | "ignored";
+  matchStatus: "unmatched" | "matched" | "ignored" | "expense";
   purchaseId: number | null;
+  /** 経費の区分（経費にしたとき） */
+  expenseCategory: string | null;
   supplier: string | null;
   goodsStatus: string | null;
   paidSource: string | null;
@@ -197,9 +210,10 @@ export async function listStatementLines(walletableId: number | null, status: St
   return query<StatementRow>(
     `SELECT s.id, s.txn_date AS "txnDate", w.name AS account, w.type AS "accountType", s.entry_side AS "entrySide",
             s.amount, s.description, s.match_status AS "matchStatus", s.purchase_id AS "purchaseId",
-            su.name AS supplier, p.status AS "goodsStatus", p.paid_source AS "paidSource"
+            su.name AS supplier, p.status AS "goodsStatus", p.paid_source AS "paidSource", k.name AS "expenseCategory"
        FROM core.statement_lines s JOIN core.freee_walletables w ON w.id = s.walletable_id
        LEFT JOIN core.purchases p ON p.id = s.purchase_id
+       LEFT JOIN core.expense_categories k ON k.id = s.expense_category_id
        LEFT JOIN core.suppliers su ON su.id = p.supplier_id
       WHERE w.company_id = (SELECT company_id FROM core.freee_connections WHERE status <> 'disconnected')
         AND ($1::bigint IS NULL OR s.walletable_id = $1)

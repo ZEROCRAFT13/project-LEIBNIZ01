@@ -61,7 +61,7 @@ describe("freee から明細を読む", () => {
     const r = await syncFreeeStatements(config, { kind: "user", userId: owner }, "manual", "2026-12-08", fakeFreee, noPause);
     expect(r).toEqual({
       ok: true,
-      summary: { walletables: 3, read: 2, fetched: 3, inserted: 2, updated: 0, skipped: 0, notSupplier: 1, matched: 0 },
+      summary: { walletables: 3, read: 2, fetched: 3, inserted: 2, updated: 0, skipped: 0, notSupplier: 1, notSupplierAmount: 33000, matched: 0, expenses: 0 },
     });
     expect((await listWalletables()).map((w) => [w.name, w.enabled, w.lines])).toEqual([
       ["テスト銀行", true, 0],

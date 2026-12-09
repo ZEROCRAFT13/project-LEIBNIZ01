@@ -10,7 +10,7 @@ export function StatementNames({ supplierId, names }: { supplierId: number; name
     <div className="flex flex-col gap-3">
       <p className="text-sm text-stone-700">
         カードや口座の明細の摘要に出る名前を入れます（例：<span className="font-mono">ﾄﾞｽﾊﾟﾗ</span>、
-        <span className="font-mono">AMAZON.CO.JP</span>）。全角・半角、大文字・小文字、空白の違いは気にしなくて大丈夫です。銀行の出金は、どこかの仕入先の名前に合うものだけを ZERO-BIT に入れます。
+        <span className="font-mono">AMAZON.CO.JP</span>）。全角・半角、大文字・小文字、空白の違いは気にしなくて大丈夫です。銀行の出金は、仕入先の名前・デビット・経費のルールのどれかに合うものだけを ZERO-BIT に入れます。
       </p>
       {names.length > 0 && (
         <ul className="flex flex-wrap gap-2">

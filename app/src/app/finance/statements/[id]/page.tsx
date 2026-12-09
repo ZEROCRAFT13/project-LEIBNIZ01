@@ -2,12 +2,14 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
-import { MatchButton } from "@/components/statements/match-buttons";
+import { ExpenseForm, MatchButton } from "@/components/statements/match-buttons";
 import { Card, Loading, Tag } from "@/components/ui";
 import { requireFinance } from "@/lib/auth/session";
 import { yen, ymd, ymdHm } from "@/lib/format";
 import { label, paidSourceLabel, purchaseStatusLabel } from "@/lib/labels";
 import { getPurchase } from "@/lib/purchasing";
+import { merchantPart } from "@/lib/expense-calc";
+import { listExpenseCategories } from "@/lib/expenses";
 import { getStatementLine, statementCandidates } from "@/lib/statement-matching";
 
 export const metadata: Metadata = { title: "明細 | ZERO-BIT" };
@@ -30,9 +32,10 @@ async function Statement({ params }: { params: PageProps<"/finance/statements/[i
   await requireFinance(`/finance/statements/${encodeURIComponent(id)}`);
   const line = /^\d{1,15}$/.test(id) ? await getStatementLine(Number(id)) : null;
   if (!line) notFound();
-  const [purchase, found] = await Promise.all([
+  const [purchase, found, categories] = await Promise.all([
     line.purchaseId ? getPurchase(line.purchaseId) : Promise.resolve(null),
     statementCandidates(line),
+    listExpenseCategories(),
   ]);
 
   return (
@@ -45,6 +48,8 @@ async function Statement({ params }: { params: PageProps<"/finance/statements/[i
             <Tag tone="green">照合済み</Tag>
           ) : line.matchStatus === "ignored" ? (
             <Tag tone="gray">対象外</Tag>
+          ) : line.matchStatus === "expense" ? (
+            <Tag tone="blue">経費（{line.expenseCategory}）</Tag>
           ) : (
             <Tag tone="amber">未照合</Tag>
           )}
@@ -55,7 +60,14 @@ async function Statement({ params }: { params: PageProps<"/finance/statements/[i
         {line.matchedAt && (
           <p className="text-sm text-stone-600">
             {line.matchedBy === "system" ? "自動で" : "人が"}
-            {line.matchStatus === "ignored" ? "対象外にしました" : "照合しました"}（{ymdHm(line.matchedAt)}）
+            {line.matchStatus === "ignored"
+              ? "対象外にしました"
+              : line.matchStatus === "expense"
+                ? line.matchedBy === "system"
+                  ? "経費のルールで区分を付けました"
+                  : "経費の区分を付けました"
+                : "照合しました"}
+            （{ymdHm(line.matchedAt)}）
           </p>
         )}
       </header>
@@ -106,7 +118,7 @@ async function Statement({ params }: { params: PageProps<"/finance/statements/[i
       )}
 
       {line.matchStatus === "unmatched" && (
-        <Card title="どの仕入れの支払いか">
+        <Card title="どの仕入れの支払いか（または経費か）">
           <div className="flex flex-col gap-3 px-5 py-4">
             {line.entrySide === "income" ? (
               <p className="text-sm text-stone-700">返金・入金の明細は、仕入れの支払いとしては結びません。freee で処理するなら「対象外」にしてください。</p>
@@ -138,8 +150,20 @@ async function Statement({ params }: { params: PageProps<"/finance/statements/[i
                 ))}
               </ul>
             )}
+            {line.entrySide === "expense" && (
+              <div className="border-t border-stone-100 pt-3">
+                <p className="mb-2 text-sm text-stone-600">
+                  仕入れでない事業の支払い（月額サービス・送料・消耗品など）は、経費の区分を付けます。売上サマリーの「事業全体」に入ります。
+                </p>
+                <ExpenseForm
+                  lineId={line.id}
+                  categories={categories.filter((c) => c.active).map((c) => ({ id: c.id, name: c.name }))}
+                  suggestedPattern={merchantPart(line.description)}
+                />
+              </div>
+            )}
             <div className="border-t border-stone-100 pt-3">
-              <p className="mb-2 text-sm text-stone-600">仕入れでない明細（カードの引き落とし・家賃・月額サービス・返金など）は対象外にして、freee で処理します。</p>
+              <p className="mb-2 text-sm text-stone-600">仕入れでも経費でもない明細（口座の間の移しかえ・事業に関係ない支払い・返金など）は対象外にします。</p>
               <MatchButton lineId={line.id} op="ignore" tone="plain">
                 対象外にする
               </MatchButton>
@@ -148,11 +172,11 @@ async function Statement({ params }: { params: PageProps<"/finance/statements/[i
         </Card>
       )}
 
-      {line.matchStatus === "ignored" && (
+      {(line.matchStatus === "ignored" || line.matchStatus === "expense") && (
         <Card>
           <div className="px-5 py-4">
             <MatchButton lineId={line.id} op="unmatch" tone="plain">
-              対象外をやめて未照合に戻す
+              {line.matchStatus === "ignored" ? "対象外をやめて未照合に戻す" : "経費をやめて未照合に戻す"}
             </MatchButton>
           </div>
         </Card>
