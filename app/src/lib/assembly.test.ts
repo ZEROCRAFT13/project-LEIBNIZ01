@@ -199,7 +199,7 @@ describe("部品の出品を梱包する（ファン3個セット）", () => {
     expect(await finishAssembly(sato, kit)).toMatchObject({ ok: true, message: expect.stringContaining("梱包が完了") });
     expect(await getAssembly(kit)).toMatchObject({ status: "ready", sku: { kind: "parts" } });
     const left = await query<{ status: string; n: number }>(
-      `SELECT status, count(*)::int AS n FROM core.part_items WHERE part_model_id = $1 GROUP BY status ORDER BY status`,
+      `SELECT status, count(*)::int AS n FROM core.part_items WHERE part_model_id = $1 GROUP BY status ORDER BY status COLLATE "C"`,
       [fanModel],
     );
     expect(left).toEqual([
