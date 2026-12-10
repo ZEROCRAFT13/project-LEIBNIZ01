@@ -217,10 +217,20 @@ describe("AIゲートウェイ", () => {
       "お届け先 〒100-0000 テスト県テスト市1-2-3",
     ].join("\n");
     const otherMail = ["コジマネット", "テスト 太郎 様", "ご注文ありがとうございました。またのご利用をお待ちしております。"].join("\n");
+    // 形の変わったソフマップの発送のお知らせ（＜ご注文番号＞の書き方が変わった）
+    const shippedMail = [
+      "ソフマップ・ドットコム",
+      "テスト 太郎 様",
+      "ご注文の商品を発送しました。",
+      "ご注文番号：87654321",
+      "配送会社：佐川急便",
+      "お問い合わせ番号：3333-4444-5555",
+    ].join("\n");
     const b64 = (t: string) => Buffer.from(t, "utf8").toString("base64url");
     const mails: Record<string, unknown> = {
       "18d00000000000a1": { id: "18d00000000000a1", internalDate: "1764900000000", payload: { mimeType: "text/plain", body: { data: b64(orderMail) } } },
       "18d00000000000a2": { id: "18d00000000000a2", internalDate: "1764900000000", payload: { mimeType: "text/plain", body: { data: b64(otherMail) } } },
+      "18d00000000000a3": { id: "18d00000000000a3", internalDate: "1764900000000", payload: { mimeType: "text/plain", body: { data: b64(shippedMail) } } },
     };
     const fakeGoogle = (async (input: string | URL) => {
       const url = new URL(String(input));
@@ -233,11 +243,12 @@ describe("AIゲートウェイ", () => {
     useGmailForTest(config, fakeGoogle);
 
     const imported = await importPurchaseMails(config, { kind: "system" }, "scheduled", 3, fakeGoogle);
-    expect(imported).toMatchObject({ ok: true, summary: { errors: 2 } });
+    expect(imported).toMatchObject({ ok: true, summary: { errors: 3 } });
     const rows = (await listGmailLog()).filter((l) => l.messageId in mails);
-    expect(rows.map((r) => [r.result, r.shop, r.aiJob?.status])).toEqual([
-      ["error", "コジマネット", "queued"],
-      ["error", "コジマネット", "queued"],
+    expect(rows.map((r) => [r.messageId, r.result, r.shop, r.aiJob?.status]).sort()).toEqual([
+      ["18d00000000000a1", "error", "コジマネット", "queued"],
+      ["18d00000000000a2", "error", "コジマネット", "queued"],
+      ["18d00000000000a3", "error", "ソフマップ", "queued"], // 発送のメールとは分かったが、番号が読めなかった
     ]);
 
     // 1通目：注文確認メール
@@ -260,6 +271,7 @@ describe("AIゲートウェイ", () => {
         { description: "送料", qty: 1, unit_price: null, line_total: 1200, kind: "fee" },
         { description: "テスト 太郎 様", qty: 1, unit_price: null, line_total: 0, kind: "item" },
       ],
+      shipments: [],
     };
     // 2通目より先に、1通目を取ったか（同じ時刻に積んだので、番号の順）
     const firstJobId = (await listRecentJobs()).find((j) => j.kind === "read_order_mail" && j.subjectId === first.id)!.id;
@@ -286,14 +298,44 @@ describe("AIゲートウェイ", () => {
     // 2通目：注文・発送のメールではない（読めないままにして、見立てを残す）
     const r2 = await claimJob(worker, hello);
     if (r2.status !== "job") throw new Error(r2.status);
-    await result(r2.job.id as number, JSON.stringify({ mail_type: "other", order_no: null, ordered_on: null, payment: null, total: null, tax: null, lines: [] }));
+    const empty = { order_no: null, ordered_on: null, payment: null, total: null, tax: null, lines: [], shipments: [] };
+    await result(r2.job.id as number, JSON.stringify({ ...empty, mail_type: "other" }));
     const second = (await listGmailLog()).find((l) => l.messageId === "18d00000000000a2")!;
     expect(second).toMatchObject({ result: "error", detail: expect.stringContaining("注文・発送のメールではない") });
     expect(second.aiReadAt).not.toBeNull();
 
-    // Gmail で消されていたら、理由を残して失敗にする
-    delete mails["18d00000000000a2"];
+    // 3通目：発送のお知らせ。本文に書いてある注文番号・追跡番号だけを知らせにする（作った番号は入れない）
+    const r3 = await claimJob(worker, hello);
+    if (r3.status !== "job") throw new Error(r3.status);
+    expect((r3.job.messages as { content: string }[])[1].content).toContain("ショップ：ソフマップ");
+    await result(
+      r3.job.id as number,
+      JSON.stringify({
+        ...empty,
+        mail_type: "shipping",
+        shipments: [
+          { order_no: "87654321", carrier: "sagawa", tracking_no: "3333-4444-5555" },
+          { order_no: "87654321", carrier: "sagawa", tracking_no: "999988887777" },
+        ],
+      }),
+    );
+    const third = (await listGmailLog()).find((l) => l.messageId === "18d00000000000a3")!;
+    expect(third).toMatchObject({ result: "shipping", detail: "ソフマップ：ローカルLLMが読んだ発送の知らせ（1個口）" });
+    const events = await query<{ supplier_name: string; order_no: string; carrier: string; tracking_no: string; by_ai: boolean; status: string }>(
+      `SELECT supplier_name, order_no, carrier, tracking_no, by_ai, status FROM core.purchase_mail_events WHERE message_id = '18d00000000000a3'`,
+    );
+    expect(events).toEqual([
+      { supplier_name: "ソフマップ", order_no: "87654321", carrier: "sagawa", tracking_no: "333344445555", by_ai: true, status: "waiting" },
+    ]);
+    expect((await listRecentJobs()).find((j) => j.id === r3.job.id)!.result).toEqual({ mailType: "shipping", events: 1, dropped: 1 });
+
+    // 読んでいる間に Gmail で消されたら、番号を確かめられないので入れずにやり直し。取りに来たときにもなければ失敗にする
     expect(await enqueueReadOrderMail(owner, second.id)).toMatchObject({ ok: true });
+    const r4 = await claimJob(worker, hello);
+    if (r4.status !== "job") throw new Error(r4.status);
+    delete mails["18d00000000000a2"];
+    expect(await result(r4.job.id as number, JSON.stringify({ ...empty, mail_type: "other" }))).toEqual({ ok: true, status: "retry" });
+    expect((await listRecentJobs()).find((j) => j.id === r4.job.id)).toMatchObject({ status: "queued", error: expect.stringContaining("消された") });
     expect(await claimJob(worker, hello)).toEqual({ status: "idle" });
     expect((await listGmailLog()).find((l) => l.messageId === "18d00000000000a2")!.aiJob).toMatchObject({ status: "failed", error: expect.stringContaining("消された") });
 

@@ -16,7 +16,7 @@ import {
   WORKER_STALE_MINUTES,
   type WorkerHello,
 } from "@/lib/ai/gateway-calc";
-import { JOB_KINDS, supportedKinds, type Prompt } from "@/lib/ai/jobs";
+import { AcceptError, JOB_KINDS, supportedKinds, type Prompt } from "@/lib/ai/jobs";
 import { enqueueOrderMailJob } from "@/lib/gmail/import";
 
 // AIゲートウェイ：事務所のローカルLLMサーバー（worker）が仕事を取りに来て、結果を返す（仕様書 7章、ルール3）。
@@ -155,12 +155,18 @@ export async function submitResult(worker: Worker, r: WorkerResult): Promise<{ o
     let result: Record<string, unknown> | null = null;
     let error = r.ok ? null : r.error || "worker で失敗しました";
     if (r.ok) {
+      // 結果を入れる途中で失敗したら、入れかけたものは戻す（仕事と呼び出しの記録は残す）
+      await c.query("SAVEPOINT accept_result");
+      let reason: string | null = null;
       try {
         result = await kind.accept(c, { subjectType: job.subject_type, subjectId: job.subject_id }, JSON.parse(r.output ?? ""));
-      } catch {
+        await c.query("RELEASE SAVEPOINT accept_result");
+      } catch (e) {
+        await c.query("ROLLBACK TO SAVEPOINT accept_result");
         result = null;
+        if (e instanceof AcceptError) reason = e.message.slice(0, 300);
       }
-      if (!result) error = "出力の形が決まりと合いません";
+      if (!result) error = reason ?? "出力の形が決まりと合いません";
     }
     const call = await c.query<{ id: number }>(
       `INSERT INTO core.ai_calls (route, model, model_version, prompt_id, purpose, contains_pii, masked, status, input_sha256, latency_ms, error, worker_id, output_tokens)

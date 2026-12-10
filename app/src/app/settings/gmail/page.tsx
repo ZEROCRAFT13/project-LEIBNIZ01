@@ -157,6 +157,7 @@ async function Gmail({ searchParams }: { searchParams: PageProps<"/settings/gmai
                     仕入れ #{e.purchaseId}
                   </Link>
                 )}
+                {e.byAi && <Tag tone="gray">ローカルLLMが読んだ</Tag>}
                 {e.note && <span className="text-stone-600">{e.note}</span>}
               </li>
             ))}
