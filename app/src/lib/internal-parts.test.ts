@@ -24,6 +24,9 @@ import { createPurchase, getPurchase, receiveBulk, receiveSerial } from "@/lib/p
 import { businessMonth } from "@/lib/sales-summary-calc";
 
 const TODAY = "2026-12-10";
+/** このテストの部品だけ（ほかのテスト〔棚卸など〕の自社用の部品が混ざらないように） */
+const mine = <T extends { serialNo: string | null }>(rows: T[]): T[] => rows.filter((p) => p.serialNo?.startsWith("INT-GPU-"));
+
 let owner: number;
 let shomohin: number;
 let server: number;
@@ -72,7 +75,7 @@ describe("自社用の部品の払い出し", () => {
     expect(await issue("INT-GPU-2", { location: "棚B-3" }, "予備のGPU")).toMatchObject({ ok: true });
     expect(await issue("INT-GPU-2", { location: "棚B-3" })).toMatchObject({ ok: false, message: expect.stringContaining("在庫にありません") });
     expect((await listInternalAssets()).find((a) => a.id === server)).toMatchObject({ parts: 1, cost: 80500 });
-    expect((await listInternalParts("spare")).map((p) => [p.serialNo, p.location])).toEqual([["INT-GPU-2", "棚B-3"]]);
+    expect(mine(await listInternalParts("spare")).map((p) => [p.serialNo, p.location])).toEqual([["INT-GPU-2", "棚B-3"]]);
   });
 
   it("払い出した月の経費（区分は選んだもの）に、税抜の原価のまま入る", async () => {
@@ -98,7 +101,7 @@ describe("自社用の部品の払い出し", () => {
   });
 
   it("まちがえて払い出した部品は在庫に戻せる。戻すと経費から外れ、また払い出せる", async () => {
-    const [spare] = await listInternalParts("spare");
+    const [spare] = mine(await listInternalParts("spare"));
     expect(spare.serialNo).toBe("INT-GPU-2");
     expect(await returnInternalPart(owner, spare.id)).toMatchObject({ ok: true });
     expect(await itemStatus("INT-GPU-2")).toEqual({ status: "in_stock", asset_class: "parts_inventory" });
