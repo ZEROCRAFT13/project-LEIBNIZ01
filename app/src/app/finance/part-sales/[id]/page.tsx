@@ -129,6 +129,22 @@ async function PartSale({ params }: { params: PageProps<"/finance/part-sales/[id
       )}
 
       {sale.status === "confirmed" && (
+        <Card title="書類" aside="納品書・請求書は印刷か PDF に保存">
+          <div className="flex flex-wrap gap-2 px-5 py-4">
+            <Link href={`/finance/part-sales/${sale.id}/print?doc=delivery`} className="flex h-11 items-center rounded-md border border-stone-400 px-4">
+              納品書
+            </Link>
+            <Link href={`/finance/part-sales/${sale.id}/print?doc=invoice`} className="flex h-11 items-center rounded-md border border-stone-400 px-4">
+              請求書
+            </Link>
+            <a href={`/finance/part-sales/${sale.id}/csv`} className="flex h-11 items-center rounded-md border border-stone-400 px-4">
+              取引先に渡す CSV
+            </a>
+          </div>
+        </Card>
+      )}
+
+      {sale.status === "confirmed" && (
         <Card title="入金">
           <div className="flex flex-col gap-4 px-5 py-4">
             {sale.paidOn ? (
