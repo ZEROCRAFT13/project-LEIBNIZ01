@@ -247,6 +247,20 @@ ZERO-BIT から freee の明細を読み、仕訳を登録するための接続�
 - 合言葉をなくしたり漏れたりしたら、「止める」を押してから、別の名前で登録し直す
 - モデルを替えるときは、サーバーで新しいモデルを入れて worker を動かし、「固定とちがう」と出た worker で「このモデルに固定する」を押す。替える前に、過去の問い合わせで答えを比べる（仕様書 7章）
 
+## 手順17　Amazon 広告 API とつなぐ（本番だけ）
+
+スポンサープロダクトのキャンペーンごとの実績を3時間おきに読み、売上サマリーに広告費・ACOS・ROAS とキャンペーン別の数字を出します（仕様書 F14）。読むだけで、入札や予算は変えません。
+
+1. Amazon 広告 API の申請が通ったら、その申請に使った Login with Amazon のセキュリティプロファイル（developer.amazon.com →「Login with Amazon」）の「ウェブ設定」→「許可された返信 URL」に次を足す
+   ```
+   https://app.自社ドメイン/settings/amazon-ads/callback
+   ```
+2. 同じ画面の「クライアント ID」（`amzn1.application-oa2-client.…`）と「クライアントシークレット」を控える（チャットには貼らない）
+3. Cloud Shell で新しい `setup.sh` を**本番で**動かし直す。広告 API の Client ID・Secret を聞かれるので入れる（鍵 `ads-token-key` と3時間ごとの呼び出しも作られる）
+4. GitHub の Environment `production` の Variables に `ADS_ENABLED` = `true` を足して、本番に反映する
+5. 本番の「設定 → Amazon 広告」で「Amazon 広告につなぐ」→ 広告を出しているセラーセントラルのアカウントでログインして許可する。日本の出品者のプロファイルが2つ以上あれば選ぶ
+6. 「今すぐ読み込む」を押す（1回目はレポートを頼むだけ。数分〜数十分後にもう一度押すか、3時間ごとの読み込みを待つと、売上サマリーに出る）
+
 ## 困ったとき
 
 ### 「Error: Forbidden … does not have permission to get URL」と出る

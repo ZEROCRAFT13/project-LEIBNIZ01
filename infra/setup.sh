@@ -138,6 +138,30 @@ else
     ok "freee は飛ばしました（あとで setup.sh をもう一度動かせば聞かれます）"
   fi
 fi
+# Amazon 広告 API（本番だけ。広告の実績を読む）。Amazon の審査が通ってからの Client ID・Secret を入れる。空のまま Enter で飛ばせる
+ADS_READY=false
+if [[ "$ENV_NAME" == prod ]]; then
+  if secret_exists ads-client-id && secret_exists ads-client-secret; then
+    ok "ads-client-id・ads-client-secret（もうある。変えるときは gcloud secrets versions add）"
+    ADS_READY=true
+  else
+    read -r -p "  Amazon 広告 API の Client ID（amzn1.application-oa2-client.… まだなら空のまま Enter）： " ADS_ID
+    if [[ -n "$ADS_ID" ]]; then
+      read -r -s -p "  Amazon 広告 API の Client Secret： " ADS_SECRET; echo
+      [[ -n "$ADS_SECRET" ]] || { echo "  空のままにはできません"; exit 1; }
+      put_secret ads-client-id "$ADS_ID"; put_secret ads-client-secret "$ADS_SECRET"
+      unset ADS_SECRET
+      ok "ads-client-id・ads-client-secret"
+      ADS_READY=true
+    else
+      ok "Amazon 広告 API は飛ばしました（あとで setup.sh をもう一度動かせば聞かれます）"
+    fi
+  fi
+  if [[ "$ADS_READY" == true ]]; then
+    secret_exists ads-token-key || put_secret ads-token-key "$(openssl rand -base64 32)"
+    ok "ads-token-key（広告 API のトークンを暗号化する鍵。自動で作った）"
+  fi
+fi
 # Gmail（仕入れ用のアドレスの注文確認メールを読む）のトークンを暗号化する鍵。いつも作っておく（使うのは GMAIL_ENABLED のとき）
 secret_exists gmail-token-key || put_secret gmail-token-key "$(openssl rand -base64 32)"
 ok "gmail-token-key（Gmail のトークンを暗号化する鍵。自動で作った）"
@@ -262,6 +286,7 @@ say "権限"
 RUN_SECRETS=(database-url google-client-id google-client-secret zb-job-secret gmail-token-key)
 [[ "$ENV_NAME" == prod ]] && RUN_SECRETS+=(sp-api-client-id sp-api-client-secret sp-api-refresh-token)
 [[ "$FREEE_READY" == true ]] && RUN_SECRETS+=(freee-client-id freee-client-secret freee-token-key)
+[[ "$ADS_READY" == true ]] && RUN_SECRETS+=(ads-client-id ads-client-secret ads-token-key)
 for s in "${RUN_SECRETS[@]}"; do
   gcloud secrets add-iam-policy-binding "$s" --member="serviceAccount:$RUN_SA" --role=roles/secretmanager.secretAccessor >/dev/null
 done
@@ -374,6 +399,10 @@ if [[ "$ENV_NAME" == prod ]]; then
   make_job amazon-fba "17 * * * *" "amazon-fba"
   make_job amazon-finance "52 5 * * *" "amazon-finance"
   ok "注文：5分ごと・毎日 4:40 の照合／FBA の在庫と販売：毎時17分／入金と売上・手数料：毎日 5:52"
+  if [[ "$ADS_READY" == true ]]; then
+    make_job amazon-ads "23 */3 * * *" "amazon-ads"
+    ok "Amazon 広告の実績：3時間ごと（23分。つなぐまでは何もしない）"
+  fi
 fi
 
 cat <<DONE

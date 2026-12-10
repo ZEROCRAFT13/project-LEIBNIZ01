@@ -60,7 +60,8 @@ PostgreSQL 16 用の定義です。仕様書9章「主要データ」を表に�
 | `migrations/0051_purchase_line_internal.sql` | 仕入れの明細の「自社用」の印（用途・行き先・経費の区分）。入荷するとそのまま払い出す |
 | `migrations/0052_internal_part_reviewed.sql` | 予備のまま長く動いていない自社用の部品の見直し（「まだ予備として持つ」を押した時刻） |
 | `migrations/0053_internal_stocktake.sql` | 自社用の部品の棚卸（年1回）。読んだ記録（消さない）と、締めたときの数。同時に開けるのは1つ |
-| `tests/schema_test.sql` | 動作確認（366項目）。最後に `ALL TESTS PASSED` と出れば成功 |
+| `migrations/0054_amazon_ads.sql` | Amazon 広告 API：接続（1つだけ。トークンは暗号化して auth）、頼んだレポート、キャンペーンと日ごとの実績（読むだけ） |
+| `tests/schema_test.sql` | 動作確認（371項目）。最後に `ALL TESTS PASSED` と出れば成功 |
 
 ## 本番・検証でのマイグレーション
 
