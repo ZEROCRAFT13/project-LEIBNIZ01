@@ -40,6 +40,7 @@ async function Sku({
   return (
     <>
       <h1 className="text-2xl font-bold">
+        {sku.kind === "parts" && <span className="mr-2 rounded bg-green-100 px-2 py-0.5 text-sm font-bold text-green-900">部品の出品</span>}
         <span className="font-mono">{sku.code}</span>
       </h1>
       {created === "1" && (

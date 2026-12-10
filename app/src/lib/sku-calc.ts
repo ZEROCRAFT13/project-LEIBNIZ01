@@ -19,7 +19,8 @@ export const DEFAULT_SLOTS: { slot: string; category: PartCategory; qty: number;
   { slot: "EXTRA", category: "other", qty: 5, required: false, anyPart: true },
 ];
 
-export type SkuInput = { code: string; name: string; listPrice: number | null; active: boolean };
+export type SkuKind = "pc" | "parts";
+export type SkuInput = { code: string; name: string; listPrice: number | null; active: boolean; kind: SkuKind };
 export type Parsed<T> = { ok: true; value: T } | { ok: false; errors: string[] };
 
 const plain = (v: unknown) => (typeof v === "string" ? v.normalize("NFC").replace(/\s+/g, " ").trim() : "");
@@ -49,8 +50,10 @@ export function parseSkuInput(raw: Record<string, unknown>): Parsed<SkuInput> {
     else listPrice = Number(p);
   }
   const active = raw.active === undefined ? true : raw.active === "on" || raw.active === "1";
+  // PC（組み立てる）か、部品の出品（部品を単体・セットで売る）か。作ったあとは変えない
+  const kind: SkuKind = raw.kind === "parts" ? "parts" : "pc";
   if (errors.length > 0) return { ok: false, errors };
-  return { ok: true, value: { code, name, listPrice, active } };
+  return { ok: true, value: { code, name, listPrice, active, kind } };
 }
 
 export type SlotInput = { slot: string; category: PartCategory; qty: number; required: boolean; anyPart: boolean };

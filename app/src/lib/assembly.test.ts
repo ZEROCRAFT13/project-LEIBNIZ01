@@ -10,7 +10,8 @@ import {
   undoLast,
 } from "@/lib/assembly";
 import { normalizeCode } from "@/lib/codes";
-import { getPool, query } from "@/lib/db";
+import { getPool, query, withActor } from "@/lib/db";
+import { createSku } from "@/lib/skus";
 
 let sato: number;
 let mgmtNo: string;
@@ -169,5 +170,48 @@ describe("管理番号のシールを読んだとき", () => {
     expect(await getAssembly("ZB-9999-9999")).toBeNull();
     const r = await scanPart(sato, "ZB-9999-9999", "602-V520-0901");
     expect(r.message).toContain("という個体はありません");
+  });
+});
+
+describe("部品の出品を梱包する（ファン3個セット）", () => {
+  it("部品の出品は枠なしで作り、枠の部品を読んで梱包を完了すると、検品なしで出荷待ちになる。部品は在庫から引かれる", async () => {
+    const [owner] = await query<{ id: number }>("SELECT id FROM core.users WHERE email = 'owner@zerobit.example'");
+    const created = await createSku(owner.id, { code: "ZB-PK-FAN3", name: "テスト ファン3個セット", listPrice: 3000, active: true, kind: "parts" }, null);
+    if (!created.ok) throw new Error(created.message);
+    const fanModel = await withActor({ kind: "system" }, async (c) => {
+      const m = (
+        await c.query<{ id: number }>(
+          `INSERT INTO core.part_models (category, maker, model_no, name, jan_code, serial_required) VALUES ('fan', 'TEST', 'PK-FAN-120', '梱包テストファン', '4900000000888', false) RETURNING id`,
+        )
+      ).rows[0].id;
+      await c.query(`INSERT INTO core.part_items (part_model_id, cost_excl_tax) SELECT $1, 500 FROM generate_series(1, 4)`, [m]);
+      const slot = (
+        await c.query<{ id: number }>(`INSERT INTO core.sku_slots (sku_id, slot, category, qty, sort_order) VALUES ($1, 'FAN', 'fan', 3, 1) RETURNING id`, [created.id])
+      ).rows[0].id;
+      await c.query(`INSERT INTO core.sku_slot_options (slot_id, part_model_id) VALUES ($1, $2)`, [slot, m]);
+      return m;
+    });
+    expect((await query<{ n: number }>(`SELECT count(*)::int AS n FROM core.sku_slots WHERE sku_id = $1`, [created.id]))[0].n).toBe(1);
+
+    const kit = await startUnit(sato, created.id);
+    expect((await listInProgress()).find((u) => u.mgmtNo === kit)).toMatchObject({ kind: "parts", total: 3 });
+    for (let i = 0; i < 3; i++) expect(await scanPart(sato, kit, "4900000000888")).toMatchObject({ kind: "installed", slot: "FAN" });
+    expect(await finishAssembly(sato, kit)).toMatchObject({ ok: true, message: expect.stringContaining("梱包が完了") });
+    expect(await getAssembly(kit)).toMatchObject({ status: "ready", sku: { kind: "parts" } });
+    const left = await query<{ status: string; n: number }>(
+      `SELECT status, count(*)::int AS n FROM core.part_items WHERE part_model_id = $1 GROUP BY status ORDER BY status`,
+      [fanModel],
+    );
+    expect(left).toEqual([
+      { status: "in_stock", n: 1 },
+      { status: "installed", n: 3 },
+    ]);
+    // 個体のある機種は、PC に切り替えられない
+    await expect(withActor({ kind: "system" }, (c) => c.query(`UPDATE core.skus SET kind = 'pc' WHERE id = $1`, [created.id]))).rejects.toThrow(
+      "個体のある機種は",
+    );
+    // PC の機種を写して部品の出品は作れない
+    const [pc] = await query<{ id: number }>("SELECT id FROM core.skus WHERE code = 'ZB-G5070-R7'");
+    expect(await createSku(owner.id, { code: "ZB-PK-BAD", name: "x", listPrice: null, active: true, kind: "parts" }, pc.id)).toMatchObject({ ok: false });
   });
 });

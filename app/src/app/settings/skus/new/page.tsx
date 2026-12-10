@@ -28,7 +28,7 @@ async function Form() {
   return (
     <Card>
       <div className="p-5">
-        <NewSkuForm skus={skus.map(({ id, code, name }) => ({ id, code, name }))} />
+        <NewSkuForm skus={skus.map(({ id, code, name, kind }) => ({ id, code, name, kind }))} />
       </div>
     </Card>
   );
