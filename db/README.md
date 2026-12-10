@@ -59,7 +59,8 @@ PostgreSQL 16 用の定義です。仕様書9章「主要データ」を表に�
 | `migrations/0050_company_profile.sql` | 自社の情報（納品書・請求書に載せる名前・住所・インボイスの登録番号・振込先・支払期限）。1行だけ。変えた記録は監査ログに残る |
 | `migrations/0051_purchase_line_internal.sql` | 仕入れの明細の「自社用」の印（用途・行き先・経費の区分）。入荷するとそのまま払い出す |
 | `migrations/0052_internal_part_reviewed.sql` | 予備のまま長く動いていない自社用の部品の見直し（「まだ予備として持つ」を押した時刻） |
-| `tests/schema_test.sql` | 動作確認（363項目）。最後に `ALL TESTS PASSED` と出れば成功 |
+| `migrations/0053_internal_stocktake.sql` | 自社用の部品の棚卸（年1回）。読んだ記録（消さない）と、締めたときの数。同時に開けるのは1つ |
+| `tests/schema_test.sql` | 動作確認（366項目）。最後に `ALL TESTS PASSED` と出れば成功 |
 
 ## 本番・検証でのマイグレーション
 

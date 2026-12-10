@@ -13,7 +13,12 @@ export const metadata: Metadata = { title: "自社用の部品と機器 | ZERO-B
 export default function InternalPage() {
   return (
     <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-5 px-4 py-8 sm:px-6">
-      <h1 className="text-2xl font-bold">自社用の部品と機器</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold">自社用の部品と機器</h1>
+        <Link href="/internal/stocktake" className="flex h-11 items-center rounded-md border border-stone-400 px-4">
+          棚卸（年1回）
+        </Link>
+      </div>
       <Suspense fallback={<Loading />}>
         <Internal />
       </Suspense>
