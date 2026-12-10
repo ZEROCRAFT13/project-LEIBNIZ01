@@ -72,6 +72,15 @@ async function SettingsMenu() {
       </li>
       <li>
         <Link
+          href="/settings/company"
+          className="flex flex-col gap-1 rounded-lg border border-stone-300 bg-white p-5 hover:border-blue-700"
+        >
+          <span className="font-bold">自社の情報</span>
+          <span className="text-sm text-stone-600">納品書・請求書に載せる名前・住所・インボイスの登録番号・振込先</span>
+        </Link>
+      </li>
+      <li>
+        <Link
           href="/settings/expenses"
           className="flex flex-col gap-1 rounded-lg border border-stone-300 bg-white p-5 hover:border-blue-700"
         >

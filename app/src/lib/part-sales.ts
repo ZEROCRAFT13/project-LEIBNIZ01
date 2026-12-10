@@ -294,3 +294,40 @@ export async function partSaleMonths(months: string[]): Promise<PartSaleMonth[]>
     [months],
   );
 }
+
+export type PartSaleDocument = {
+  id: number;
+  partner: string;
+  soldOn: string;
+  /** 請求日（確定した日） */
+  confirmedOn: string;
+  fee: number;
+  subtotal: number;
+  tax: number;
+  total: number;
+  memo: string;
+  items: { name: string; modelNo: string; janCode: string | null; serialNo: string | null; price: number }[];
+};
+
+/** 納品書・請求書・CSV に使う、確定した販売（取り消した販売・戻した部品は出さない） */
+export async function getPartSaleDocument(id: number): Promise<PartSaleDocument | null> {
+  if (!Number.isSafeInteger(id) || id <= 0) return null;
+  const [s] = await query<Omit<PartSaleDocument, "items">>(
+    `SELECT s.id, p.name AS partner, s.sold_on::text AS "soldOn", (s.confirmed_at AT TIME ZONE 'Asia/Tokyo')::date::text AS "confirmedOn",
+            s.fee_amount AS fee, s.subtotal, s.tax, s.total, s.memo
+       FROM core.part_sales s JOIN core.suppliers p ON p.id = s.partner_id
+      WHERE s.id = $1 AND s.status = 'confirmed'`,
+    [id],
+  );
+  if (!s) return null;
+  const items = await query<PartSaleDocument["items"][number]>(
+    `SELECT pm.name, pm.model_no AS "modelNo", pm.jan_code AS "janCode", i.serial_no AS "serialNo", si.price
+       FROM core.part_sale_items si
+       JOIN core.part_items i ON i.id = si.part_item_id
+       JOIN core.part_models pm ON pm.id = i.part_model_id
+      WHERE si.sale_id = $1 AND si.returned_at IS NULL
+      ORDER BY pm.category, pm.name, si.price, si.id`,
+    [id],
+  );
+  return { ...s, items };
+}

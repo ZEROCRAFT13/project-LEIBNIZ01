@@ -1,5 +1,7 @@
 // 部品の販売（テスト用 DB。部品・取引先はダミー）
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { getCompanyProfile, saveCompanyProfile } from "@/lib/company";
+import { saleDocLines } from "@/lib/company-calc";
 import { getPool, query, withActor } from "@/lib/db";
 import {
   addSaleItemByCode,
@@ -9,6 +11,7 @@ import {
   createPartSale,
   discardDraftSale,
   getPartSale,
+  getPartSaleDocument,
   listPartners,
   partSaleMonths,
   removeSaleItem,
@@ -100,6 +103,28 @@ describe("部品の販売", () => {
     expect(await removeSaleItem(owner, sale, d.items[0].id)).toMatchObject({ ok: false });
     expect(await setPartSalePaid(owner, sale, "2026-12-10", TODAY)).toMatchObject({ ok: true });
     expect(await cancelPartSale(owner, sale)).toMatchObject({ ok: false, message: expect.stringContaining("入金") });
+  });
+
+  it("書類（納品書・請求書・CSV）には、確定した値段と合計をそのまま使う。明細のまとめの合計は小計と同じ", async () => {
+    const doc = (await getPartSaleDocument(sale))!;
+    expect(doc).toMatchObject({ partner: "ダミー別ブランド株式会社", subtotal: 51357, tax: 5135, fee: 440, total: 56932 });
+    expect(doc.items.map((i) => [i.modelNo, i.serialNo, i.price, i.janCode])).toEqual([
+      ["SALE-FAN", null, 1012, "4900000000017"],
+      ["SALE-GPU", "SALE-GPU-001", 50345, null],
+    ]);
+    expect(saleDocLines(doc.items).reduce((t, l) => t + l.amount, 0)).toBe(doc.subtotal);
+    // 下書きは書類にしない
+    const draft = await createPartSale(owner, { partnerId: partner, soldOn: TODAY, fee: "0", memo: "" }, TODAY);
+    if (!draft.ok) throw new Error(draft.message);
+    expect(await getPartSaleDocument(draft.id)).toBeNull();
+    await discardDraftSale(owner, draft.id);
+  });
+
+  it("自社の情報は1つだけ。保存し直すと上書きされ、空にした項目は消える（変えた記録はデータベースのテストで確かめる）", async () => {
+    expect(await saveCompanyProfile(owner, { name: "" })).toMatchObject({ ok: false });
+    expect(await saveCompanyProfile(owner, { name: "テスト商会", postalCode: "1000001", invoiceRegNo: "T1234567890123" })).toMatchObject({ ok: true });
+    expect(await saveCompanyProfile(owner, { name: "テスト商会", paymentTermsDays: "45", bankAccount: "テスト銀行 本店 普通 0000000" })).toMatchObject({ ok: true });
+    expect(await getCompanyProfile()).toMatchObject({ name: "テスト商会", postalCode: null, invoiceRegNo: null, paymentTermsDays: 45, bankAccount: "テスト銀行 本店 普通 0000000" });
   });
 
   it("入金の記録を外せば取り消せて、部品は在庫に戻る。戻した部品はまた売れる", async () => {
