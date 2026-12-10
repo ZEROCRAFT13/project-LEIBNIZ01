@@ -10,6 +10,7 @@ import {
   moveInternalPart,
   retireInternalAsset,
   returnInternalPart,
+  reviewInternalPart,
   setInternalPartCondition,
 } from "@/lib/internal-parts";
 
@@ -48,7 +49,9 @@ export async function internalAction(_prev: InternalState, formData: FormData): 
                 ? await disposeInternalPart(uid, id, { kind: formData.get("kind"), reason: formData.get("reason"), disposedOn: formData.get("disposedOn") }, todayJst())
                 : op === "return"
                   ? await returnInternalPart(uid, id)
-                  : { ok: false as const, message: "操作がわかりません。" };
+                  : op === "review"
+                    ? await reviewInternalPart(uid, id)
+                    : { ok: false as const, message: "操作がわかりません。" };
   if (r.ok) refresh();
   return { ...r, at: Date.now() };
 }

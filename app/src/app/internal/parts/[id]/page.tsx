@@ -6,7 +6,7 @@ import { DisposeForm, InternalButton, MoveForm } from "@/components/internal/int
 import { Card, Loading, Tag } from "@/components/ui";
 import { requireManager } from "@/lib/auth/session";
 import { todayJst, yen, ymd, ymdHm } from "@/lib/format";
-import { getInternalPart, listInternalAssets } from "@/lib/internal-parts";
+import { SPARE_STALE_DAYS, getInternalPart, listInternalAssets } from "@/lib/internal-parts";
 
 export const metadata: Metadata = { title: "自社用の部品 | ZERO-BIT" };
 
@@ -81,6 +81,16 @@ async function Part({ params }: { params: PageProps<"/internal/parts/[id]">["par
           </Card>
           <Card title="状態">
             <div className="flex flex-col gap-4 px-5 py-4">
+              {part.assetId === null && (
+                <div className="flex flex-col gap-2 border-b border-stone-100 pb-4">
+                  <p className="text-sm text-stone-600">
+                    予備のまま {part.idleDays}日動いていません（{SPARE_STALE_DAYS}日たつと ToDo で知らせます）。まだ持っておくなら押してください。
+                  </p>
+                  <InternalButton id={part.id} op="review">
+                    まだ予備として持つ
+                  </InternalButton>
+                </div>
+              )}
               <InternalButton id={part.id} op={part.condition === "broken" ? "ok" : "broken"}>
                 {part.condition === "broken" ? "使える状態に戻す" : "故障にする"}
               </InternalButton>
