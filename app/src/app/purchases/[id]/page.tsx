@@ -5,6 +5,7 @@ import { Suspense } from "react";
 import { ReceiveLine } from "@/components/purchases/receive-line";
 import { AddCostForm, CostButton, DutyForm } from "@/components/imports/import-forms";
 import { CloseLine } from "@/components/purchases/close-line";
+import { LineInternal } from "@/components/purchases/line-internal";
 import { ShipmentPanel } from "@/components/purchases/shipment-panel";
 import { StatusPanel } from "@/components/purchases/status-panel";
 import { UploadBox } from "@/components/documents/upload-box";
@@ -17,6 +18,8 @@ import { basisLabel } from "@/lib/import-calc";
 import { getImportPlan, type ImportPlan } from "@/lib/imports";
 import { perUnitAlloc } from "@/lib/purchase-calc";
 import { getPurchase, type PurchaseLineView } from "@/lib/purchasing";
+import { listExpenseCategories } from "@/lib/expenses";
+import { lineInternalMarks, listInternalAssets, type LineInternalMark } from "@/lib/internal-parts";
 
 export const metadata: Metadata = { title: "入荷 | ZERO-BIT" };
 
@@ -46,7 +49,18 @@ async function Purchase({
   if (!purchase) notFound();
 
   const open = purchase.status !== "cancelled";
-  const [documents, importPlan] = await Promise.all([documentsForPurchase(purchase.id), purchase.kind === "import" ? getImportPlan(purchase.id) : null]);
+  const [documents, importPlan, marks, assets, categories] = await Promise.all([
+    documentsForPurchase(purchase.id),
+    purchase.kind === "import" ? getImportPlan(purchase.id) : null,
+    lineInternalMarks(purchase.lines.map((l) => l.id)),
+    listInternalAssets(),
+    listExpenseCategories(),
+  ]);
+  const internalOptions = {
+    assets: assets.filter((a) => !a.retired).map((a) => ({ id: a.id, name: a.name })),
+    categories: categories.filter((c) => c.active).map((c) => ({ id: c.id, name: c.name })),
+    defaultCategory: categories.find((c) => c.active && c.name === "消耗品費")?.id ?? null,
+  };
   const arrivedShipment = purchase.shipments.find((s) => String(s.id) === arrived);
   const firstOpen = purchase.lines.find((l) => l.model && l.items.length < l.qty - l.closedQty && l.model.serialRequired);
 
@@ -125,6 +139,8 @@ async function Purchase({
         .map((line) => (
         <LineCard
           key={line.id}
+          internal={marks.get(line.id) ?? null}
+          internalOptions={internalOptions}
           purchaseId={purchase.id}
           line={line}
           open={open}
@@ -159,11 +175,15 @@ function LineCard({
   line,
   open,
   autoFocus,
+  internal,
+  internalOptions,
 }: {
   purchaseId: number;
   line: PurchaseLineView;
   open: boolean;
   autoFocus: boolean;
+  internal: LineInternalMark | null;
+  internalOptions: { assets: { id: number; name: string }[]; categories: { id: number; name: string }[]; defaultCategory: number | null };
 }) {
   const subtotal = line.qty * line.unitPrice;
   if (!line.model) {
@@ -205,6 +225,13 @@ function LineCard({
           {line.model.keepBox && <Tag tone="blue">元箱を保管</Tag>}
           {!line.model.serialRequired && <Tag>シリアルなし</Tag>}
         </p>
+        <LineInternal
+          purchaseId={purchaseId}
+          lineId={line.id}
+          mark={internal}
+          canChange={open && !done}
+          {...internalOptions}
+        />
         {open ? (
           <ReceiveLine
             purchaseId={purchaseId}

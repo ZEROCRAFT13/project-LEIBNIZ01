@@ -117,6 +117,92 @@ export async function issueInternalPart(
   });
 }
 
+// ---------- 仕入れの明細の「自社用」の印（入荷と同時に払い出す） ----------
+
+/** 仕入れの明細に「自社用」の印を付ける（付け直しもできる）。入荷した分はそのとき払い出す */
+export async function markLineInternal(
+  actorId: number,
+  lineId: number,
+  input: { purpose: unknown; assetId: unknown; location: unknown; categoryId: unknown },
+): Promise<Result> {
+  const purpose = text(input.purpose, 200);
+  if (purpose.length < 1 || purpose.length > 200) return { ok: false, message: "用途を入れてください（200文字まで）。" };
+  const dest = parseDestination(input);
+  if (!dest.ok) return dest;
+  const categoryId = Number(input.categoryId);
+  return withActor({ kind: "user", userId: actorId }, async (c) => {
+    const line = await c.query<{ part_model_id: number | null; status: string }>(
+      `SELECT l.part_model_id, p.status FROM core.purchase_lines l JOIN core.purchases p ON p.id = l.purchase_id WHERE l.id = $1`,
+      [lineId],
+    );
+    if (!line.rows[0] || line.rows[0].part_model_id === null) return { ok: false, message: "部品の明細にだけ印を付けられます。" };
+    if (line.rows[0].status === "cancelled") return { ok: false, message: "取り消した仕入れです。" };
+    const cat = await c.query(`SELECT 1 FROM core.expense_categories WHERE id = $1 AND active`, [categoryId]);
+    if (cat.rowCount !== 1) return { ok: false, message: "経費の区分を選んでください。" };
+    if (dest.assetId !== null && !(await activeAsset(c, dest.assetId))) return { ok: false, message: "その機器はありません（引退した機器には付けられません）。" };
+    await c.query(
+      `INSERT INTO core.purchase_line_internal (purchase_line_id, purpose, expense_category_id, asset_id, location, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (purchase_line_id) DO UPDATE SET purpose = $2, expense_category_id = $3, asset_id = $4, location = $5`,
+      [lineId, purpose, categoryId, dest.assetId, dest.location, actorId],
+    );
+    return { ok: true, message: "自社用の印を付けました。入荷すると、そのまま払い出します。" };
+  });
+}
+
+/** 「自社用」の印を外す（これから入荷する分は、ふつうの在庫になる） */
+export async function unmarkLineInternal(actorId: number, lineId: number): Promise<Result> {
+  return withActor({ kind: "user", userId: actorId }, async (c) => {
+    const r = await c.query(`DELETE FROM core.purchase_line_internal WHERE purchase_line_id = $1`, [lineId]);
+    if (r.rowCount !== 1) return { ok: false, message: "印は付いていません。" };
+    return { ok: true, message: "自社用の印を外しました（これから入荷する分は在庫になります）。" };
+  });
+}
+
+/**
+ * 入荷した部品が「自社用」の明細のものなら、そのまま払い出す（入荷と同じトランザクションの中で）。
+ * 払い出したら、画面に出す文を返す。原価が確定していない輸入の部品・引退した機器は払い出さず、理由を返す
+ */
+export async function issueReceivedIfInternal(c: PoolClient, actorId: number, lineId: number, itemIds: number[], today: string): Promise<string | null> {
+  const mark = (
+    await c.query<{ purpose: string; expense_category_id: number; asset_id: number | null; location: string | null }>(
+      `SELECT purpose, expense_category_id, asset_id, location FROM core.purchase_line_internal WHERE purchase_line_id = $1`,
+      [lineId],
+    )
+  ).rows[0];
+  if (!mark || itemIds.length === 0) return null;
+  if (mark.asset_id !== null && !(await activeAsset(c, mark.asset_id))) {
+    return "自社用の印の機器が引退しているので、在庫に置きました。自社用の画面から払い出してください。";
+  }
+  if (await isProvisionalCost(c, itemIds[0])) {
+    return "自社用ですが、輸入の原価がまだ確定していないので在庫に置きました。原価を確定してから自社用の画面で払い出してください。";
+  }
+  for (const id of itemIds) {
+    await c.query(
+      `INSERT INTO core.internal_parts (part_item_id, issued_on, cost, purpose, expense_category_id, asset_id, location, created_by)
+       SELECT id, $2, cost_excl_tax + alloc_cost, $3, $4, $5, $6, $7 FROM core.part_items WHERE id = $1`,
+      [id, today, mark.purpose, mark.expense_category_id, mark.asset_id, mark.location, actorId],
+    );
+  }
+  return `自社用なので、そのまま払い出しました（${mark.purpose}）。`;
+}
+
+export type LineInternalMark = { purpose: string; category: string; asset: string | null; location: string | null };
+
+/** 仕入れの明細ごとの「自社用」の印 */
+export async function lineInternalMarks(lineIds: number[]): Promise<Map<number, LineInternalMark>> {
+  if (lineIds.length === 0) return new Map();
+  const rows = await query<LineInternalMark & { lineId: number }>(
+    `SELECT m.purchase_line_id AS "lineId", m.purpose, k.name AS category, a.name AS asset, m.location
+       FROM core.purchase_line_internal m
+       JOIN core.expense_categories k ON k.id = m.expense_category_id
+       LEFT JOIN core.internal_assets a ON a.id = m.asset_id
+      WHERE m.purchase_line_id = ANY($1::bigint[])`,
+    [lineIds],
+  );
+  return new Map(rows.map(({ lineId, ...m }) => [lineId, m]));
+}
+
 export type InternalPartRow = {
   id: number;
   name: string;
