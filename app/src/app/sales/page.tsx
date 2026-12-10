@@ -135,8 +135,12 @@ async function Summary({ searchParams }: { searchParams: PageProps<"/sales">["se
       ) : (
         <>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
-            <Tile label="出荷台数" value={`${cur.units}台`}>
-              <Change now={cur.units} prev={prev?.hasData ? prev.units : undefined} />
+            <Tile
+              label="PC の出荷台数"
+              value={`${cur.byKind.pc.units}台`}
+              sub={`平均 ${cur.byKind.pc.avgPrice === null ? "—" : money(cur.byKind.pc.avgPrice)}${cur.byKind.parts.units > 0 ? `・部品の出品 ${cur.byKind.parts.units}個` : ""}`}
+            >
+              <Change now={cur.byKind.pc.units} prev={prev?.hasData ? prev.byKind.pc.units : undefined} />
             </Tile>
             <Tile label="売上（税抜）" value={money(cur.revenue)}>
               <Change now={cur.revenue} prev={prev?.hasData ? prev.revenue : undefined} />
@@ -158,6 +162,8 @@ async function Summary({ searchParams }: { searchParams: PageProps<"/sales">["se
               <Change now={biz.businessProfit} prev={prevActive ? prevBiz.businessProfit : undefined} />
             </Tile>
           </div>
+
+          <KindTable s={cur} />
 
           {cur.missingUnits > 0 && (
             <p role="alert" className="rounded-md bg-amber-100 px-3 py-2 text-sm text-amber-950">
@@ -248,11 +254,12 @@ async function Summary({ searchParams }: { searchParams: PageProps<"/sales">["se
 
       <Card title="月ごとの数字" aside="新しい順">
         <div className="overflow-x-auto px-5 py-4">
-          <table className="w-full min-w-[64rem] text-sm tabular-nums">
+          <table className="w-full min-w-[70rem] text-sm tabular-nums">
             <thead>
               <tr className="border-b border-stone-300 text-left text-stone-600">
                 <th className="py-1 pr-3 font-medium">月</th>
-                <th className="py-1 pr-3 text-right font-medium">台数</th>
+                <th className="py-1 pr-3 text-right font-medium">PC の台数</th>
+                <th className="py-1 pr-3 text-right font-medium">PC の平均単価</th>
                 <th className="py-1 pr-3 text-right font-medium">売上</th>
                 <th className="py-1 pr-3 text-right font-medium">粗利</th>
                 <th className="py-1 pr-3 text-right font-medium">粗利率</th>
@@ -276,7 +283,11 @@ async function Summary({ searchParams }: { searchParams: PageProps<"/sales">["se
                   </td>
                   {active(k) ? (
                     <>
-                      <td className="py-2 pr-3 text-right">{s.units}台</td>
+                      <td className="py-2 pr-3 text-right">
+                        {s.byKind.pc.units}台
+                        {s.byKind.parts.units > 0 && <span className="block text-xs text-stone-600">部品 {s.byKind.parts.units}個</span>}
+                      </td>
+                      <td className="py-2 pr-3 text-right">{s.byKind.pc.avgPrice === null ? "—" : money(s.byKind.pc.avgPrice)}</td>
                       <td className="py-2 pr-3 text-right">{money(s.revenue)}</td>
                       <td className="py-2 pr-3 text-right">
                         {money(s.gross)}
@@ -292,7 +303,7 @@ async function Summary({ searchParams }: { searchParams: PageProps<"/sales">["se
                       </td>
                     </>
                   ) : (
-                    <td colSpan={9} className="py-2 text-stone-500">
+                    <td colSpan={10} className="py-2 text-stone-500">
                       取引・経費なし
                     </td>
                   )}
@@ -381,6 +392,54 @@ async function AdsSection({ month, gross, revenue }: { month: string; gross: num
         )}
         <p className="text-xs text-stone-600">
           広告費・売上は広告 API の実績（日ごと、Amazon の表示のまま。売上は税込）。ACOS ＝ 広告費 ÷ 広告経由の売上、ROAS ＝ 広告経由の売上 ÷ 広告費。損益分岐の ACOS は、この月の粗利（広告費の前・税抜）÷ 税込の売上（原価を出せた機種）です。入札・予算の変更案は、あとで足します。
+        </p>
+      </div>
+    </Card>
+  );
+}
+
+/** PC・部品の出品・機種に登録していない出品ごとの台数・売上・平均単価・粗利（広告費の前） */
+function KindTable({ s }: { s: MonthSummary }) {
+  const rows = [
+    { key: "pc", label: "PC", unit: "台", v: s.byKind.pc },
+    { key: "parts", label: "部品の出品", unit: "個", v: s.byKind.parts },
+    { key: "unregistered", label: "機種に登録していない出品", unit: "個", v: s.byKind.unregistered },
+  ].filter((r) => r.key === "pc" || r.v.units > 0 || r.v.revenue !== 0);
+  return (
+    <Card title="PC と部品の出品" aside="広告費の前・税抜">
+      <div className="overflow-x-auto px-5 py-4">
+        <table className="w-full min-w-[40rem] text-sm tabular-nums">
+          <thead>
+            <tr className="border-b border-stone-300 text-left text-stone-600">
+              <th className="py-1 pr-3 font-medium">種類</th>
+              <th className="py-1 pr-3 text-right font-medium">台数・個数</th>
+              <th className="py-1 pr-3 text-right font-medium">売上</th>
+              <th className="py-1 pr-3 text-right font-medium">平均単価</th>
+              <th className="py-1 pr-3 text-right font-medium">粗利</th>
+              <th className="py-1 text-right font-medium">粗利率</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.key} className="border-b border-stone-100 last:border-0">
+                <td className="py-2 pr-3">{r.label}</td>
+                <td className="py-2 pr-3 text-right">
+                  {r.v.units}
+                  {r.unit}
+                </td>
+                <td className="py-2 pr-3 text-right">{money(r.v.revenue)}</td>
+                <td className="py-2 pr-3 text-right">{r.v.avgPrice === null ? "—" : money(r.v.avgPrice)}</td>
+                <td className="py-2 pr-3 text-right">
+                  {money(r.v.gross)}
+                  {r.v.missingUnits > 0 && <span className="text-xs text-amber-800">（{r.v.missingUnits}{r.unit}は原価なし）</span>}
+                </td>
+                <td className="py-2 text-right">{r.v.marginPct === null ? "—" : `${r.v.marginPct}%`}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p className="mt-2 text-xs text-stone-600">
+          平均単価 ＝ 売上 ÷ 台数（個数）。部品の出品はセットも1個と数えます。広告費は機種に割り振らないので、ここでは引いていません（貢献利益は上のとおり）。
         </p>
       </div>
     </Card>

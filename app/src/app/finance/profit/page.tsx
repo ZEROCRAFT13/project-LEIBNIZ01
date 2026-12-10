@@ -101,6 +101,7 @@ async function Profit({ searchParams }: { searchParams: PageProps<"/finance/prof
                     <tr key={r.skuId ?? r.code} className="border-b border-stone-100 align-top last:border-0">
                       <td className="py-2 pr-3">
                         <span className="font-mono">{r.code}</span>
+                        {r.kind === "parts" && <span className="ml-2 rounded bg-green-100 px-1.5 text-xs text-green-900">部品の出品</span>}
                         <div className="text-xs text-stone-500">{r.name}</div>
                       </td>
                       <td className="py-2 pr-3 text-right">{r.row.units}台</td>

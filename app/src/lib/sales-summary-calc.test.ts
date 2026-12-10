@@ -37,6 +37,7 @@ describe("月の売上サマリー", () => {
       contribution: 32100,
       marginPct: 22.4, // 65,000 ÷ 290,000
       tacosPct: 6.1, // 25,000 ÷ 410,000
+      byKind: expect.any(Object),
       hasData: true,
     });
     // 内訳が合う：売上 − 原価のない機種の売上 − 手数料 − 原価 = 粗利
@@ -49,6 +50,37 @@ describe("月の売上サマリー", () => {
     const uTotal = Object.values(u).reduce((a, b) => a + b, 0);
     expect(s.contribution).toBe(rowA.row.gross + uTotal);
     expect(s.revenue).toBe(289000);
+  });
+
+  it("PC と部品の出品と、機種に登録していない出品を分ける。PC の平均単価に部品が混ざらない", () => {
+    // 部品の出品：ファン3個セット 10個、売上 30,000、手数料 −4,500、原価 15,000 → 粗利 10,500
+    const kit = {
+      kind: "parts" as const,
+      sums: sums({ sales: 30000, amazonFees: -4500 }),
+      row: { units: 10, revenue: 30000, fees: -4500, cost: 15000, gross: 10500 },
+    };
+    const s = summarizeMonth({
+      month: "2026-11",
+      rows: [{ ...rowA, kind: "pc" }, { ...rowB, kind: "pc" }, kit, { ...rowB, kind: null }],
+      unallocated: sums({}),
+    });
+    expect(s.byKind.pc).toEqual({
+      units: 3,
+      revenue: 410000,
+      avgPrice: 136667, // 410,000 ÷ 3
+      gross: 65000, // 290,000 − 25,000（広告費を除く手数料）− 200,000
+      marginPct: 22.4,
+      missingUnits: 1,
+      missingRevenue: 120000,
+    });
+    expect(s.byKind.parts).toEqual({ units: 10, revenue: 30000, avgPrice: 3000, gross: 10500, marginPct: 35, missingUnits: 0, missingRevenue: 0 });
+    expect(s.byKind.unregistered).toMatchObject({ units: 1, revenue: 120000, missingUnits: 1 });
+    // 全体の台数・売上・粗利は、種類ごとの合計と同じ
+    expect(s.units).toBe(s.byKind.pc.units + s.byKind.parts.units + s.byKind.unregistered.units);
+    expect(s.revenue).toBe(s.byKind.pc.revenue + s.byKind.parts.revenue + s.byKind.unregistered.revenue);
+    expect(s.gross).toBe(s.byKind.pc.gross + s.byKind.parts.gross + s.byKind.unregistered.gross);
+    // 混ぜた平均単価（同じ月の全部）は、PC だけの平均よりずっと低い
+    expect(Math.round(s.revenue / s.units)).toBeLessThan(s.byKind.pc.avgPrice! / 2);
   });
 
   it("取引のない月は hasData = false、率は出さない", () => {

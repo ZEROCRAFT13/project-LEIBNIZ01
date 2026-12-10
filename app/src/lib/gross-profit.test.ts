@@ -153,12 +153,13 @@ describe("月ごと・機種ごとの粗利（テスト用 DB）", () => {
       marginPct: 48.8,
     });
     expect(r.sellerSkus).toEqual(["ZB-PROFIT-TEST-FBA"]);
+    expect(r.kind).toBe("pc");
   });
 
   it("機種に登録していない出品は別の行（原価なし）。セラー SKU のない広告費は機種に割り振らず、合計から引く", async () => {
     const p = (await getMonthProfit("2026-05"))!;
     const u = p.rows.find((x) => x.code === "NOT-REGISTERED-1")!;
-    expect(u).toMatchObject({ skuId: null, name: "（機種に登録されていない出品）" });
+    expect(u).toMatchObject({ skuId: null, kind: null, name: "（機種に登録されていない出品）" });
     expect(u.row).toMatchObject({ units: 1, cost: null, gross: null });
     expect(p.unallocated).toMatchObject({ ads: -40_000, total: -40_000 });
     expect(p.totals.afterUnallocated).toBe(p.totals.gross - 40_000);
@@ -166,6 +167,10 @@ describe("月ごと・機種ごとの粗利（テスト用 DB）", () => {
 
   it("売上サマリー：粗利（広告費の前）− 広告費 = 貢献利益。原価のない出品の売上は別に出す", async () => {
     const [may] = await getSalesSummary(["2026-05"]);
+    // PC と機種に登録していない出品に分かれる（PC の平均単価は PC だけ）
+    expect(may.byKind.pc.units + may.byKind.unregistered.units).toBe(may.units);
+    expect(may.byKind.unregistered).toMatchObject({ units: 1, missingUnits: 1 });
+    expect(may.byKind.pc.avgPrice).toBe(Math.round(may.byKind.pc.revenue / may.byKind.pc.units));
     expect(may).toMatchObject({
       month: "2026-05",
       units: 3,

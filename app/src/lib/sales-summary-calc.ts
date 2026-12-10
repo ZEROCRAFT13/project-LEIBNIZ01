@@ -18,7 +18,12 @@ export type SumsInput = {
 
 export type MonthInput = {
   month: string;
-  rows: { sums: SumsInput; row: { units: number; revenue: number; fees: number; cost: number | null; gross: number | null } }[];
+  rows: {
+    /** pc … PC、parts … 部品の出品、null（または無し）… 機種に登録していない出品 */
+    kind?: "pc" | "parts" | null;
+    sums: SumsInput;
+    row: { units: number; revenue: number; fees: number; cost: number | null; gross: number | null };
+  }[];
   /** セラー SKU のない取引（広告費・在庫保管手数料など） */
   unallocated: SumsInput;
 };
@@ -48,8 +53,56 @@ export type MonthSummary = {
   marginPct: number | null;
   /** 広告費 ÷ 売上（%、小数1桁。TACoS） */
   tacosPct: number | null;
+  /** PC・部品の出品・機種に登録していない出品ごとの数字（PC の平均単価に部品が混ざらないように） */
+  byKind: Record<KindKey, KindSummary>;
   hasData: boolean;
 };
+
+export type KindKey = "pc" | "parts" | "unregistered";
+
+export type KindSummary = {
+  /** 台数（部品の出品は出品の個数。セットは1個） */
+  units: number;
+  /** 売上（税抜。割引・返金を引いた額） */
+  revenue: number;
+  /** 1台（1個）あたりの売上（円、四捨五入）。売れていなければ null */
+  avgPrice: number | null;
+  /** 粗利（広告費の前）。原価を出せた機種・出品だけ */
+  gross: number;
+  /** 粗利率（原価を出せた機種・出品の売上に対する %） */
+  marginPct: number | null;
+  /** 原価を出せない機種・出品の台数と売上（粗利に入っていない） */
+  missingUnits: number;
+  missingRevenue: number;
+};
+
+/** 機種の種類ごとの数字（広告費は機種に割り振らないので、ここには入れない） */
+export function kindSummary(rows: MonthInput["rows"]): KindSummary {
+  let units = 0;
+  let revenue = 0;
+  let gross = 0;
+  let missingUnits = 0;
+  let missingRevenue = 0;
+  for (const { sums, row } of rows) {
+    units += row.units;
+    revenue += row.revenue;
+    if (row.cost === null || row.gross === null) {
+      missingUnits += row.units;
+      missingRevenue += row.revenue;
+      continue;
+    }
+    gross += row.revenue + (row.fees - sums.ads) - row.cost;
+  }
+  return {
+    units,
+    revenue,
+    avgPrice: units > 0 ? Math.round(revenue / units) : null,
+    gross,
+    marginPct: pct(gross, revenue - missingRevenue),
+    missingUnits,
+    missingRevenue,
+  };
+}
 
 /** 費用（マイナスの数）を正の数にする（-0 にしない） */
 const cost0 = (n: number): number => 0 - n;
@@ -97,6 +150,11 @@ export function summarizeMonth(m: MonthInput): MonthSummary {
     contribution,
     marginPct: pct(gross, revenue - missingRevenue),
     tacosPct: pct(ads, revenue),
+    byKind: {
+      pc: kindSummary(m.rows.filter((r) => r.kind === "pc")),
+      parts: kindSummary(m.rows.filter((r) => r.kind === "parts")),
+      unregistered: kindSummary(m.rows.filter((r) => !r.kind)),
+    },
     hasData: m.rows.length > 0 || Object.values(u).some((v) => v !== 0),
   };
 }

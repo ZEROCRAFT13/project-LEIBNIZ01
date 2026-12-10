@@ -23,6 +23,8 @@ export type SkuProfit = {
   skuId: number | null;
   code: string;
   name: string;
+  /** pc … PC、parts … 部品の出品、null … 機種に登録していない出品 */
+  kind: "pc" | "parts" | null;
   sellerSkus: string[];
   sums: Sums;
   standard: StandardCost;
@@ -70,13 +72,13 @@ export async function getMonthProfit(month: string): Promise<MonthProfit | null>
   );
 
   // 2. セラー SKU → 機種（止めた出品も含む）
-  const listings = await query<{ sellerSku: string; skuId: number; code: string; name: string }>(
-    `SELECT l.seller_sku AS "sellerSku", s.id AS "skuId", s.code, s.name
+  const listings = await query<{ sellerSku: string; skuId: number; code: string; name: string; kind: "pc" | "parts" }>(
+    `SELECT l.seller_sku AS "sellerSku", s.id AS "skuId", s.code, s.name, s.kind
        FROM core.amazon_listings l JOIN core.skus s ON s.id = l.sku_id`,
   );
   const listingOf = new Map(listings.map((l) => [l.sellerSku, l]));
 
-  type Acc = { skuId: number | null; code: string; name: string; sellerSkus: string[]; sums: Sums; units: number; orders: string[] };
+  type Acc = { skuId: number | null; code: string; name: string; kind: "pc" | "parts" | null; sellerSkus: string[]; sums: Sums; units: number; orders: string[] };
   const acc = new Map<string, Acc>();
   const unallocated = zero();
   for (const r of bySeller) {
@@ -90,6 +92,7 @@ export async function getMonthProfit(month: string): Promise<MonthProfit | null>
       acc.get(key) ??
       ({
         skuId: l?.skuId ?? null,
+        kind: l?.kind ?? null,
         code: l?.code ?? r.sellerSku,
         name: l?.name ?? "（機種に登録されていない出品）",
         sellerSkus: [],
@@ -173,7 +176,7 @@ export async function getMonthProfit(month: string): Promise<MonthProfit | null>
       actualCosts: a.skuId === null ? [] : actual.filter((x) => x.skuId === a.skuId).map((x) => x.cost),
       standard,
     });
-    return { skuId: a.skuId, code: a.code, name: a.name, sellerSkus: a.sellerSkus.sort(), sums: a.sums, standard, missingParts, row };
+    return { skuId: a.skuId, code: a.code, name: a.name, kind: a.kind, sellerSkus: a.sellerSkus.sort(), sums: a.sums, standard, missingParts, row };
   });
   rows.sort((x, y) => y.row.units - x.row.units || x.code.localeCompare(y.code));
 
