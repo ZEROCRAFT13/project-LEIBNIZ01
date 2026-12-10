@@ -1,6 +1,8 @@
 import "server-only";
 import type { PoolClient } from "pg";
+import { notifyOnce } from "@/lib/amazon/order-sync";
 import { query, withActor } from "@/lib/db";
+import { completeTask, findOpenTask } from "@/lib/tasks";
 import { isDate } from "@/lib/purchase-calc";
 import { findStockItemByCode, isProvisionalCost } from "@/lib/stock-lookup";
 
@@ -203,6 +205,51 @@ export async function lineInternalMarks(lineIds: number[]): Promise<Map<number, 
   return new Map(rows.map(({ lineId, ...m }) => [lineId, m]));
 }
 
+// ---------- 予備のまま長く動いていない部品 ----------
+
+/** 予備のまま、最後に動かした・見直した日からこの日数たったら知らせる */
+export const SPARE_STALE_DAYS = 180;
+const STALE_TODO = "internal:stale-spares";
+
+/** 予備のまま長く動いていない部品があれば ToDo（代表）で知らせ、なくなれば閉じる。毎日1回呼ぶ */
+export async function checkStaleSpares(): Promise<{ stale: number }> {
+  return withActor({ kind: "system" }, async (c) => {
+    const r = await c.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM core.internal_parts
+        WHERE asset_id IS NULL AND returned_at IS NULL AND disposed_on IS NULL
+          AND greatest(moved_at, coalesce(reviewed_at, moved_at)) < now() - make_interval(days => $1)`,
+      [SPARE_STALE_DAYS],
+    );
+    const n = r.rows[0].n;
+    if (n > 0) {
+      await notifyOnce(
+        c,
+        STALE_TODO,
+        "予備のまま長く使っていない自社用の部品があります",
+        `予備のまま${SPARE_STALE_DAYS}日以上動いていない部品があります（${n}個）。使うなら機器に付け、要らなければ在庫に戻すか売る・捨てる、` +
+          "まだ持っておくなら部品の画面で「まだ予備として持つ」を押してください：/internal",
+        "ceo",
+      );
+    } else {
+      const t = await findOpenTask(c, "system", STALE_TODO);
+      if (t) await completeTask(c, { kind: "system" }, t.id, null, { auto: true });
+    }
+    return { stale: n };
+  });
+}
+
+/** 予備の部品を見直した（まだ予備として持つ）。また決めた日数のあいだは知らせない */
+export async function reviewInternalPart(actorId: number, id: number): Promise<Result> {
+  return withActor({ kind: "user", userId: actorId }, async (c) => {
+    const r = await c.query(
+      `UPDATE core.internal_parts SET reviewed_at = now() WHERE id = $1 AND asset_id IS NULL AND returned_at IS NULL AND disposed_on IS NULL`,
+      [id],
+    );
+    if (r.rowCount !== 1) return { ok: false, message: "その予備の部品はありません。" };
+    return { ok: true, message: `まだ予備として持つ、にしました（${SPARE_STALE_DAYS}日たったらまた知らせます）。` };
+  });
+}
+
 export type InternalPartRow = {
   id: number;
   name: string;
@@ -218,6 +265,8 @@ export type InternalPartRow = {
   condition: "ok" | "broken";
   movedAt: Date;
   checkedAt: Date | null;
+  /** 最後に動かした・見直した日からの日数 */
+  idleDays: number;
 };
 
 /** 使っている自社用の部品（戻した・廃棄したものは除く）。assetId を渡すとその機器の部品、"spare" で予備だけ */
@@ -225,7 +274,8 @@ export async function listInternalParts(filter: number | "spare" | null = null):
   return query<InternalPartRow>(
     `SELECT p.id, pm.name, pm.model_no AS "modelNo", i.serial_no AS "serialNo", p.issued_on AS "issuedOn", p.cost, p.purpose,
             k.name AS category, p.asset_id AS "assetId", a.name AS asset, p.location, p.condition,
-            p.moved_at AS "movedAt", p.checked_at AS "checkedAt"
+            p.moved_at AS "movedAt", p.checked_at AS "checkedAt",
+            ((now() AT TIME ZONE 'Asia/Tokyo')::date - (greatest(p.moved_at, coalesce(p.reviewed_at, p.moved_at)) AT TIME ZONE 'Asia/Tokyo')::date)::int AS "idleDays"
        FROM core.internal_parts p
        JOIN core.part_items i ON i.id = p.part_item_id
        JOIN core.part_models pm ON pm.id = i.part_model_id
@@ -311,7 +361,8 @@ export async function getInternalPart(id: number): Promise<InternalPartDetail | 
     `SELECT p.id, pm.name, pm.model_no AS "modelNo", i.serial_no AS "serialNo", p.issued_on AS "issuedOn", p.cost, p.purpose,
             k.name AS category, p.asset_id AS "assetId", a.name AS asset, p.location, p.condition,
             p.moved_at AS "movedAt", p.checked_at AS "checkedAt", p.disposed_on AS "disposedOn", p.disposal_kind AS "disposalKind",
-            p.disposal_reason AS "disposalReason", p.returned_at AS "returnedAt"
+            p.disposal_reason AS "disposalReason", p.returned_at AS "returnedAt",
+            ((now() AT TIME ZONE 'Asia/Tokyo')::date - (greatest(p.moved_at, coalesce(p.reviewed_at, p.moved_at)) AT TIME ZONE 'Asia/Tokyo')::date)::int AS "idleDays"
        FROM core.internal_parts p
        JOIN core.part_items i ON i.id = p.part_item_id
        JOIN core.part_models pm ON pm.id = i.part_model_id

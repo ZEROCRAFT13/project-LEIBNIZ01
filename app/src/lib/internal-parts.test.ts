@@ -10,6 +10,9 @@ import {
   listInternalAssets,
   listInternalParts,
   markLineInternal,
+  checkStaleSpares,
+  reviewInternalPart,
+  SPARE_STALE_DAYS,
   moveInternalPart,
   retireInternalAsset,
   returnInternalPart,
@@ -159,5 +162,26 @@ describe("自社用の部品の払い出し", () => {
     expect(await unmarkLineInternal(owner, gpuLine.id)).toMatchObject({ ok: false });
     expect(await receiveSerial(owner, gpuLine.id, "INT-BUY-GPU-2", "")).toMatchObject({ ok: true, message: expect.not.stringContaining("払い出し") });
     expect(await itemStatus("INT-BUY-GPU-2")).toEqual({ status: "in_stock", asset_class: "parts_inventory" });
+  });
+
+  it("予備のまま決めた日数動いていない部品は ToDo（代表）。見直す（まだ予備として持つ）か機器に付ければ閉じる", async () => {
+    const spare = (await listInternalParts("spare")).find((p) => p.modelNo === "INTERNAL-BUY-FAN")!;
+    await withActor({ kind: "system" }, (c) =>
+      c.query(`UPDATE core.internal_parts SET moved_at = now() - make_interval(days => $2) WHERE id = $1`, [spare.id, SPARE_STALE_DAYS + 1]),
+    );
+    expect((await listInternalParts("spare")).find((p) => p.id === spare.id)!.idleDays).toBe(SPARE_STALE_DAYS + 1);
+    expect((await checkStaleSpares()).stale).toBeGreaterThanOrEqual(1);
+    const todo = async () =>
+      (await query<{ status: string; role_code: string }>(`SELECT status, role_code FROM core.tasks WHERE source_ref = 'internal:stale-spares' ORDER BY id DESC LIMIT 1`))[0];
+    expect(await todo()).toEqual({ status: "todo", role_code: "ceo" });
+
+    expect(await reviewInternalPart(owner, spare.id)).toMatchObject({ ok: true });
+    expect((await listInternalParts("spare")).find((p) => p.id === spare.id)!.idleDays).toBe(0);
+    // ほかのテストの予備が古くなっていなければ、閉じる
+    const { stale } = await checkStaleSpares();
+    if (stale === 0) expect((await todo()).status).toBe("done");
+    // 機器に付いている部品は見直せない（予備だけ）
+    const onAsset = (await listInternalParts()).find((p) => p.assetId !== null)!;
+    expect(await reviewInternalPart(owner, onAsset.id)).toMatchObject({ ok: false });
   });
 });

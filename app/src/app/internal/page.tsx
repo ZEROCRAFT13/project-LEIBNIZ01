@@ -6,7 +6,7 @@ import { Card, Loading, Tag } from "@/components/ui";
 import { requireManager } from "@/lib/auth/session";
 import { listExpenseCategories } from "@/lib/expenses";
 import { todayJst, yen, ymd } from "@/lib/format";
-import { listInternalAssets, listInternalParts, type InternalPartRow } from "@/lib/internal-parts";
+import { listInternalAssets, listInternalParts, SPARE_STALE_DAYS, type InternalPartRow } from "@/lib/internal-parts";
 
 export const metadata: Metadata = { title: "自社用の部品と機器 | ZERO-BIT" };
 
@@ -44,6 +44,11 @@ function PartsTable({ parts, showWhere }: { parts: InternalPartRow[]; showWhere:
                 {p.condition === "broken" && (
                   <span className="ml-2">
                     <Tag tone="red">故障</Tag>
+                  </span>
+                )}
+                {p.assetId === null && p.idleDays >= SPARE_STALE_DAYS && (
+                  <span className="ml-2">
+                    <Tag tone="amber">{p.idleDays}日動いていない</Tag>
                   </span>
                 )}
               </td>

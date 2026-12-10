@@ -1,12 +1,13 @@
 import { type NextRequest } from "next/server";
 import { jobSecretOk } from "@/lib/amazon/job-auth";
 import { todayJst } from "@/lib/format";
+import { checkStaleSpares } from "@/lib/internal-parts";
 import { checkOverduePurchases } from "@/lib/purchase-overdue";
 import { checkUnmatchedStatements } from "@/lib/statement-matching";
 import { autoClosePreviousMonth } from "@/lib/inventory";
 
 // 毎日1回の見回り（Cloud Scheduler から呼ぶ）。在庫反映が遅れている仕入れと、3日以上照合していない明細を ToDo で知らせ、
-// 月の初めに前の月の在庫の評価を締める。
+// 月の初めに前の月の在庫の評価を締める。予備のまま長く動いていない自社用の部品も ToDo で知らせる。
 // 合言葉（Authorization: Bearer …）がないと動かない。返すのは件数だけ。
 
 export async function POST(request: NextRequest) {
@@ -14,5 +15,6 @@ export async function POST(request: NextRequest) {
   const purchases = await checkOverduePurchases(todayJst());
   const unmatchedStatements = await checkUnmatchedStatements();
   const inventoryClosed = await autoClosePreviousMonth(todayJst());
-  return Response.json({ ok: true, purchases, unmatchedStatements, inventoryClosed });
+  const staleSpares = await checkStaleSpares();
+  return Response.json({ ok: true, purchases, unmatchedStatements, inventoryClosed, staleSpares });
 }
