@@ -57,7 +57,8 @@ PostgreSQL 16 用の定義です。仕様書9章「主要データ」を表に�
 | `migrations/0048_order_mail_ai_read.sql` | 読めなかったショップのメールの読み取り（ローカルLLM）：メールの記録に番号・ショップ・AI が読んだ時刻。本文は持たず、読むときに Gmail から読み直す |
 | `migrations/0049_mail_event_by_ai.sql` | 発送・配達の知らせのうち、ローカルLLMが読んだものの印（`by_ai`）。番号はメールの本文に書いてあるものだけを入れる |
 | `migrations/0050_company_profile.sql` | 自社の情報（納品書・請求書に載せる名前・住所・インボイスの登録番号・振込先・支払期限）。1行だけ。変えた記録は監査ログに残る |
-| `tests/schema_test.sql` | 動作確認（357項目）。最後に `ALL TESTS PASSED` と出れば成功 |
+| `migrations/0051_purchase_line_internal.sql` | 仕入れの明細の「自社用」の印（用途・行き先・経費の区分）。入荷するとそのまま払い出す |
+| `tests/schema_test.sql` | 動作確認（363項目）。最後に `ALL TESTS PASSED` と出れば成功 |
 
 ## 本番・検証でのマイグレーション
 

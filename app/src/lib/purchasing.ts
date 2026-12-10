@@ -2,6 +2,8 @@ import "server-only";
 import { DatabaseError, type PoolClient } from "pg";
 import { normalizeCode } from "@/lib/codes";
 import { query, withActor } from "@/lib/db";
+import { todayJst } from "@/lib/format";
+import { issueReceivedIfInternal } from "@/lib/internal-parts";
 import { applyWaitingMailEvents } from "@/lib/purchase-mail-events";
 import {
   allocateExtras,
@@ -306,20 +308,23 @@ export async function receiveSerial(
   const box = boxFor(line, rawBox);
   if (!box.ok) return box;
 
+  let internal: string | null;
   try {
-    await withActor({ kind: "user", userId: actorId }, (client) =>
-      client.query(
+    internal = await withActor({ kind: "user", userId: actorId }, async (client) => {
+      const r = await client.query<{ id: number }>(
         `INSERT INTO core.part_items (part_model_id, purchase_line_id, serial_no, cost_excl_tax, cost_tax, box_kept, box_location)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
         [line.partModelId, line.id, serial, line.unitPrice - line.unitTax, line.unitTax, box.box !== null, box.box],
-      ),
-    );
+      );
+      // 「自社用」の印の明細なら、そのまま払い出す
+      return issueReceivedIfInternal(client, actorId, line.id, r.rows.map((x) => x.id), todayJst());
+    });
   } catch (error) {
     const message = refusal(error);
     if (message) return { ok: false, message };
     throw error;
   }
-  return { ok: true, message: `${line.name}（${serial}）を入荷しました。${box.box ? `元箱は ${box.box} へ。` : ""}` };
+  return { ok: true, message: `${line.name}（${serial}）を入荷しました。${box.box ? `元箱は ${box.box} へ。` : ""}${internal ?? ""}` };
 }
 
 /** シリアルを記録しない部品（ケースなど）を、数でまとめて入荷する */
@@ -331,20 +336,22 @@ export async function receiveBulk(actorId: number, lineId: number, qty: number, 
   const box = boxFor(line, rawBox);
   if (!box.ok) return box;
 
+  let internal: string | null;
   try {
-    await withActor({ kind: "user", userId: actorId }, (client) =>
-      client.query(
+    internal = await withActor({ kind: "user", userId: actorId }, async (client) => {
+      const r = await client.query<{ id: number }>(
         `INSERT INTO core.part_items (part_model_id, purchase_line_id, cost_excl_tax, cost_tax, box_kept, box_location)
-         SELECT $1, $2, $3, $4, $5, $6 FROM generate_series(1, $7)`,
+         SELECT $1, $2, $3, $4, $5, $6 FROM generate_series(1, $7) RETURNING id`,
         [line.partModelId, line.id, line.unitPrice - line.unitTax, line.unitTax, box.box !== null, box.box, qty],
-      ),
-    );
+      );
+      return issueReceivedIfInternal(client, actorId, line.id, r.rows.map((x) => x.id), todayJst());
+    });
   } catch (error) {
     const message = refusal(error);
     if (message) return { ok: false, message };
     throw error;
   }
-  return { ok: true, message: `${line.name} を ${qty}個 入荷しました。` };
+  return { ok: true, message: `${line.name} を ${qty}個 入荷しました。${internal ?? ""}` };
 }
 
 /** 読み間違えた入荷を取り消す（まだ在庫にあり、組立に使っていないものだけ） */

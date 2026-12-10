@@ -6,13 +6,18 @@ import {
   createInternalAsset,
   disposeInternalPart,
   issueInternalPart,
+  lineInternalMarks,
   listInternalAssets,
   listInternalParts,
+  markLineInternal,
   moveInternalPart,
   retireInternalAsset,
   returnInternalPart,
   setInternalPartCondition,
+  unmarkLineInternal,
 } from "@/lib/internal-parts";
+import { parsePurchaseInput } from "@/lib/purchase-calc";
+import { createPurchase, getPurchase, receiveBulk, receiveSerial } from "@/lib/purchasing";
 import { businessMonth } from "@/lib/sales-summary-calc";
 
 const TODAY = "2026-12-10";
@@ -96,5 +101,63 @@ describe("自社用の部品の払い出し", () => {
     expect(await itemStatus("INT-GPU-2")).toEqual({ status: "in_stock", asset_class: "parts_inventory" });
     expect((await listMonthExpenses("2026-11")).filter((e) => e.kind === "internal").map((e) => e.amount)).toEqual([80500]);
     expect(await issue("INT-GPU-2", { location: "棚B-4" })).toMatchObject({ ok: true });
+  });
+
+  it("仕入れの明細に「自社用」の印を付けておくと、入荷と同時に払い出す。印を外せば在庫になる", async () => {
+    const ids = await withActor({ kind: "system" }, async (c) => {
+      const supplier = (await c.query<{ id: number }>(`INSERT INTO core.suppliers (name, kind) VALUES ('自社用テスト商店', 'shop') RETURNING id`)).rows[0].id;
+      const gpu = (
+        await c.query<{ id: number }>(
+          `INSERT INTO core.part_models (category, maker, model_no, name, serial_required) VALUES ('gpu', 'TEST', 'INTERNAL-BUY-GPU', '自社用に買うGPU', true) RETURNING id`,
+        )
+      ).rows[0].id;
+      const fan = (
+        await c.query<{ id: number }>(
+          `INSERT INTO core.part_models (category, maker, model_no, name, serial_required) VALUES ('fan', 'TEST', 'INTERNAL-BUY-FAN', '自社用に買うファン', false) RETURNING id`,
+        )
+      ).rows[0].id;
+      return { supplier, gpu, fan };
+    });
+    expect(await createInternalAsset(owner, { name: "GPUサーバー2号機", purpose: "ローカルLLM", location: "事務所の棚A" })).toMatchObject({ ok: true });
+    const server2 = (await listInternalAssets()).find((a) => a.name === "GPUサーバー2号機")!.id;
+    const parsed = parsePurchaseInput(
+      {
+        supplierId: String(ids.supplier),
+        orderNo: "INT-BUY-1",
+        orderedOn: "2026-12-01",
+        paymentMethod: "card",
+        tax: "",
+        lines: [
+          { partModelId: String(ids.gpu), description: "", qty: "2", unitPrice: "110000" },
+          { partModelId: String(ids.fan), description: "", qty: "3", unitPrice: "1100" },
+        ],
+      },
+      TODAY,
+    );
+    if (!parsed.ok) throw new Error(parsed.errors.join());
+    const purchaseId = await createPurchase(owner, parsed.value);
+    const [gpuLine, fanLine] = (await getPurchase(purchaseId))!.lines;
+
+    expect(await markLineInternal(owner, gpuLine.id, { purpose: "", assetId: String(server2), location: "", categoryId: String(shomohin) })).toMatchObject({ ok: false });
+    expect(await markLineInternal(owner, gpuLine.id, { purpose: "推論サーバー2号機", assetId: String(server2), location: "", categoryId: String(shomohin) })).toMatchObject({ ok: true });
+    expect(await markLineInternal(owner, fanLine.id, { purpose: "サーバーの予備ファン", assetId: "spare", location: "棚C-1", categoryId: String(shomohin) })).toMatchObject({ ok: true });
+    expect((await lineInternalMarks([gpuLine.id, fanLine.id])).get(fanLine.id)).toEqual({ purpose: "サーバーの予備ファン", category: "消耗品費", asset: null, location: "棚C-1" });
+
+    // 入荷すると、そのまま払い出す（原価＝税抜の本体＋振り分けた諸費用）
+    expect(await receiveSerial(owner, gpuLine.id, "INT-BUY-GPU-1", "")).toMatchObject({ ok: true, message: expect.stringContaining("そのまま払い出しました") });
+    expect(await itemStatus("INT-BUY-GPU-1")).toEqual({ status: "transferred", asset_class: "internal_use" });
+    expect(await receiveBulk(owner, fanLine.id, 2, "")).toMatchObject({ ok: true, message: expect.stringContaining("そのまま払い出しました") });
+    const parts = await listInternalParts();
+    expect(parts.find((p) => p.serialNo === "INT-BUY-GPU-1")).toMatchObject({ purpose: "推論サーバー2号機", asset: "GPUサーバー2号機", cost: 100000, issuedOn: expect.any(String) });
+    expect(parts.filter((p) => p.modelNo === "INTERNAL-BUY-FAN").map((p) => [p.location, p.cost])).toEqual([
+      ["棚C-1", 1000],
+      ["棚C-1", 1000],
+    ]);
+
+    // 印を外すと、これから入荷する分は在庫になる
+    expect(await unmarkLineInternal(owner, gpuLine.id)).toMatchObject({ ok: true });
+    expect(await unmarkLineInternal(owner, gpuLine.id)).toMatchObject({ ok: false });
+    expect(await receiveSerial(owner, gpuLine.id, "INT-BUY-GPU-2", "")).toMatchObject({ ok: true, message: expect.not.stringContaining("払い出し") });
+    expect(await itemStatus("INT-BUY-GPU-2")).toEqual({ status: "in_stock", asset_class: "parts_inventory" });
   });
 });

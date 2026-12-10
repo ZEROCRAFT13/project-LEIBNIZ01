@@ -3,6 +3,7 @@
 import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import { requirePurchaser } from "@/lib/auth/session";
+import { markLineInternal, unmarkLineInternal } from "@/lib/internal-parts";
 import { todayJst } from "@/lib/format";
 import { parsePurchaseInput } from "@/lib/purchase-calc";
 import {
@@ -164,6 +165,23 @@ export async function closeLineAction(_prev: ReceiveState, formData: FormData): 
     String(formData.get("closedQty") ?? ""),
     String(formData.get("reason") ?? ""),
   );
+  if (r.ok) refresh();
+  return { ...r, at: Date.now() };
+}
+
+/** 仕入れの明細に「自社用」の印を付ける／外す（入荷すると、そのまま払い出す） */
+export async function lineInternalAction(_prev: ReceiveState, formData: FormData): Promise<ReceiveState> {
+  const viewer = await requirePurchaser(purchasePath(formData));
+  const lineId = Number(formData.get("lineId"));
+  const r =
+    formData.get("op") === "unmark"
+      ? await unmarkLineInternal(viewer.user.id, lineId)
+      : await markLineInternal(viewer.user.id, lineId, {
+          purpose: formData.get("purpose"),
+          assetId: formData.get("assetId"),
+          location: formData.get("location"),
+          categoryId: formData.get("categoryId"),
+        });
   if (r.ok) refresh();
   return { ...r, at: Date.now() };
 }
