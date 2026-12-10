@@ -6,6 +6,7 @@ import {
   type AmazonFulfillment,
   type AmazonInput,
   type SkuInput,
+  type SkuKind,
   type SlotInput,
 } from "@/lib/sku-calc";
 
@@ -22,6 +23,8 @@ export type SkuRow = {
   name: string;
   listPrice: number | null;
   active: boolean;
+  /** pc … 組み立てる PC、parts … 部品の出品（単体・セット） */
+  kind: SkuKind;
   slotCount: number;
   emptySlots: number;
   openUnits: number;
@@ -33,7 +36,7 @@ export type SkuRow = {
   missingListings: number;
 };
 
-const SKU_COLUMNS = `k.id, k.code, k.name, k.list_price AS "listPrice", k.active,
+const SKU_COLUMNS = `k.id, k.code, k.name, k.list_price AS "listPrice", k.active, k.kind,
   (SELECT count(*) FROM core.sku_slots s WHERE s.sku_id = k.id)::int AS "slotCount",
   (SELECT count(*) FROM core.sku_slots s WHERE s.sku_id = k.id AND s.required AND NOT s.any_part
       AND NOT EXISTS (SELECT 1 FROM core.sku_slot_options o WHERE o.slot_id = s.id))::int AS "emptySlots",
@@ -148,11 +151,13 @@ async function run(actorId: number, fn: (client: PoolClient) => Promise<SkuResul
 export async function createSku(actorId: number, input: SkuInput, copyFromId: number | null): Promise<SkuResult> {
   return run(actorId, async (client) => {
     const r = await client.query<{ id: number }>(
-      `INSERT INTO core.skus (code, name, list_price, active) VALUES ($1, $2, $3, true) RETURNING id`,
-      [input.code, input.name, input.listPrice],
+      `INSERT INTO core.skus (code, name, list_price, active, kind) VALUES ($1, $2, $3, true, $4) RETURNING id`,
+      [input.code, input.name, input.listPrice, input.kind],
     );
     const id = r.rows[0].id;
     if (copyFromId) {
+      const srcKind = await client.query<{ kind: string }>(`SELECT kind FROM core.skus WHERE id = $1`, [copyFromId]);
+      if (srcKind.rows[0] && srcKind.rows[0].kind !== input.kind) throw new SkuError("PC と部品の出品は、おたがいに写せません。");
       const src = await client.query<{
         id: number;
         slot: string;
@@ -178,7 +183,7 @@ export async function createSku(actorId: number, input: SkuInput, copyFromId: nu
           [n.rows[0].id, s.id],
         );
       }
-    } else {
+    } else if (input.kind === "pc") {
       for (const [i, s] of DEFAULT_SLOTS.entries()) {
         await client.query(
           `INSERT INTO core.sku_slots (sku_id, slot, category, qty, sort_order, required, any_part)
@@ -187,7 +192,14 @@ export async function createSku(actorId: number, input: SkuInput, copyFromId: nu
         );
       }
     }
-    return { ok: true, id, message: `${input.code} を作りました。` };
+    return {
+      ok: true,
+      id,
+      message:
+        input.kind === "parts"
+          ? `${input.code} を作りました。中身（例：FAN を3個）を枠で足し、使う型番を選んでください。`
+          : `${input.code} を作りました。`,
+    };
   }).catch((error) => {
     if (error instanceof SkuError) return { ok: false as const, message: error.message };
     throw error;

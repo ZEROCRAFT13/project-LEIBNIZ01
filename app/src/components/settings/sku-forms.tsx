@@ -38,12 +38,23 @@ function latest(...states: SkuState[]): SkuState {
 }
 
 // 新しい機種
-export function NewSkuForm({ skus }: { skus: { id: number; code: string; name: string }[] }) {
+export function NewSkuForm({ skus }: { skus: { id: number; code: string; name: string; kind: "pc" | "parts" }[] }) {
   const [state, action, pending] = useActionState<SkuState, FormData>(createSkuAction, null);
-  const [v, setV] = useState({ code: "", name: "", listPrice: "", copyFrom: "" });
+  const [v, setV] = useState({ code: "", name: "", listPrice: "", copyFrom: "", kind: "pc" as "pc" | "parts" });
   const set = (patch: Partial<typeof v>) => setV((x) => ({ ...x, ...patch }));
   return (
     <form action={action} className="flex flex-col gap-4">
+      <fieldset className="flex flex-col gap-2 text-sm">
+        <legend className="mb-1 font-medium">種類（あとから変えられません）</legend>
+        <label className="flex items-center gap-2">
+          <input type="radio" name="kind" value="pc" checked={v.kind === "pc"} onChange={() => set({ kind: "pc", copyFrom: "" })} className="h-5 w-5" />
+          PC（部品を組み立てて売る）
+        </label>
+        <label className="flex items-center gap-2">
+          <input type="radio" name="kind" value="parts" checked={v.kind === "parts"} onChange={() => set({ kind: "parts", copyFrom: "" })} className="h-5 w-5" />
+          部品の出品（部品を単体・セットで売る。例：ファン3個セット、CPU＋クーラー）
+        </label>
+      </fieldset>
       <div className="grid gap-4 sm:grid-cols-2">
         <label className="flex flex-col gap-1 text-sm font-medium">
           機種コード（あとから変えられません）
@@ -85,8 +96,8 @@ export function NewSkuForm({ skus }: { skus: { id: number; code: string; name: s
             onChange={(e) => set({ copyFrom: e.target.value })}
             className={inputClass}
           >
-            <option value="">使わない（CPU〜OS の空の枠で作る）</option>
-            {skus.map((s) => (
+            <option value="">{v.kind === "pc" ? "使わない（CPU〜OS の空の枠で作る）" : "使わない（枠なしで作り、中身をあとで足す）"}</option>
+            {skus.filter((s) => s.kind === v.kind).map((s) => (
               <option key={s.id} value={s.id}>
                 {s.code} {s.name}
               </option>

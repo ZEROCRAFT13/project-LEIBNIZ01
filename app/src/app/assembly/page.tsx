@@ -50,7 +50,7 @@ async function AssemblyHome() {
         </Link>
       </div>
 
-      <Card title={`組立中 ${inProgress.length}台`}>
+      <Card title={`組立・梱包中 ${inProgress.length}`}>
         {inProgress.length === 0 ? (
           <p className="px-5 py-4 text-sm text-stone-600">組立中の個体はありません。</p>
         ) : (
@@ -63,6 +63,7 @@ async function AssemblyHome() {
                 >
                   <span className="font-mono text-lg font-medium">{u.mgmtNo}</span>
                   <span className="font-mono text-sm text-stone-600">{u.skuCode}</span>
+                  {u.kind === "parts" && <span className="rounded bg-green-100 px-1.5 text-xs text-green-900">梱包</span>}
                   <span className="ml-auto text-sm text-stone-700">
                     {u.filled} / {u.total} 点{u.assembledBy ? `・${u.assembledBy}` : ""}
                   </span>
@@ -78,7 +79,7 @@ async function AssemblyHome() {
           <p className="text-sm text-stone-600">
             機種を選ぶと管理番号が発行されます。発行された番号のシールを本体と箱に貼ってください。
           </p>
-          {skus.map((s) => (
+          {skus.filter((s) => s.kind === "pc").map((s) => (
             <form key={s.id} action={startUnitAction}>
               <input type="hidden" name="skuId" value={s.id} />
               <button
@@ -92,6 +93,28 @@ async function AssemblyHome() {
           ))}
         </div>
       </Card>
+
+      {skus.some((s) => s.kind === "parts") && (
+        <Card title="部品の出品を梱包する">
+          <div className="flex flex-col gap-2 p-4">
+            <p className="text-sm text-stone-600">
+              Amazon で部品を単体・セットで売る出品です。選ぶと管理番号が発行されるので、入れる部品のバーコードを読んでから袋・箱に入れ、シールを貼ってください。検品はありません。
+            </p>
+            {skus.filter((s) => s.kind === "parts").map((s) => (
+              <form key={s.id} action={startUnitAction}>
+                <input type="hidden" name="skuId" value={s.id} />
+                <button
+                  type="submit"
+                  className="flex min-h-14 w-full flex-col items-start rounded-md border border-green-300 bg-white px-4 py-2 text-left hover:border-green-700"
+                >
+                  <span className="font-mono font-medium">{s.code}</span>
+                  <span className="text-sm text-stone-600">{s.name}</span>
+                </button>
+              </form>
+            ))}
+          </div>
+        </Card>
+      )}
     </>
   );
 }

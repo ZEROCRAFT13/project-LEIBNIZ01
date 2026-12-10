@@ -20,6 +20,8 @@ export type FbmPlanRow = {
   skuId: number;
   skuCode: string;
   skuName: string;
+  /** pc … 組み立てる、parts … 部品の出品（梱包する） */
+  kind: "pc" | "parts";
   fulfillment: "fbm" | "both";
   policy: FbmPolicy;
   target: number;
@@ -45,7 +47,7 @@ export async function getFbmPlanRows(): Promise<FbmPlanRow[]> {
   const rows = await query<
     Omit<FbmPlanRow, "buildable" | "qty" | "why" | "shortage" | "changed" | "lastQty"> & { lastQty: string | null }
   >(
-    `SELECT k.id AS "skuId", k.code AS "skuCode", k.name AS "skuName", k.amazon_fulfillment AS fulfillment,
+    `SELECT k.id AS "skuId", k.code AS "skuCode", k.name AS "skuName", k.kind, k.amazon_fulfillment AS fulfillment,
             k.fbm_policy AS policy, k.fbm_stock_target AS target, k.fbm_max_to_order AS "maxToOrder", l.seller_sku AS "sellerSku",
             (SELECT count(*) FROM core.units u
               WHERE u.sku_id = k.id AND u.status = 'ready'
@@ -106,8 +108,14 @@ export async function updateFbmPlanTasks(): Promise<FbmPlanTaskSummary> {
       const ref = `${FBM_STOCK_REF}${r.skuId}`;
       if (await findOpenTask(c, "system", ref)) continue;
       await createTask(c, SYSTEM, {
-        title: `自社出荷の作り置き：${r.skuCode} を ${r.shortage}台組み立てる`,
-        description: `作り置きの目標は ${r.target}台です（今は出荷待ち ${r.ready}台・組立中 ${r.pipeline}台）。そろったら自動で完了になります。`,
+        title:
+          r.kind === "parts"
+            ? `自社出荷の作り置き：${r.skuCode} を ${r.shortage}個梱包する`
+            : `自社出荷の作り置き：${r.skuCode} を ${r.shortage}台組み立てる`,
+        description:
+          r.kind === "parts"
+            ? `作り置きの目標は ${r.target}個です（今は出荷待ち ${r.ready}個・梱包中 ${r.pipeline}個）。組立の画面の「部品の出品を梱包する」から。そろったら自動で完了になります。`
+            : `作り置きの目標は ${r.target}台です（今は出荷待ち ${r.ready}台・組立中 ${r.pipeline}台）。そろったら自動で完了になります。`,
         roleCode: "factory_manager",
         sourceKind: "system",
         sourceRef: ref,

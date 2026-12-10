@@ -10,7 +10,7 @@ describe("機種", () => {
   it("正しい入力をそろえて返す（名前の全角はそのまま）", () => {
     expect(parseSkuInput({ code: "zb-g5080-r9", name: " ゲーミングPC（RTX 5080） ", listPrice: "４９９,８００" })).toEqual({
       ok: true,
-      value: { code: "ZB-G5080-R9", name: "ゲーミングPC（RTX 5080）", listPrice: 499800, active: true },
+      value: { code: "ZB-G5080-R9", name: "ゲーミングPC（RTX 5080）", listPrice: 499800, active: true, kind: "pc" },
     });
   });
 
@@ -24,6 +24,11 @@ describe("機種", () => {
     const r = parseSkuInput({ code: "ZB-TEST", name: "テスト", listPrice: "", ...patch });
     if (message) expect(!r.ok && r.errors).toContain(message);
     else expect(r.ok).toBe(true); // 空白は取ってそろえる
+  });
+
+  it("種類は PC か部品の出品。ほかの値は PC にする", () => {
+    expect(parseSkuInput({ code: "ZB-PK-1", name: "ファン3個", kind: "parts" })).toMatchObject({ ok: true, value: { kind: "parts" } });
+    expect(parseSkuInput({ code: "ZB-PK-1", name: "ファン3個", kind: "other" })).toMatchObject({ ok: true, value: { kind: "pc" } });
   });
 
   it("「販売・組立に使う」を外せる", () => {

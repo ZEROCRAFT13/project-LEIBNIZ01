@@ -8,7 +8,7 @@ import { beep } from "@/components/beep";
 // 組立画面の操作部分。バーコードリーダーは「文字を打ってEnterを押す」キーボードとして動くので、
 // 入力欄にカーソルがあれば、読むたびにフォームが送信される。
 
-export function ScanConsole({ mgmtNo, complete }: { mgmtNo: string; complete: boolean }) {
+export function ScanConsole({ mgmtNo, complete, packing = false }: { mgmtNo: string; complete: boolean; packing?: boolean }) {
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
   const [focused, setFocused] = useState(false);
@@ -120,7 +120,7 @@ export function ScanConsole({ mgmtNo, complete }: { mgmtNo: string; complete: bo
             disabled={busy || !complete}
             className="h-12 w-full rounded-md bg-green-700 text-sm font-bold text-white disabled:bg-stone-300 disabled:text-stone-600"
           >
-            組立完了 → 検品へ
+            {packing ? "梱包完了 → 出荷待ちへ" : "組立完了 → 検品へ"}
           </button>
         </form>
       </div>

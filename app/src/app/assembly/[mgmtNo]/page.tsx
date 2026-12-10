@@ -94,7 +94,7 @@ async function AssemblyUnit({
       )}
 
       {view.canScan ? (
-        <ScanConsole mgmtNo={view.mgmtNo} complete={view.nextSlot === null} />
+        <ScanConsole mgmtNo={view.mgmtNo} complete={view.nextSlot === null} packing={view.sku.kind === "parts"} />
       ) : view.status === "inspecting" ? (
         <div role="status" className="flex flex-col gap-2 rounded-md bg-green-100 px-4 py-4 text-green-950">
           <p className="text-lg font-bold">✓ 組立が完了しました。検品に回してください。</p>
@@ -119,6 +119,13 @@ async function AssemblyUnit({
             className="mt-1 flex h-12 items-center justify-center rounded-md bg-green-700 font-bold text-white"
           >
             次の1台へ
+          </Link>
+        </div>
+      ) : view.sku.kind === "parts" && view.status === "ready" ? (
+        <div role="status" className="flex flex-col gap-2 rounded-md bg-green-100 px-4 py-4 text-green-950">
+          <p className="text-lg font-bold">✓ 梱包が完了しました。管理番号のシールを貼って、出荷待ちの棚へ置いてください。</p>
+          <Link href="/assembly" className="mt-1 flex h-12 items-center justify-center rounded-md bg-green-700 font-bold text-white">
+            次へ
           </Link>
         </div>
       ) : (

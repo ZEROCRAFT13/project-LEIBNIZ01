@@ -10,6 +10,8 @@ export type RestockRow = RestockPlan & {
   skuId: number;
   skuCode: string;
   skuName: string;
+  /** pc … 組み立てる、parts … 部品の出品（梱包する） */
+  kind: "pc" | "parts";
   fulfillment: "fba" | "both";
   fulfillable: number | null;
   inbound: number | null;
@@ -46,6 +48,7 @@ export async function getRestockRows(now: Date = new Date()): Promise<{ settings
     skuId: number;
     skuCode: string;
     skuName: string;
+    kind: "pc" | "parts";
     fulfillment: "fba" | "both";
     fulfillable: number | null;
     inbound: number | null;
@@ -54,7 +57,7 @@ export async function getRestockRows(now: Date = new Date()): Promise<{ settings
     sold: string;
     pipeline: string;
   }>(
-    `SELECT k.id AS "skuId", k.code AS "skuCode", k.name AS "skuName", k.amazon_fulfillment AS fulfillment,
+    `SELECT k.id AS "skuId", k.code AS "skuCode", k.name AS "skuName", k.kind, k.amazon_fulfillment AS fulfillment,
             s.fulfillable, s.inbound, s.reserved, s.captured_at AS "capturedAt",
             coalesce((SELECT sum(m.units_ordered) FROM core.sku_daily_metrics m
                        WHERE m.sku_id = k.id AND m.channel = 'amazon' AND m.metric_date >= $1 AND m.metric_date < $2), 0) AS sold,
@@ -112,10 +115,10 @@ export async function updateRestockTasks(now: Date = new Date()): Promise<Restoc
         continue;
       }
       await createTask(c, SYSTEM, {
-        title: `FBA 補充：${r.skuCode} の組立を始める`,
+        title: r.kind === "parts" ? `FBA 補充：${r.skuCode} の梱包を始める` : `FBA 補充：${r.skuCode} の組立を始める`,
         description:
-          `FBA の在庫が ${r.stockoutDate} ごろになくなる見込みです（1日 ${r.perDay.toFixed(2)}台、在庫 ${r.supply}台）。` +
-          `補充の目安は ${r.suggestQty}台。FBA の画面で数字を確かめ、組み立てて納品してください。足りたら自動で完了になります。`,
+          `FBA の在庫が ${r.stockoutDate} ごろになくなる見込みです（1日 ${r.perDay.toFixed(2)}${r.kind === "parts" ? "個" : "台"}、在庫 ${r.supply}${r.kind === "parts" ? "個" : "台"}）。` +
+          `補充の目安は ${r.suggestQty}${r.kind === "parts" ? "個" : "台"}。FBA の画面で数字を確かめ、${r.kind === "parts" ? "梱包して" : "組み立てて"}納品してください。足りたら自動で完了になります。`,
         roleCode: "factory_manager",
         sourceKind: "system",
         sourceRef: ref,

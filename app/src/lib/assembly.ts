@@ -11,15 +11,17 @@ import { slotLabel } from "@/lib/labels";
 /** 部品を読んで取り付けられる状態 */
 const OPEN_STATUSES = ["planned", "assembling"];
 
-export type SkuOption = { id: number; code: string; name: string };
+export type SkuOption = { id: number; code: string; name: string; kind: "pc" | "parts" };
 
+/** 組み立てる PC と、梱包する部品の出品（PC が先） */
 export async function listSkus(): Promise<SkuOption[]> {
-  return query<SkuOption>(`SELECT id, code, name FROM core.skus WHERE active ORDER BY code`);
+  return query<SkuOption>(`SELECT id, code, name, kind FROM core.skus WHERE active ORDER BY kind DESC, code`);
 }
 
 export type InProgressUnit = {
   mgmtNo: string;
   skuCode: string;
+  kind: "pc" | "parts";
   assembledBy: string | null;
   filled: number;
   total: number;
@@ -28,7 +30,7 @@ export type InProgressUnit = {
 /** 組立中の個体（新しい順） */
 export async function listInProgress(): Promise<InProgressUnit[]> {
   return query<InProgressUnit>(
-    `SELECT u.mgmt_no AS "mgmtNo", s.code AS "skuCode", us.display_name AS "assembledBy",
+    `SELECT u.mgmt_no AS "mgmtNo", s.code AS "skuCode", s.kind, us.display_name AS "assembledBy",
             (SELECT coalesce(sum(LEAST(ss.qty, (SELECT count(*) FROM core.unit_parts up
                                                    WHERE up.unit_id = u.id AND up.slot = ss.slot AND up.removed_at IS NULL))), 0)
                FROM core.sku_slots ss WHERE ss.sku_id = u.sku_id AND ss.required)::int AS filled,
@@ -78,7 +80,7 @@ export type UnitNote = { id: number; note: string; by: string | null; at: Date }
 export type AssemblyView = {
   mgmtNo: string;
   status: string;
-  sku: { code: string; name: string };
+  sku: { code: string; name: string; kind: "pc" | "parts" };
   assembledBy: string | null;
   assembledById: number | null;
   canScan: boolean;
@@ -97,10 +99,11 @@ export async function getAssembly(rawMgmtNo: string): Promise<AssemblyView | nul
     status: string;
     sku_code: string;
     sku_name: string;
+    sku_kind: "pc" | "parts";
     assembled_by: string | null;
     assembled_by_id: number | null;
   }>(
-    `SELECT u.id, u.sku_id, u.status, s.code AS sku_code, s.name AS sku_name, us.display_name AS assembled_by,
+    `SELECT u.id, u.sku_id, u.status, s.code AS sku_code, s.name AS sku_name, s.kind AS sku_kind, us.display_name AS assembled_by,
             u.assembled_by AS assembled_by_id
        FROM core.units u JOIN core.skus s ON s.id = u.sku_id
        LEFT JOIN core.users us ON us.id = u.assembled_by
@@ -160,7 +163,7 @@ export async function getAssembly(rawMgmtNo: string): Promise<AssemblyView | nul
   return {
     mgmtNo,
     status: unit.status,
-    sku: { code: unit.sku_code, name: unit.sku_name },
+    sku: { code: unit.sku_code, name: unit.sku_name, kind: unit.sku_kind },
     assembledBy: unit.assembled_by,
     assembledById: unit.assembled_by_id,
     canScan: OPEN_STATUSES.includes(unit.status),
@@ -394,13 +397,17 @@ export async function finishAssembly(workerId: number, rawMgmtNo: string): Promi
       if (missing.rows.length > 0) {
         throw new ScanRefused(`まだ付いていない部品があります：${missing.rows.map((m) => slotLabel[m.slot] ?? m.slot).join("、")}`);
       }
+      // 部品の出品（梱包）は検品をしないで、そのまま出荷待ちにする
+      const kind = (await client.query<{ kind: string }>(`SELECT kind FROM core.skus WHERE id = $1`, [unit.sku_id])).rows[0]?.kind;
       await client.query(
         `UPDATE core.units
-            SET status = 'inspecting', assembled_at = now(), assembled_by = coalesce(assembled_by, $2)
+            SET status = $3, assembled_at = now(), assembled_by = coalesce(assembled_by, $2)
           WHERE id = $1`,
-        [unit.id, workerId],
+        [unit.id, workerId, kind === "parts" ? "ready" : "inspecting"],
       );
-      return { ok: true, message: `${mgmtNo} の組立が完了しました。検品に回してください。` };
+      return kind === "parts"
+        ? { ok: true, message: `${mgmtNo} の梱包が完了しました。管理番号のシールを貼って、出荷待ちの棚へ置いてください。` }
+        : { ok: true, message: `${mgmtNo} の組立が完了しました。検品に回してください。` };
     });
   } catch (error) {
     if (error instanceof ScanRefused) return { ok: false, message: error.message };
