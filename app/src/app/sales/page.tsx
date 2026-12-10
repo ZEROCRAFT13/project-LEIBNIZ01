@@ -7,6 +7,8 @@ import { requireFinance } from "@/lib/auth/session";
 import { ymdHm } from "@/lib/format";
 import { changePct, type MonthSummary } from "@/lib/sales-summary-calc";
 import { getBusinessSummary, getSalesSummary, latestPostedAt, summaryMonths } from "@/lib/sales-summary";
+import { adRatios, breakevenAcosPct } from "@/lib/amazon-ads/calc";
+import { adCampaignsForMonth, adLatestDate, adMonths } from "@/lib/amazon-ads/summary";
 
 export const metadata: Metadata = { title: "売上サマリー | ZERO-BIT" };
 
@@ -224,11 +226,13 @@ async function Summary({ searchParams }: { searchParams: PageProps<"/sales">["se
               <Link href={`/finance/expenses?month=${month}`} className="text-blue-800 underline">
                 この月の経費
               </Link>
-              ）。ACOS・ROAS とキャンペーン別の数字は、広告 API がつながったら足します。
+              ）。広告費は Amazon の取引（請求）の額で、下の広告の実績（広告 API）とは計上の日がずれることがあります。
             </p>
           </Card>
         </>
       )}
+
+      <AdsSection month={month} gross={cur?.gross ?? 0} revenue={(cur?.revenue ?? 0) - (cur?.missingRevenue ?? 0)} />
 
       {newestIdx !== undefined && (
         <Card title="月ごとの事業全体の利益" aside="棒を押すとその月を開きます">
@@ -299,5 +303,86 @@ async function Summary({ searchParams }: { searchParams: PageProps<"/sales">["se
         </div>
       </Card>
     </>
+  );
+}
+
+/** 広告の実績（Amazon 広告 API）：その月の合計と、キャンペーンごとの数字。損益分岐の ACOS は粗利率（広告費の前） */
+async function AdsSection({ month, gross, revenue }: { month: string; gross: number; revenue: number }) {
+  const [[m], campaigns, latest] = await Promise.all([adMonths([month]), adCampaignsForMonth(month), adLatestDate()]);
+  if (!latest) {
+    return (
+      <Card title="広告の実績（スポンサープロダクト）">
+        <p className="px-5 py-4 text-sm text-stone-600">
+          まだ広告 API の実績がありません。設定 →「
+          <Link href="/settings/amazon-ads" className="text-blue-800 underline">
+            Amazon 広告
+          </Link>
+          」でつなぐと、ACOS・ROAS とキャンペーンごとの数字が出ます。
+        </p>
+      </Card>
+    );
+  }
+  const r = adRatios(m);
+  const breakeven = breakevenAcosPct(gross, revenue);
+  const pctText = (v: number | null) => (v === null ? "—" : `${v}%`);
+  return (
+    <Card title={`広告の実績（スポンサープロダクト・${monthLabel(month)}）`} aside={`広告 API・${latest} の分まで`}>
+      <div className="flex flex-col gap-4 px-5 py-4">
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <Tile label="広告費" value={money(m.cost)} sub={`クリック ${m.clicks.toLocaleString("ja-JP")}・1回 ${r.cpc === null ? "—" : money(r.cpc)}`} />
+          <Tile label="広告経由の売上" value={money(m.sales)} sub={`注文 ${m.orders}件（クリックから14日）`} />
+          <Tile
+            label="ACOS"
+            value={pctText(r.acosPct)}
+            sub={breakeven === null ? "損益分岐は粗利が出てから" : `損益分岐 ${breakeven}%`}
+          />
+          <Tile label="ROAS" value={r.roas === null ? "—" : `${r.roas}倍`} sub={`表示 ${m.impressions.toLocaleString("ja-JP")}・CTR ${pctText(r.ctrPct)}`} />
+        </div>
+        {breakeven !== null && r.acosPct !== null && r.acosPct > breakeven && (
+          <p role="alert" className="rounded-md bg-amber-100 px-3 py-2 text-sm text-amber-950">
+            ACOS（{r.acosPct}%）が損益分岐（{breakeven}%）を超えています。広告経由の注文は、広告費の分だけ赤字です。
+          </p>
+        )}
+        {campaigns.length > 0 && (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[48rem] text-sm tabular-nums">
+              <thead>
+                <tr className="border-b border-stone-300 text-left text-stone-600">
+                  <th className="py-1 pr-3 font-medium">キャンペーン</th>
+                  <th className="py-1 pr-3 font-medium">状態</th>
+                  <th className="py-1 pr-3 text-right font-medium">1日の予算</th>
+                  <th className="py-1 pr-3 text-right font-medium">表示</th>
+                  <th className="py-1 pr-3 text-right font-medium">クリック</th>
+                  <th className="py-1 pr-3 text-right font-medium">広告費</th>
+                  <th className="py-1 pr-3 text-right font-medium">売上</th>
+                  <th className="py-1 pr-3 text-right font-medium">ACOS</th>
+                  <th className="py-1 text-right font-medium">ROAS</th>
+                </tr>
+              </thead>
+              <tbody>
+                {campaigns.map((c) => (
+                  <tr key={c.campaignId} className="border-b border-stone-100 last:border-0">
+                    <td className="py-1 pr-3">{c.name}</td>
+                    <td className="py-1 pr-3 text-stone-600">{c.state === "ENABLED" ? "配信中" : c.state === "PAUSED" ? "一時停止" : c.state === "ARCHIVED" ? "アーカイブ" : (c.state ?? "—")}</td>
+                    <td className="py-1 pr-3 text-right">{c.dailyBudget === null ? "—" : money(c.dailyBudget)}</td>
+                    <td className="py-1 pr-3 text-right">{c.impressions.toLocaleString("ja-JP")}</td>
+                    <td className="py-1 pr-3 text-right">{c.clicks.toLocaleString("ja-JP")}</td>
+                    <td className="py-1 pr-3 text-right">{money(c.cost)}</td>
+                    <td className="py-1 pr-3 text-right">{money(c.sales)}</td>
+                    <td className={`py-1 pr-3 text-right ${breakeven !== null && c.acosPct !== null && c.acosPct > breakeven ? "font-bold text-red-800" : ""}`}>
+                      {pctText(c.acosPct)}
+                    </td>
+                    <td className="py-1 text-right">{c.roas === null ? "—" : `${c.roas}倍`}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <p className="text-xs text-stone-600">
+          広告費・売上は広告 API の実績（日ごと、Amazon の表示のまま。売上は税込）。ACOS ＝ 広告費 ÷ 広告経由の売上、ROAS ＝ 広告経由の売上 ÷ 広告費。損益分岐の ACOS は、この月の粗利（広告費の前・税抜）÷ 税込の売上（原価を出せた機種）です。入札・予算の変更案は、あとで足します。
+        </p>
+      </div>
+    </Card>
   );
 }

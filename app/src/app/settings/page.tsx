@@ -81,6 +81,15 @@ async function SettingsMenu() {
       </li>
       <li>
         <Link
+          href="/settings/amazon-ads"
+          className="flex flex-col gap-1 rounded-lg border border-stone-300 bg-white p-5 hover:border-blue-700"
+        >
+          <span className="font-bold">Amazon 広告</span>
+          <span className="text-sm text-stone-600">広告 API につなぐ／キャンペーンの実績を読み込む（売上サマリーの広告費・ACOS）</span>
+        </Link>
+      </li>
+      <li>
+        <Link
           href="/settings/expenses"
           className="flex flex-col gap-1 rounded-lg border border-stone-300 bg-white p-5 hover:border-blue-700"
         >

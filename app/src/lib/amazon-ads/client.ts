@@ -1,0 +1,121 @@
+import "server-only";
+import { gunzipSync } from "node:zlib";
+import { ADS_API, ADS_TOKEN_URL, adsRedirectUri, campaignReportRequest, type AdsConfig } from "@/lib/amazon-ads/calc";
+
+// Amazon 広告 API の呼び出し（極東の窓口）。トークン・コードはログにもエラーの文にも出さない。
+// 読むだけ：プロファイルの一覧と、レポートを頼む・状態を見る・できあがったものを取る。
+
+export type Fetch = typeof fetch;
+
+export class AdsError extends Error {
+  constructor(
+    message: string,
+    readonly status: number | null,
+    readonly needsReauth = false,
+  ) {
+    super(message);
+  }
+}
+
+type TokenReply = { access_token?: unknown; refresh_token?: unknown; error?: unknown };
+
+async function tokenRequest(config: AdsConfig, form: Record<string, string>, f: Fetch): Promise<TokenReply> {
+  let res: Response;
+  try {
+    res = await f(ADS_TOKEN_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
+      body: new URLSearchParams({ ...form, client_id: config.clientId, client_secret: config.clientSecret }),
+      cache: "no-store",
+    });
+  } catch {
+    throw new AdsError("Amazon のトークン窓口につながりませんでした。", null);
+  }
+  const body = (await res.json().catch(() => ({}))) as TokenReply;
+  if (!res.ok) {
+    const reauth = body.error === "invalid_grant" || res.status === 401;
+    throw new AdsError(`Amazon のトークン窓口が ${res.status} を返しました${reauth ? "（つなぎ直しが要ります）" : ""}。`, res.status, reauth);
+  }
+  return body;
+}
+
+export async function exchangeAdsCode(config: AdsConfig, code: string, f: Fetch = fetch) {
+  const b = await tokenRequest(config, { grant_type: "authorization_code", code, redirect_uri: adsRedirectUri(config) }, f);
+  if (typeof b.access_token !== "string" || typeof b.refresh_token !== "string") throw new AdsError("Amazon からトークンがもらえませんでした。", null);
+  return { accessToken: b.access_token, refreshToken: b.refresh_token };
+}
+
+export async function refreshAdsToken(config: AdsConfig, refreshToken: string, f: Fetch = fetch) {
+  const b = await tokenRequest(config, { grant_type: "refresh_token", refresh_token: refreshToken }, f);
+  if (typeof b.access_token !== "string") throw new AdsError("Amazon からアクセストークンがもらえませんでした。", null);
+  return { accessToken: b.access_token, refreshToken: typeof b.refresh_token === "string" ? b.refresh_token : null };
+}
+
+type Call = { accessToken: string; clientId: string; profileId?: string };
+
+async function adsFetch(call: Call, method: "GET" | "POST", path: string, body: unknown, headers: Record<string, string>, f: Fetch): Promise<unknown> {
+  if (!/^\/(v2\/profiles|reporting\/reports(\/[A-Za-z0-9-]{8,80})?)$/.test(path)) throw new AdsError("広告 API の呼び先の形がちがいます。", null);
+  let res: Response;
+  try {
+    res = await f(`${ADS_API}${path}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${call.accessToken}`,
+        "Amazon-Advertising-API-ClientId": call.clientId,
+        ...(call.profileId ? { "Amazon-Advertising-API-Scope": call.profileId } : {}),
+        ...headers,
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      cache: "no-store",
+    });
+  } catch {
+    throw new AdsError("広告 API につながりませんでした。", null);
+  }
+  if (res.status === 401) throw new AdsError("広告 API が 401 を返しました（つなぎ直しが要ります）。", 401, true);
+  if (res.status === 425) throw new AdsError("同じレポートをもう頼んでいます。", 425);
+  if (res.status === 429) throw new AdsError("広告 API の回数の上限です。少し待ってからにします。", 429);
+  if (!res.ok) throw new AdsError(`広告 API が ${res.status} を返しました。`, res.status);
+  return res.json().catch(() => null);
+}
+
+export async function listAdsProfiles(call: Call, f: Fetch = fetch): Promise<unknown> {
+  return adsFetch(call, "GET", "/v2/profiles", undefined, {}, f);
+}
+
+/** キャンペーンの実績のレポートを頼む。返すのはレポートの ID */
+export async function requestCampaignReport(call: Call, startDate: string, endDate: string, f: Fetch = fetch): Promise<string> {
+  const r = (await adsFetch(call, "POST", "/reporting/reports", campaignReportRequest(startDate, endDate), {
+    "Content-Type": "application/vnd.createasyncreportrequest.v3+json",
+    Accept: "application/vnd.createasyncreportresponse.v3+json",
+  }, f)) as { reportId?: unknown } | null;
+  const id = typeof r?.reportId === "string" ? r.reportId : "";
+  if (!/^[A-Za-z0-9-]{8,80}$/.test(id)) throw new AdsError("広告 API からレポートの ID がもらえませんでした。", null);
+  return id;
+}
+
+export type ReportStatus = { status: "pending" } | { status: "done"; url: string } | { status: "failed"; reason: string };
+
+export async function campaignReportStatus(call: Call, reportId: string, f: Fetch = fetch): Promise<ReportStatus> {
+  const r = (await adsFetch(call, "GET", `/reporting/reports/${reportId}`, undefined, {}, f)) as { status?: unknown; url?: unknown; failureReason?: unknown } | null;
+  if (r?.status === "COMPLETED" && typeof r.url === "string" && /^https:\/\//.test(r.url)) return { status: "done", url: r.url };
+  if (r?.status === "FAILURE") return { status: "failed", reason: typeof r.failureReason === "string" ? r.failureReason.slice(0, 200) : "理由は不明" };
+  return { status: "pending" };
+}
+
+/** できあがったレポートを取る（期限付きの URL。広告 API の鍵は付けない）。GZIP の JSON を開く */
+export async function downloadReport(url: string, f: Fetch = fetch): Promise<unknown> {
+  let res: Response;
+  try {
+    res = await f(url, { cache: "no-store" });
+  } catch {
+    throw new AdsError("レポートを取れませんでした。", null);
+  }
+  if (!res.ok) throw new AdsError(`レポートの取得で ${res.status} が返りました。`, res.status);
+  const buf = Buffer.from(await res.arrayBuffer());
+  const text = buf[0] === 0x1f && buf[1] === 0x8b ? gunzipSync(buf).toString("utf8") : buf.toString("utf8");
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new AdsError("レポートの形が JSON ではありませんでした。", null);
+  }
+}

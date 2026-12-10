@@ -1,0 +1,116 @@
+import "server-only";
+import { lookbackRange, parseCampaignReport, type AdsConfig } from "@/lib/amazon-ads/calc";
+import { campaignReportStatus, downloadReport, requestCampaignReport, type Fetch } from "@/lib/amazon-ads/client";
+import { getAdsAccess, reportAdsHealth } from "@/lib/amazon-ads/connection";
+import { withActor, type Actor } from "@/lib/db";
+
+// 広告の実績を読み込む（仕様書 F14）。レポートは非同期なので、1回の読み込みで次の2つをする。
+//   1. 前に頼んだレポートができていれば取り、キャンペーンと日ごとの数字を入れる（同じ日は上書き）
+//   2. 待っているレポートがなければ、きのうまでの14日ぶんを新しく頼む（広告経由の売上はあとから増えるため）
+// 数時間おきに呼べば、頼んだ次の回で取り込める。読むだけで、広告の設定は変えない。
+
+const KIND = "amazon_ads";
+/** これより長く待っても できないレポートは、あきらめて頼み直す */
+const REPORT_GIVE_UP_HOURS = 24;
+
+export type AdsSyncSummary = { downloaded: number; rows: number; skipped: number; requested: boolean; pending: number };
+export type AdsSyncResult = { ok: true; summary: AdsSyncSummary } | { ok: false; error: string; needsReauth?: boolean };
+
+export async function syncAds(config: AdsConfig, actor: Actor, mode: "manual" | "scheduled", today: string, f: Fetch = fetch): Promise<AdsSyncResult> {
+  const run = await withActor(actor, (c) =>
+    c.query<{ id: number }>(`INSERT INTO core.integration_runs (kind, mode) VALUES ($1, $2) RETURNING id`, [KIND, mode]),
+  );
+  const runId = run.rows[0].id;
+  const summary: AdsSyncSummary = { downloaded: 0, rows: 0, skipped: 0, requested: false, pending: 0 };
+  const finish = async (ok: boolean, error: string | null): Promise<void> => {
+    await withActor(actor, (c) =>
+      c.query(`UPDATE core.integration_runs SET finished_at = now(), ok = $2, error = $3, summary = $4 WHERE id = $1`, [
+        runId,
+        ok,
+        error?.slice(0, 300) ?? null,
+        JSON.stringify(summary),
+      ]),
+    );
+    if (mode === "scheduled") await reportAdsHealth(ok, error);
+  };
+
+  const access = await getAdsAccess(config, actor, f);
+  if (!access.ok) {
+    await finish(false, access.error);
+    return { ok: false, error: access.error, needsReauth: access.needsReauth };
+  }
+  if (!access.profileId) {
+    const error = "広告のプロファイル（日本の出品者）を選んでください。";
+    await finish(false, error);
+    return { ok: false, error };
+  }
+  const call = { accessToken: access.accessToken, clientId: config.clientId, profileId: access.profileId };
+
+  try {
+    // 1. 頼んであるレポート
+    const pending = await withActor(actor, (c) =>
+      c.query<{ id: number; report_id: string; old: boolean }>(
+        `SELECT id, report_id, requested_at < now() - make_interval(hours => $1) AS old
+           FROM core.ad_report_requests WHERE status = 'pending' ORDER BY id`,
+        [REPORT_GIVE_UP_HOURS],
+      ),
+    );
+    for (const p of pending.rows) {
+      const st = await campaignReportStatus(call, p.report_id, f);
+      if (st.status === "pending") {
+        if (p.old) {
+          await withActor(actor, (c) =>
+            c.query(`UPDATE core.ad_report_requests SET status = 'failed', error = $2, finished_at = now() WHERE id = $1`, [p.id, `${REPORT_GIVE_UP_HOURS}時間たってもできなかった`]),
+          );
+        } else summary.pending += 1;
+        continue;
+      }
+      if (st.status === "failed") {
+        await withActor(actor, (c) =>
+          c.query(`UPDATE core.ad_report_requests SET status = 'failed', error = $2, finished_at = now() WHERE id = $1`, [p.id, st.reason]),
+        );
+        continue;
+      }
+      const { rows, skipped } = parseCampaignReport(await downloadReport(st.url, f));
+      await withActor(actor, async (c) => {
+        for (const r of rows) {
+          await c.query(
+            `INSERT INTO core.ad_campaigns (campaign_id, ad_product, name, state, daily_budget) VALUES ($1, 'sp', $2, $3, $4)
+             ON CONFLICT (campaign_id) DO UPDATE SET name = $2, state = coalesce($3, core.ad_campaigns.state),
+                    daily_budget = coalesce($4, core.ad_campaigns.daily_budget), updated_at = now()`,
+            [r.campaignId, r.name, r.state, r.dailyBudget],
+          );
+          await c.query(
+            `INSERT INTO core.ad_campaign_daily (metric_date, campaign_id, impressions, clicks, cost, sales, orders, units)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+             ON CONFLICT (metric_date, campaign_id) DO UPDATE SET impressions = $3, clicks = $4, cost = $5, sales = $6, orders = $7, units = $8, updated_at = now()`,
+            [r.date, r.campaignId, r.impressions, r.clicks, r.cost, r.sales, r.orders, r.units],
+          );
+        }
+        await c.query(`UPDATE core.ad_report_requests SET status = 'done', row_count = $2, finished_at = now() WHERE id = $1`, [p.id, rows.length]);
+      });
+      summary.downloaded += 1;
+      summary.rows += rows.length;
+      summary.skipped += skipped;
+    }
+
+    // 2. 待っているレポートがなければ、新しく頼む
+    if (summary.pending === 0) {
+      const { start, end } = lookbackRange(today);
+      const reportId = await requestCampaignReport(call, start, end, f);
+      await withActor(actor, (c) =>
+        c.query(`INSERT INTO core.ad_report_requests (report_id, start_date, end_date) VALUES ($1, $2, $3)`, [reportId, start, end]),
+      );
+      summary.requested = true;
+      summary.pending = 1;
+    }
+    await withActor(actor, (c) => c.query(`UPDATE core.ads_connections SET last_synced_at = now(), last_error = NULL WHERE id = $1`, [access.connectionId]));
+  } catch (e) {
+    const message = e instanceof Error ? e.message : "不明なエラー";
+    await withActor(actor, (c) => c.query(`UPDATE core.ads_connections SET last_error = $2 WHERE id = $1`, [access.connectionId, message.slice(0, 300)]));
+    await finish(false, message);
+    return { ok: false, error: message };
+  }
+  await finish(true, null);
+  return { ok: true, summary };
+}

@@ -73,6 +73,8 @@ jobs:
       FREEE_ON: ${{ vars.FREEE_ENABLED == 'true' }}
       # Gmail（仕入れのメール）は infra/setup.sh で gmail-token-key を作り、Variables に GMAIL_ENABLED = true を入れてから使う
       GMAIL_ON: ${{ vars.GMAIL_ENABLED == 'true' }}
+      # Amazon 広告 API は本番だけ。infra/setup.sh で鍵を入れ、Variables に ADS_ENABLED = true を入れてから使う
+      ADS_ON: ${{ vars.ADS_ENABLED == 'true' }}
     steps:
       - uses: actions/checkout@v4
       - uses: google-github-actions/auth@v2
@@ -116,6 +118,9 @@ jobs:
           fi
           if [ "$GMAIL_ON" = true ]; then
             SECRETS="$SECRETS,GMAIL_TOKEN_KEY=gmail-token-key:latest"
+          fi
+          if [ "$TARGET" = production ] && [ "$ADS_ON" = true ]; then
+            SECRETS="$SECRETS,ADS_CLIENT_ID=ads-client-id:latest,ADS_CLIENT_SECRET=ads-client-secret:latest,ADS_TOKEN_KEY=ads-token-key:latest"
           fi
           gcloud run deploy zerobit --project="${{ vars.GCP_PROJECT_ID }}" --region="$REGION" --image="$IMAGE" \
             --service-account="${{ vars.GCP_RUN_SA }}" --add-cloudsql-instances="${{ vars.GCP_SQL_CONNECTION }}" \
