@@ -394,6 +394,7 @@ make_job() { # 名前 スケジュール 呼ぶ先（/api/jobs/… のあと）
 }
 make_job daily-checks "13 7 * * *" "daily-checks"
 make_job gmail-purchases "*/10 * * * *" "gmail-purchases"
+make_job gmail-inbox "*/5 * * * *" "gmail-inbox"   # 受信箱（GMAIL_INBOX_TO がなければ何もしない）
 ok "仕入れの注文確認メールを読む（Gmail）：10分ごと（Gmail につなぐまでは何もしない）"
 ok "毎日の見回り（在庫反映が遅れている仕入れの ToDo）：毎日 7:13"
 if [[ "$FREEE_READY" == true ]]; then
