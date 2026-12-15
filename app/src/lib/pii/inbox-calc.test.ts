@@ -95,3 +95,48 @@ describe("返信の期限と番号", () => {
     expect(findMailRefs("電話 090-1234-5678、郵便 123-4567")).toEqual({ mgmtNos: [], orderNos: [] });
   });
 });
+
+import { gmailThreadUrl, previewOf, statusView, stripQuoted } from "@/lib/pii/inbox-calc";
+
+describe("画面に出す本文", () => {
+  it("引用・署名・元のメッセージを除く。除いて空なら全文", () => {
+    const mail = [
+      "夜だけファンがうるさいです。",
+      "",
+      "-- ",
+      "テスト 花子",
+      "",
+      "2026年12月14日(月) 10:00 ZERO-BIT <info@zerobit.example>:",
+      "> ご連絡ありがとうございます。",
+    ].join("\r\n");
+    expect(stripQuoted(mail)).toBe("夜だけファンがうるさいです。");
+    expect(stripQuoted("本文\nOn Mon, Dec 14, 2026 at 10:00 AM ZERO-BIT <info@zerobit.example> wrote:\n> 前の文")).toBe("本文");
+    expect(stripQuoted("追記です\n> 引用\n続き")).toBe("追記です\n続き");
+    expect(stripQuoted("> 全部引用")).toBe("> 全部引用");
+  });
+
+  it("Amazon の通知メールは、メッセージの部分だけ", () => {
+    const amazon = "購入者からのメッセージです。\n\n------------- メッセージ: -------------\n電源が入りません。\n------------- メッセージの終わり -------------\n\nAmazon.co.jp からのお知らせ";
+    expect(stripQuoted(amazon)).toBe("電源が入りません。");
+  });
+
+  it("一覧の頭は1行に縮めて切る", () => {
+    expect(previewOf("一行目\n二行目", 6)).toBe("一行目 二行…");
+  });
+
+  it("状態の出し方：期限まで6時間を切ると赤、過ぎたら期限切れ", () => {
+    const now = new Date("2026-12-15T00:00:00Z");
+    const at = (h: number) => new Date(now.getTime() + h * 3_600_000);
+    expect(statusView("needs_reply", at(17.5), now)).toEqual({ label: "要対応 · 期限まで17時間", tone: "amber", overdue: false });
+    expect(statusView("needs_reply", at(2), now)).toMatchObject({ tone: "red", overdue: false });
+    expect(statusView("needs_reply", at(0.25), now).label).toBe("要対応 · 期限まで15分");
+    expect(statusView("needs_reply", at(-1), now)).toEqual({ label: "要対応 · 返信の期限切れ", tone: "red", overdue: true });
+    expect(statusView("needs_reply", null, now).label).toBe("要対応");
+    expect(statusView("waiting_customer", at(1), now).tone).toBe("gray");
+  });
+
+  it("Gmail で開くリンクは、Gmail のスレッド ID のときだけ", () => {
+    expect(gmailThreadUrl("1b00000000000002")).toBe("https://mail.google.com/mail/u/0/#all/1b00000000000002");
+    expect(gmailThreadUrl("javascript:alert(1)")).toBeNull();
+  });
+});

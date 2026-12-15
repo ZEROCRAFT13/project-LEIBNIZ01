@@ -132,3 +132,63 @@ export function findMailRefs(text: string): MailRefs {
 
 /** 本文の長さの上限（暗号化して置く。巨大なメールで DB を膨らませない） */
 export const MAX_BODY_CHARS = 100_000;
+
+/**
+ * 画面に出す本文：引用（「>」の行・「…wrote:」以下・元のメッセージ）と署名（「-- 」の行以下）を除く。
+ * Amazon の通知メールは「メッセージ:」から「メッセージの終わり」までだけ。除きすぎて空になったら全文のまま
+ */
+export function stripQuoted(text: string): string {
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  const start = lines.findIndex((l) => /^\s*-{3,}\s*メッセージ\s*[:：]\s*-{3,}\s*$/.test(l));
+  let body = lines;
+  if (start >= 0) {
+    const end = lines.findIndex((l, i) => i > start && /^\s*-{3,}\s*メッセージの終わり\s*-{3,}\s*$/.test(l));
+    body = lines.slice(start + 1, end > start ? end : undefined);
+  }
+  const out: string[] = [];
+  for (let i = 0; i < body.length; i++) {
+    const l = body[i];
+    if (l === "-- " || l === "--") break; // 署名
+    if (/^\s*-{2,}\s*(Original Message|元のメッセージ|Forwarded message|転送されたメッセージ)\s*-{2,}\s*$/i.test(l)) break;
+    if (/^On .+wrote:\s*$/.test(l)) break;
+    if (/^\s*\d{4}(年|\/|-)\s*\d{1,2}(月|\/|-)\s*\d{1,2}.*(<[^>]+@[^>]+>|wrote|書きました)[:：]?\s*$/.test(l)) break;
+    if (/^\s*>/.test(l)) continue;
+    out.push(l);
+  }
+  const s = out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  return s || text.trim();
+}
+
+/** 一覧の1行目に出す、本文の頭（改行は空白に） */
+export function previewOf(text: string, max = 80): string {
+  const s = stripQuoted(text).replace(/\s+/g, " ").trim();
+  return s.length > max ? `${s.slice(0, max)}…` : s;
+}
+
+export type ConversationStatus = "needs_reply" | "waiting_customer" | "closed" | "spam";
+export type StatusView = { label: string; tone: "amber" | "red" | "gray" | "blue"; overdue: boolean };
+
+/** 会話の状態の出し方。返信待ちで期限があれば、残り時間（切れていれば赤） */
+export function statusView(status: ConversationStatus, replyDueAt: Date | null, now: Date): StatusView {
+  if (status === "waiting_customer") return { label: "返信済み · お客様の返事待ち", tone: "gray", overdue: false };
+  if (status === "closed") return { label: "対応済み", tone: "gray", overdue: false };
+  if (status === "spam") return { label: "迷惑メール", tone: "gray", overdue: false };
+  if (!replyDueAt) return { label: "要対応", tone: "amber", overdue: false };
+  const ms = replyDueAt.getTime() - now.getTime();
+  if (ms <= 0) return { label: "要対応 · 返信の期限切れ", tone: "red", overdue: true };
+  const h = Math.floor(ms / 3_600_000);
+  return { label: h >= 1 ? `要対応 · 期限まで${h}時間` : `要対応 · 期限まで${Math.max(1, Math.floor(ms / 60_000))}分`, tone: h < 6 ? "red" : "amber", overdue: false };
+}
+
+/** Gmail の画面でこのスレッドを開くリンク（受け取ったアカウントでログインしているとき） */
+export function gmailThreadUrl(threadId: string): string | null {
+  return /^[0-9a-f]{8,32}$/.test(threadId) ? `https://mail.google.com/mail/u/0/#all/${threadId}` : null;
+}
+
+/** 状態を変える操作（人が押す）。送信はしない */
+export const STATUS_ACTIONS: Record<ConversationStatus, ConversationStatus[]> = {
+  needs_reply: ["waiting_customer", "closed", "spam"],
+  waiting_customer: ["needs_reply", "closed"],
+  closed: ["needs_reply"],
+  spam: ["needs_reply"],
+};

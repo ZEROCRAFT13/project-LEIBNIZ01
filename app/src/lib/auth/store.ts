@@ -33,6 +33,8 @@ export const INSPECTION_ROLES = ["ceo", "factory_manager", "inspector"];
 export const DOCUMENT_ROLES = ["ceo", "admin_lead", "factory_manager"];
 /** 売上・入金・手数料（お金の情報）を見られる役割。工場長と組立担当は見ない（仕様書 F6） */
 export const FINANCE_ROLES = ["ceo", "admin_lead"];
+/** 受信箱（お客様の問い合わせ。個人情報）を見られる役割（仕様書 F2：サポート担当） */
+export const INBOX_ROLES = ["ceo", "support"];
 
 export type Viewer = {
   sessionId: number;

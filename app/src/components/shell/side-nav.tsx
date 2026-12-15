@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { logoutAction } from "@/app/login/actions";
 import { NavLinks, type NavGroup } from "@/components/shell/nav-links";
-import { canAssemble, canDocuments, canFinance, canInspect, canManage, canPurchase, getViewer } from "@/lib/auth/session";
+import { canAssemble, canDocuments, canFinance, canInbox, canInspect, canManage, canPurchase, getViewer } from "@/lib/auth/session";
+import { inboxCounts } from "@/lib/pii/inbox";
 import { countOpenTasks } from "@/lib/tasks";
 
 // 左のメニュー（デザインの黒い帯）。ログインしている人と役割に合わせて出し分ける（見せ分けだけ。守りは各画面の require〜）。
@@ -11,12 +12,15 @@ export async function SideNav() {
   if (!viewer) return null;
 
   const tasks = viewer.kind === "worker" ? null : await countOpenTasks(viewer.roles);
+  const inbox = canInbox(viewer) ? await inboxCounts() : null;
+  const inboxOpen = inbox ? inbox.needsReply.amazon + inbox.needsReply.gmail + inbox.needsReply.line : 0;
   const groups: NavGroup[] =
     viewer.kind === "worker"
       ? [[{ href: "/assembly", label: "組立・梱包" }, ...(canInspect(viewer) ? [{ href: "/inspection", label: "検品" }] : [])]]
       : [
           [
             { href: "/", label: "ホーム" },
+            ...(inbox ? [{ href: "/inbox", label: "受信箱", badge: inboxOpen, urgent: inbox.overdue > 0 }] : []),
             { href: "/todo", label: "ToDo", badge: tasks?.open, urgent: (tasks?.overdue ?? 0) > 0 },
             { href: "/trace", label: "個体トレース" },
           ],
