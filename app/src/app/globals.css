@@ -7,11 +7,37 @@
   color-scheme: light;
 }
 
-/* 日本語が読みやすいように、パソコンに入っている日本語フォントを使う
-   （Webフォントを使わないので、ビルドにインターネット接続が要らない） */
+/* 見た目の決まり（最初のデザイン「ZERO-BIT 基幹システム」に合わせる）
+   ・文字：IBM Plex Sans JP（本文）と IBM Plex Mono（番号・金額）。フォントは npm の @fontsource から
+     アプリに同梱する（layout.tsx で読み込む。ビルドにも表示にも外への接続が要らない）
+   ・色：画面のあちこちで使っている stone（灰色）と blue を、デザインの色に置き換える。
+     各画面のクラスはそのままで、全部の画面がデザインの色になる */
 @theme inline {
-  --font-sans: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", "Noto Sans JP", system-ui, sans-serif;
-  --font-mono: ui-monospace, "Cascadia Mono", "Consolas", "Menlo", monospace;
+  --font-sans: "IBM Plex Sans JP", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", "Consolas", "Menlo", monospace;
+}
+
+@theme {
+  --color-stone-50: #fafaf7;
+  --color-stone-100: #f3f3ef; /* 画面の地 */
+  --color-stone-200: #edede8; /* 区切りの線（カードの中） */
+  --color-stone-300: #deded8; /* カードの枠 */
+  --color-stone-400: #cfcfc8; /* 入力欄・ボタンの枠 */
+  --color-stone-500: #7a7f88;
+  --color-stone-600: #5a5f69; /* 補足の文字 */
+  --color-stone-700: #41454d;
+  --color-stone-800: #262a33;
+  --color-stone-900: #15171c; /* 本文・左のメニュー */
+  --color-stone-950: #0d0f12;
+
+  --color-blue-50: #eef2fd;
+  --color-blue-100: #e6ecfc;
+  --color-blue-200: #c9d6fa;
+  --color-blue-300: #8fb0ff;
+  --color-blue-700: #2a59e0;
+  --color-blue-800: #1e4fd8; /* リンク・主なボタン */
+  --color-blue-900: #163ba3;
+  --color-blue-950: #1a44b8;
 }
 
 /* 文字色と背景色は画面側（layout.tsx の body）のクラスで決める。
@@ -19,5 +45,10 @@
 @layer base {
   body {
     font-family: var(--font-sans);
+  }
+  /* 番号・金額は等幅の数字で、桁がそろうようにする */
+  .font-mono,
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
   }
 }

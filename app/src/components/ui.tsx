@@ -4,12 +4,13 @@ import type { ReactNode } from "react";
 
 type Tone = "gray" | "blue" | "green" | "amber" | "red";
 
+// 色はデザインのタグに合わせる（灰・青・緑・橙＝注意・赤＝急ぎ）
 const toneClass: Record<Tone, string> = {
-  gray: "bg-stone-200 text-stone-800",
-  blue: "bg-blue-100 text-blue-900",
-  green: "bg-green-100 text-green-900",
-  amber: "bg-amber-100 text-amber-950",
-  red: "bg-red-100 text-red-900",
+  gray: "bg-stone-200 text-stone-700",
+  blue: "bg-blue-100 text-blue-950",
+  green: "bg-[#dff0e3] text-[#1b5129]",
+  amber: "bg-[#fdebd9] text-[#7a2e05]",
+  red: "bg-[#fbe1de] text-[#8a1c12]",
 };
 
 export function Tag({ tone = "gray", children }: { tone?: Tone; children: ReactNode }) {
@@ -32,9 +33,9 @@ export function Card({
   return (
     <section className="rounded-lg border border-stone-300 bg-white">
       {title && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 px-5 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-300 px-5 py-3.5">
           <h2 className="text-base font-bold">{title}</h2>
-          {aside && <div className="text-sm text-stone-600">{aside}</div>}
+          {aside && <div className="text-xs text-stone-600">{aside}</div>}
         </div>
       )}
       {children}
