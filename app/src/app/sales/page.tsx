@@ -14,7 +14,7 @@ export const metadata: Metadata = { title: "売上サマリー | ZERO-BIT" };
 
 export default function SalesPage({ searchParams }: PageProps<"/sales">) {
   return (
-    <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 px-4 py-8 sm:px-6">
+    <main className="flex w-full max-w-6xl flex-1 flex-col gap-5 px-4 py-7 sm:px-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold">売上サマリー</h1>
         <div className="flex flex-wrap gap-2">

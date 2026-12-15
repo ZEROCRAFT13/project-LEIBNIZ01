@@ -8,7 +8,7 @@ export const metadata: Metadata = { title: "設定 | ZERO-BIT" };
 
 export default function SettingsPage() {
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-5 px-4 py-8 sm:px-6">
+    <main className="flex w-full max-w-3xl flex-1 flex-col gap-5 px-4 py-7 sm:px-8">
       <h1 className="text-2xl font-bold">設定</h1>
       <Suspense fallback={<Loading />}>
         <SettingsMenu />

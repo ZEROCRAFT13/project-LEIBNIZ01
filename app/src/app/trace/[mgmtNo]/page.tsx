@@ -24,7 +24,7 @@ export const metadata: Metadata = { title: "個体トレース | ZERO-BIT" };
 
 export default function UnitTracePage({ params }: PageProps<"/trace/[mgmtNo]">) {
   return (
-    <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 px-4 py-8 sm:px-6">
+    <main className="flex w-full max-w-6xl flex-1 flex-col gap-5 px-4 py-7 sm:px-8">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-col gap-1">
           <Link href="/trace" className="text-sm text-blue-800 hover:underline">

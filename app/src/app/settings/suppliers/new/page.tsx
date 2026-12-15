@@ -9,7 +9,7 @@ export const metadata: Metadata = { title: "仕入先を追加 | ZERO-BIT" };
 
 export default function NewSupplierPage() {
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-5 px-4 py-8 sm:px-6">
+    <main className="flex w-full max-w-3xl flex-1 flex-col gap-5 px-4 py-7 sm:px-8">
       <Link href="/settings/suppliers" className="text-sm text-blue-800 hover:underline">
         ← 仕入先
       </Link>

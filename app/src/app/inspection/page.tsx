@@ -12,7 +12,7 @@ export const metadata: Metadata = { title: "検品 | ZERO-BIT" };
 
 export default function InspectionHomePage() {
   return (
-    <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-5 px-4 py-6">
+    <main className="flex w-full max-w-2xl flex-1 flex-col gap-5 px-4 py-7 sm:px-8">
       <h1 className="text-2xl font-bold">検品</h1>
       <Suspense fallback={<Loading />}>
         <InspectionHome />

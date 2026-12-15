@@ -22,7 +22,7 @@ const ERRORS: Record<string, string> = {
 
 export default function FreeePage({ searchParams }: PageProps<"/settings/freee">) {
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-5 px-4 py-8 sm:px-6">
+    <main className="flex w-full max-w-3xl flex-1 flex-col gap-5 px-4 py-7 sm:px-8">
       <Link href="/finance" className="text-sm text-blue-800 hover:underline">
         ← 売上・入金
       </Link>
