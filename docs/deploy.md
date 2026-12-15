@@ -73,6 +73,31 @@ Cloud Shell は、ブラウザの中で動くコマンドの画面です。何�
 
 途中で止まったら、表示を見て直し、同じコマンドをもう一度動かせば続きから進みます。
 
+### `setup.sh` を動かし直すとき（毎回この手順）
+
+あとの手順で「新しい `setup.sh` を動かし直す」と書いてあるときは、いつもこの手順です。何度動かしても、作ってあるものは飛ばします。
+
+1. 先に、`setup.sh` を変えた PR を GitHub でマージしておく（`main` にある版を取ってくるため）
+2. [Google Cloud のコンソール](https://console.cloud.google.com/) を開き、右上の `>_`（Cloud Shell をアクティブにする）を押す。下に黒い画面が開く
+3. 黒い画面に、次をそのまま貼って Enter（前の `setup.sh` を消して、新しい版を取ってくる）
+   ```
+   rm -f setup.sh && curl -fsSL -o setup.sh https://raw.githubusercontent.com/ZEROCRAFT13/project-LEIBNIZ01/main/infra/setup.sh && wc -l setup.sh
+   ```
+   `438 setup.sh` のように行数が出れば取れています。新しい版かどうかの確かめ方は、そのとき Claude が書きます（例：`grep -c gmail-inbox setup.sh` が 1 以上）。古いままなら、GitHub 側の更新に数分かかることがあるので、少し待ってもう一度
+4. プロジェクト ID を確かめる（分かっていれば飛ばす）
+   ```
+   gcloud projects list --format="value(projectId)"
+   ```
+5. 検証で動かす → 最後まで進んだら、本番で動かす（ID とドメインは自分のもの）
+   ```
+   bash setup.sh stg  検証のプロジェクトID stg.自社ドメイン
+   bash setup.sh prod 本番のプロジェクトID app.自社ドメイン
+   ```
+   - キーを聞かれたら、その手順で控えた値を貼って Enter（画面に出ません。チャットには貼らない）
+   - 最後に `✓` が並び、エラー（`✗`）がなければ終わり
+6. GitHub の Variables を足すように書いてあれば足す。**リポジトリの** Variables は Settings → Secrets and variables → Actions →「Variables」タブ →「New repository variable」。**環境ごと**（`staging`／`production`）の Variables は Settings → Environments → 環境を選ぶ →「Environment variables」→「Add variable」
+7. 反映する：Actions →「反映」→「Run workflow」→ 対象を選んで実行（検証 → 確かめてから本番）。Variables を足したあとは、マージで自動の反映が済んでいても、もう一度反映しないと効かない
+
 ## 手順6　ドメインの DNS に A レコードを足す
 
 ドメインを管理している会社（お名前.com・Google Domains の移管先・Cloudflare など）の DNS 設定で、手順5の最後に出た2つを足します。
@@ -110,7 +135,7 @@ app.自社ドメイン.   A   （本番の IP）
    | `GMAIL_ENABLED` | `true`（手順15。`setup.sh` を動かし直してから） |
    | `GMAIL_ADDRESS` | 仕入れの注文確認メールが届く**受信箱のアカウント**（手順15。例：`info@自社ドメイン`） |
    | `GMAIL_TO` | 仕入れに使っている別名のアドレス（任意。例：`support@自社ドメイン`）。決めると、このあて先のメールだけを読む |
-   | `GMAIL_INBOX_TO` | 受信箱で読む問い合わせ用のアドレス（手順19。コンマ区切り。**本番だけ**。検証には入れないか、ダミーしか届かない試し用の別名だけ） |
+   | `GMAIL_INBOX_TO` | 受信箱で読む問い合わせ用のアドレス（手順19。空白で区切る。**本番だけ**。検証には入れないか、ダミーしか届かない試し用の別名だけ） |
 
    どれも秘密の値ではありません（鍵は Google Cloud の中だけにあります）。チャットに貼ってもらえれば、こちらで入れることもできます。
 5. はじめの1回は、HTTPS の証明書ができる前に反映が終わることがあります。そのときは Variables に `ZB_SMOKE_TEST` = `off` を入れておき、証明書ができたら消します。
@@ -281,7 +306,7 @@ ZERO-BIT から freee の明細を読み、仕訳を登録するための接続�
 前提：手順15（Gmail をつなぐ）と手順18（個人情報の窓口）が済んでいること。別名は、手順15でつないだアカウントに届くものであること。
 
 1. Cloud Shell で新しい `setup.sh` を本番で動かし直す（5分ごとの呼び出し `gmail-inbox` が作られる。聞かれることはない）
-2. GitHub の Environment `production` の Variables に `GMAIL_INBOX_TO` = `info@自社ドメイン,support@自社ドメイン` を足して、本番に反映する
+2. GitHub の Environment `production` の Variables に `GMAIL_INBOX_TO` = `info@自社ドメイン support@自社ドメイン`（空白で区切る） を足して、本番に反映する
 3. セラーセントラルの「購入者とのメッセージ」の通知先を、`GMAIL_INBOX_TO` に入れたアドレス（例：`support@`）にする
 
 > **検証には `GMAIL_INBOX_TO` を入れない。** 入れると本物のお客様のメールが検証のデータベースに入ります（CLAUDE.md ルール1）。検証で試すときは、ダミーしか届かない試し用の別名（例：`inbox-test@`）を作ってそれだけを入れ、自分で作った文面のメールを送って確かめます。
