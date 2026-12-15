@@ -6,15 +6,16 @@ import { LocalLlmAlert } from "@/components/local-llm-alert";
 import { Loading, Tag } from "@/components/ui";
 import { adRatios, breakevenAcosPct } from "@/lib/amazon-ads/calc";
 import { adCampaignsForMonth, adLatestDate, adMonths } from "@/lib/amazon-ads/summary";
-import { canFinance, canManage, requireUser } from "@/lib/auth/session";
+import { canFinance, canInbox, canManage, requireUser } from "@/lib/auth/session";
 import { getRestockRows } from "@/lib/fba-restock";
 import { ymd } from "@/lib/format";
 import { money, nowLabel, restockMeter, taskHref } from "@/lib/home-calc";
+import { inboxCounts } from "@/lib/pii/inbox";
 import { getSalesSummary, summaryMonths } from "@/lib/sales-summary";
 import { listOpenTasks, type TaskRow } from "@/lib/tasks";
 
 // ホーム（デザイン「今日やること」）：やることの数、売上と広告、FBA の組立を始める期限、ToDo を1画面で見る。
-// 見せるものは役割で変える（売上と広告は代表・管理、FBA は管理する人）。返信待ちは受信箱（F2）ができてから足す。
+// 見せるものは役割で変える（売上と広告は代表・管理、FBA は管理する人）。返信待ち（受信箱）は代表・サポート担当に、件数だけ出す。
 export default function Home({ searchParams }: PageProps<"/">) {
   return (
     <main className="flex w-full flex-1 flex-col gap-6 px-4 py-7 sm:px-8 sm:pb-12">
@@ -77,6 +78,12 @@ async function Dashboard({ searchParams }: { searchParams: PageProps<"/">["searc
       {canManage(viewer) && <BackupAlert />}
       {canManage(viewer) && <LocalLlmAlert />}
 
+      {canInbox(viewer) && (
+        <Suspense fallback={null}>
+          <InboxWaiting />
+        </Suspense>
+      )}
+
       {canFinance(viewer) && (
         <Suspense fallback={<Loading />}>
           <SalesAndAds />
@@ -92,6 +99,33 @@ async function Dashboard({ searchParams }: { searchParams: PageProps<"/">["searc
         )}
       </div>
     </>
+  );
+}
+
+/** 返信待ち（受信箱）。件数だけで、件名・相手は出さない */
+async function InboxWaiting() {
+  const c = await inboxCounts();
+  const total = c.needsReply.amazon + c.needsReply.gmail + c.needsReply.line;
+  const parts = [
+    c.needsReply.amazon > 0 ? `Amazon ${c.needsReply.amazon}` : null,
+    c.needsReply.gmail > 0 ? `Gmail ${c.needsReply.gmail}` : null,
+    c.needsReply.line > 0 ? `LINE ${c.needsReply.line}` : null,
+  ].filter(Boolean);
+  return (
+    <section className={`${card} flex flex-wrap items-center justify-between gap-3 px-5 py-4`} aria-labelledby="inbox-h">
+      <div className="flex flex-col gap-1">
+        <h2 id="inbox-h" className="text-base font-bold">
+          返信待ち {total}件
+        </h2>
+        <div className="text-sm text-stone-700">
+          {total === 0 ? "返信を待っている問い合わせはありません" : parts.join(" · ")}
+          {c.overdue > 0 && <span className="ml-2 font-bold text-[#8a1c12]">期限切れ {c.overdue}件</span>}
+        </div>
+      </div>
+      <Link href={c.needsReply.amazon > 0 || c.needsReply.gmail === 0 ? "/inbox?ch=amazon" : "/inbox?ch=gmail"} className="text-sm">
+        受信箱を開く
+      </Link>
+    </section>
   );
 }
 
