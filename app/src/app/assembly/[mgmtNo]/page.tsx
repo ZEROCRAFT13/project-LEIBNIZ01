@@ -15,7 +15,7 @@ export const metadata: Metadata = { title: "組立 | ZERO-BIT" };
 
 export default function AssemblyUnitPage({ params, searchParams }: PageProps<"/assembly/[mgmtNo]">) {
   return (
-    <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-4 px-4 py-5">
+    <main className="flex w-full max-w-2xl flex-1 flex-col gap-4 px-4 py-7 sm:px-8">
       <Link href="/assembly" className="text-sm text-blue-800 hover:underline">
         ← 組立のトップ
       </Link>

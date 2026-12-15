@@ -24,7 +24,7 @@ const pageCss = `
 
 export default function PartSaleDocPage({ params, searchParams }: PageProps<"/finance/part-sales/[id]/print">) {
   return (
-    <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-5 px-4 py-8 sm:px-6 print:m-0 print:block print:max-w-none print:p-0">
+    <main className="flex w-full max-w-4xl flex-1 flex-col gap-5 px-4 py-7 sm:px-8 print:m-0 print:block print:max-w-none print:p-0">
       <style>{pageCss}</style>
       <Suspense fallback={<Loading />}>
         <Doc params={params} searchParams={searchParams} />

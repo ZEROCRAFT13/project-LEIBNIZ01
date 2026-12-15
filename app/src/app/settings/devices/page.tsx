@@ -12,7 +12,7 @@ export const metadata: Metadata = { title: "組立用の端末 | ZERO-BIT" };
 
 export default function DevicesPage() {
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-5 px-4 py-8 sm:px-6">
+    <main className="flex w-full max-w-3xl flex-1 flex-col gap-5 px-4 py-7 sm:px-8">
       <Link href="/settings" className="text-sm text-blue-800 hover:underline">
         ← 設定
       </Link>

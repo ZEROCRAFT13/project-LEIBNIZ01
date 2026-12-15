@@ -16,7 +16,7 @@ export const metadata: Metadata = { title: "自社出荷 | ZERO-BIT" };
 
 export default function FbmPage() {
   return (
-    <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-5 px-4 py-8 sm:px-6">
+    <main className="flex w-full max-w-4xl flex-1 flex-col gap-5 px-4 py-7 sm:px-8">
       <h1 className="text-2xl font-bold">自社出荷（Amazon）</h1>
       <p className="text-sm text-stone-600">
         自社出荷の注文に、出荷待ちの個体を管理番号で結びつけて発送します。送り状はセラーセントラルや運送会社のシステムで作ります。Amazon

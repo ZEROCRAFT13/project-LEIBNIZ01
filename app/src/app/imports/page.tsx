@@ -12,7 +12,7 @@ export const metadata: Metadata = { title: "輸入 | ZERO-BIT" };
 
 export default function ImportsPage() {
   return (
-    <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-5 px-4 py-8 sm:px-6">
+    <main className="flex w-full max-w-5xl flex-1 flex-col gap-5 px-4 py-7 sm:px-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold">輸入（代行業者の買い付けと前払い）</h1>
         <div className="flex gap-2">

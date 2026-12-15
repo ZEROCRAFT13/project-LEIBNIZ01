@@ -12,7 +12,7 @@ export const metadata: Metadata = { title: "freee への記帳（Amazon の入�
 
 export default function AmazonDealsPage() {
   return (
-    <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 px-4 py-8 sm:px-6">
+    <main className="flex w-full max-w-6xl flex-1 flex-col gap-5 px-4 py-7 sm:px-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold">freee への記帳（Amazon の入金）</h1>
         <div className="flex gap-2">

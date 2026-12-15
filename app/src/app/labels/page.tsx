@@ -11,7 +11,7 @@ export const metadata: Metadata = { title: "管理番号シール | ZERO-BIT" };
 
 export default function LabelsPage() {
   return (
-    <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-5 px-4 py-8 sm:px-6">
+    <main className="flex w-full max-w-4xl flex-1 flex-col gap-5 px-4 py-7 sm:px-8">
       <h1 className="text-2xl font-bold">管理番号シール</h1>
       <p className="text-sm text-stone-600">
         組立で発行した管理番号のシールを、事務所のPC（PT-P700・24mm テープ）で刷ります。1台につき本体と箱の2枚がふつうです。
