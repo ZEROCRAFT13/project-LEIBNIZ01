@@ -16,7 +16,7 @@
 // （接続先は PGHOST / PGPORT / PGUSER / PGPASSWORD で指定）。
 
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -33,6 +33,8 @@ const MIGRATE_TEST_DB = 'zerobit_migratetest';
 const APP_PASSWORD = process.env.ZB_APP_PASSWORD || 'zb-app-local-only';
 // 開発用だけで使う zb_backup（バックアップ用・読むだけ）のパスワード。バックアップのテストで使う
 const BACKUP_PASSWORD = 'zb-backup-local-only';
+// 開発用だけで使う zb_pii（個人情報の窓口）のパスワード
+const PII_PASSWORD = 'zb-pii-local-only';
 
 function fail(message) {
   console.error(`\n✗ ${message}`);
@@ -111,6 +113,7 @@ function prepare(db, { seed }) {
   const quoted = APP_PASSWORD.replaceAll("'", "''");
   psqlCommand(db, `ALTER ROLE zb_app PASSWORD '${quoted}'`);
   psqlCommand(db, `ALTER ROLE zb_backup WITH LOGIN PASSWORD '${BACKUP_PASSWORD}'`);
+  psqlCommand(db, `ALTER ROLE zb_pii WITH LOGIN PASSWORD '${PII_PASSWORD}'`);
 }
 
 // 流したマイグレーションを記録する（本番と同じ public.schema_migrations。npm run db:migrate がこれを見て続きから流す）
@@ -138,7 +141,7 @@ function adminUrl(db) {
 
 function runMigrator(db) {
   return run('node', [join(root, 'app', 'scripts', 'migrate.mjs')], {
-    env: { ...process.env, DATABASE_URL_ADMIN: adminUrl(db), ZB_APP_PASSWORD: APP_PASSWORD, ZB_BACKUP_PASSWORD: BACKUP_PASSWORD },
+    env: { ...process.env, DATABASE_URL_ADMIN: adminUrl(db), ZB_APP_PASSWORD: APP_PASSWORD, ZB_BACKUP_PASSWORD: BACKUP_PASSWORD, ZB_PII_PASSWORD: PII_PASSWORD },
     capture: true,
   });
 }
@@ -158,8 +161,9 @@ function appUrl(db, role = 'zb_app', password = APP_PASSWORD) {
 function writeAppEnv(db) {
   const file = join(root, 'app', '.env.local');
   const line = `DATABASE_URL=${appUrl(db)}`;
+  const piiLine = `DATABASE_URL_PII=${appUrl(db, 'zb_pii', PII_PASSWORD)}`;
   const lines = existsSync(file)
-    ? readFileSync(file, 'utf8').split(/\r?\n/).filter((l) => l && !l.startsWith('DATABASE_URL='))
+    ? readFileSync(file, 'utf8').split(/\r?\n/).filter((l) => l && !l.startsWith('DATABASE_URL=') && !l.startsWith('DATABASE_URL_PII='))
     : ['# 開発用。npm run db:reset / db:seed が DATABASE_URL を書き換える（git に入らない）'];
   // 開発用ログイン（Google の設定なしで画面を確かめる）。止めたいときは ZB_DEV_LOGIN=0 に書き換える
   if (!lines.some((l) => l.startsWith('ZB_DEV_LOGIN='))) lines.push('ZB_DEV_LOGIN=1');
@@ -167,7 +171,10 @@ function writeAppEnv(db) {
   if (!lines.some((l) => l.startsWith('ZB_STORAGE_DIR='))) lines.push(`ZB_STORAGE_DIR=${join(root, '.zerobit', 'documents')}`);
   if (!lines.some((l) => l.startsWith('ZB_INBOX_DIR='))) lines.push(`ZB_INBOX_DIR=${join(root, 'inbox')}`);
   mkdirSync(join(root, 'inbox'), { recursive: true });
-  writeFileSync(file, [...lines, line, ''].join('\n'));
+  // 個人情報（ダミーだけ）を暗号化する鍵。このPCの中だけで使う。一度作ったら変えない（変えると前のダミーが読めなくなる）
+  if (!lines.some((l) => l.startsWith('PII_ENC_KEY='))) lines.push(`PII_ENC_KEY=${randomBytes(32).toString('base64')}`);
+  if (!lines.some((l) => l.startsWith('PII_HASH_KEY='))) lines.push(`PII_HASH_KEY=${randomBytes(32).toString('base64')}`);
+  writeFileSync(file, [...lines, line, piiLine, ''].join('\n'));
   console.log(`→ app/.env.local の DATABASE_URL を ${db} に向けました`);
 }
 
@@ -227,7 +234,10 @@ switch (command) {
     console.log('→ app のテスト（vitest）');
     const r = run('npx', ['vitest', 'run'], {
       cwd: join(root, 'app'),
-      env: { ...process.env, DATABASE_URL: appUrl(APP_TEST_DB), DATABASE_URL_BACKUP: appUrl(APP_TEST_DB, 'zb_backup', BACKUP_PASSWORD) },
+      env: { ...process.env, DATABASE_URL: appUrl(APP_TEST_DB), DATABASE_URL_BACKUP: appUrl(APP_TEST_DB, 'zb_backup', BACKUP_PASSWORD),
+             DATABASE_URL_PII: appUrl(APP_TEST_DB, 'zb_pii', PII_PASSWORD),
+             // テスト用の鍵（ダミーのデータにだけ使う）
+             PII_ENC_KEY: Buffer.alloc(32, 11).toString('base64'), PII_HASH_KEY: Buffer.alloc(32, 22).toString('base64') },
     });
     process.exit(r.status ?? 1);
   }

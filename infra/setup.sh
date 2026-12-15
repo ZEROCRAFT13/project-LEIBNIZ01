@@ -115,8 +115,17 @@ if ! secret_exists zb-backup-password; then
   put_secret zb-backup-password "$BACKUP_PW"
   put_secret db-backup-url "postgres://zb_backup:${BACKUP_PW}@localhost/${DB_NAME}?host=/cloudsql/${CONN}"
 fi
+if ! secret_exists zb-pii-password; then
+  # 個人情報の窓口（ロール zb_pii）のパスワード（マイグレーションのジョブが設定する）。受信箱などが使う
+  PII_PW=$(rand 40)
+  put_secret zb-pii-password "$PII_PW"
+  put_secret database-url-pii "postgres://zb_pii:${PII_PW}@localhost/${DB_NAME}?host=/cloudsql/${CONN}"
+fi
+# 個人情報（問い合わせの本文・件名・相手）を暗号化する鍵と、検索用のハッシュの鍵。別々の値にする
+secret_exists pii-enc-key  || put_secret pii-enc-key  "$(openssl rand -base64 32)"
+secret_exists pii-hash-key || put_secret pii-hash-key "$(openssl rand -base64 32)"
 secret_exists zb-job-secret || put_secret zb-job-secret "$(rand 48)"
-ok "db-admin-url・zb-app-password・database-url・zb-backup-password・db-backup-url・zb-job-secret（自動で作った）"
+ok "db-admin-url・zb-app-password・database-url・zb-backup-password・db-backup-url・zb-pii-password・database-url-pii・pii-enc-key・pii-hash-key・zb-job-secret（自動で作った）"
 ask_secret google-client-id     "Google ログインのクライアント ID（docs/deploy.md の手順4で作ったもの）"
 ask_secret google-client-secret "Google ログインのクライアント シークレット"
 # freee（検証環境は freee のテスト用の事業所、本番は本番の事業所につなぐ。コールバック URL は1つのアプリに1つだけなので、環境ごとにアプリを作り、その環境のアプリの ID・Secret を入れる）。
@@ -283,14 +292,14 @@ else
 fi
 
 say "権限"
-RUN_SECRETS=(database-url google-client-id google-client-secret zb-job-secret gmail-token-key)
+RUN_SECRETS=(database-url database-url-pii pii-enc-key pii-hash-key google-client-id google-client-secret zb-job-secret gmail-token-key)
 [[ "$ENV_NAME" == prod ]] && RUN_SECRETS+=(sp-api-client-id sp-api-client-secret sp-api-refresh-token)
 [[ "$FREEE_READY" == true ]] && RUN_SECRETS+=(freee-client-id freee-client-secret freee-token-key)
 [[ "$ADS_READY" == true ]] && RUN_SECRETS+=(ads-client-id ads-client-secret ads-token-key)
 for s in "${RUN_SECRETS[@]}"; do
   gcloud secrets add-iam-policy-binding "$s" --member="serviceAccount:$RUN_SA" --role=roles/secretmanager.secretAccessor >/dev/null
 done
-for s in db-admin-url zb-app-password zb-backup-password; do # マイグレーションのジョブだけが使う（画面からは管理者で入れない：ルール2）
+for s in db-admin-url zb-app-password zb-backup-password zb-pii-password; do # マイグレーションのジョブだけが使う（画面からは管理者で入れない：ルール2）
   gcloud secrets add-iam-policy-binding "$s" --member="serviceAccount:$MIGRATE_SA" --role=roles/secretmanager.secretAccessor >/dev/null
 done
 for s in db-backup-url backup-age-recipient; do # バックアップのジョブだけが使う
