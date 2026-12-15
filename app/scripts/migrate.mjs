@@ -43,6 +43,7 @@ export async function migrate({
   url = process.env.DATABASE_URL_ADMIN,
   appPassword = process.env.ZB_APP_PASSWORD,
   backupPassword = process.env.ZB_BACKUP_PASSWORD,
+  piiPassword = process.env.ZB_PII_PASSWORD,
   log = console.log,
 } = {}) {
   if (!url) throw new Error('DATABASE_URL_ADMIN（管理者で接続する先）がありません');
@@ -83,6 +84,10 @@ export async function migrate({
     }
     if (backupPassword) {
       await client.query(`ALTER ROLE zb_backup WITH LOGIN PASSWORD ${client.escapeLiteral(backupPassword)}`);
+    }
+    if (piiPassword) {
+      // 個人情報の窓口（受信箱など）。アプリ本体とは別の利用者で入る（CLAUDE.md ルール2）
+      await client.query(`ALTER ROLE zb_pii WITH LOGIN PASSWORD ${client.escapeLiteral(piiPassword)}`);
     }
     log(`✓ マイグレーション：${applied}件を流しました（全部で ${files.length}件）`);
     return { applied, total: files.length };
