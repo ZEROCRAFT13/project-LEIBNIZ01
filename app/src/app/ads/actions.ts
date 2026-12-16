@@ -4,9 +4,9 @@ import { refresh } from "next/cache";
 import { requireAds } from "@/lib/auth/session";
 import { addAiNotes } from "@/lib/amazon-ads/ai-notes";
 import { approveProposal, generateProposals, rejectProposal, setTargetRatioPct } from "@/lib/amazon-ads/proposals";
-import { createFromDraft, discardDraft, recommendKeywords, saveDraft } from "@/lib/amazon-ads/create";
+import { createFromDraft, discardDraft, recommendKeywords, saveDraft, saveSdDraft } from "@/lib/amazon-ads/create";
 import type { KeywordRec } from "@/lib/amazon-ads/create-calc";
-import { parseDraftForm } from "@/lib/amazon-ads/create-calc";
+import { parseDraftForm, parseSdForm } from "@/lib/amazon-ads/create-calc";
 import { redirect } from "next/navigation";
 
 // 広告の変更案の操作。代表だけ（ルール4：広告の変更は人の承認を通す）。
@@ -57,8 +57,25 @@ export async function ratioAction(_prev: AdsActionState, formData: FormData): Pr
 /** 新しい広告の下書きを保存する（まだ何も作らない） */
 export async function saveDraftAction(_prev: AdsActionState, formData: FormData): Promise<AdsActionState> {
   const viewer = await requireAds("/ads/new");
+  const kind = formData.get("kind");
+  if (kind === "T00020" || kind === "T00030") {
+    const sd = parseSdForm({
+      tactic: kind,
+      name: formData.get("name"),
+      listingId: formData.get("listingId"),
+      dailyBudget: formData.get("dailyBudget"),
+      defaultBid: formData.get("defaultBid"),
+      kinds: formData.getAll("sdKind"),
+      asins: formData.get("asins"),
+      lookback: formData.get("lookback"),
+    });
+    if (!sd.ok) return sd;
+    const r = await saveSdDraft(viewer.user.id, sd.value);
+    if (!r.ok) return r;
+    redirect("/ads#drafts");
+  }
   const v = parseDraftForm({
-    targeting: formData.get("targeting"),
+    targeting: kind,
     name: formData.get("name"),
     listingId: formData.get("listingId"),
     dailyBudget: formData.get("dailyBudget"),

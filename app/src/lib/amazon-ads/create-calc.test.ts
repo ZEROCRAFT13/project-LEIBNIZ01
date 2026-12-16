@@ -105,3 +105,41 @@ describe("おすすめキーワード", () => {
     expect(parseKeywordRecs(null)).toEqual([]);
   });
 });
+
+import { parseSdForm, sdAdGroupBody, sdCampaignBody, sdCreatedIds, sdExpression, sdProductAdBody, sdTargetKey, sdTargetsBody } from "@/lib/amazon-ads/create-calc";
+
+describe("SD の下書き", () => {
+  const base = { name: "テスト SD", listingId: "3", dailyBudget: "1000", defaultBid: "40", asins: "", lookback: "30" };
+  it("商品ターゲティング：似ている商品と、指定した ASIN（そろえて重なりを消す）", () => {
+    const r = parseSdForm({ ...base, tactic: "T00020", kinds: ["similar_product", "asin", "views_exact"], asins: "b0abcdefgh, B0ABCDEFGH\nB0ZZZZZZZ1" });
+    expect(r).toEqual({
+      ok: true,
+      value: { name: "テスト SD", listingId: 3, dailyBudget: 1000, defaultBid: 40, tactic: "T00020", targets: [{ kind: "similar_product" }, { kind: "asin", value: "B0ABCDEFGH" }, { kind: "asin", value: "B0ZZZZZZZ1" }] },
+    });
+    expect(parseSdForm({ ...base, tactic: "T00020", kinds: ["asin"], asins: "X123" })).toMatchObject({ ok: false, message: expect.stringContaining("X123") });
+    expect(parseSdForm({ ...base, tactic: "T00020", kinds: [] })).toMatchObject({ ok: false });
+  });
+  it("オーディエンス：見た人・似た商品を見た人・買った人に、さかのぼる日数を付ける", () => {
+    expect(parseSdForm({ ...base, tactic: "T00030", kinds: ["views_exact", "purchases_exact", "asin"], lookback: "90" })).toMatchObject({
+      ok: true,
+      value: { tactic: "T00030", targets: [{ kind: "views_exact", lookback: 90 }, { kind: "purchases_exact", lookback: 90 }] },
+    });
+    expect(parseSdForm({ ...base, tactic: "T00030", kinds: ["views_exact"], lookback: "45" })).toMatchObject({ ok: false });
+  });
+  it("SD の API に送る中身", () => {
+    expect(sdCampaignBody({ name: "x", tactic: "T00030", dailyBudget: 1000 }, "2026-12-16")).toEqual([
+      { name: "x", tactic: "T00030", startDate: "20261216", state: "enabled", budget: 1000, budgetType: "daily", costType: "cpc" },
+    ]);
+    expect(sdAdGroupBody("11", "g", 40)).toEqual([{ campaignId: 11, name: "g", defaultBid: 40, bidOptimization: "clicks", state: "enabled" }]);
+    expect(sdProductAdBody("11", "22", "ZB-G5060-R5-FBA")).toEqual([{ campaignId: 11, adGroupId: 22, sku: "ZB-G5060-R5-FBA", state: "enabled" }]);
+    expect(sdExpression({ kind: "views_similar", lookback: 14 })).toEqual([{ type: "views", value: [{ type: "similarProduct" }, { type: "lookback", value: "14" }] }]);
+    expect(sdTargetsBody("22", [{ kind: "asin", value: "B0ABCDEFGH" }], 40)).toEqual([
+      { adGroupId: 22, state: "enabled", expressionType: "manual", bid: 40, expression: [{ type: "asinSameAs", value: "B0ABCDEFGH" }] },
+    ]);
+    expect(sdTargetKey({ kind: "views_exact", lookback: 30 })).toBe("views_exact:30");
+  });
+  it("SD の返事：成功の ID と、失敗の理由", () => {
+    expect(sdCreatedIds([{ code: "SUCCESS", targetId: 1 }, { code: "INVALID_ARGUMENT", description: "bad asin" }], "targetId")).toEqual({ ids: ["1", null], error: "bad asin" });
+    expect(sdCreatedIds([], "campaignId")).toMatchObject({ ids: [], error: expect.any(String) });
+  });
+});

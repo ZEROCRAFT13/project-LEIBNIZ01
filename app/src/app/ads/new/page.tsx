@@ -30,9 +30,9 @@ async function NewAd() {
         <p className="text-sm">
           <Link href="/ads">← 広告の運用</Link>
         </p>
-        <h1 className="text-2xl font-bold">新しい広告（SP）</h1>
+        <h1 className="text-2xl font-bold">新しい広告（SP・SD）</h1>
         <p className="text-sm leading-7 text-stone-700">
-          中身を入れて下書きを保存し、「広告の運用」の画面で「承認して作成」を押すと、Amazon にキャンペーン・広告グループ・広告（とキーワード）を作ります。SD・SB はあとで足します。
+          中身を入れて下書きを保存し、「広告の運用」の画面で「承認して作成」を押すと、Amazon にキャンペーン・広告グループ・広告と、キーワード（SP マニュアル）・ターゲット（SD）を作ります。SB はあとで足します。
         </p>
       </header>
       {listings.length === 0 ? (

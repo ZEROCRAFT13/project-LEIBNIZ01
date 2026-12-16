@@ -12,7 +12,7 @@ import { requireAds } from "@/lib/auth/session";
 import { ymdHm } from "@/lib/format";
 import { DecideButtons, DraftButtons, RatioForm, RegenerateButton } from "./forms";
 import { listDrafts } from "@/lib/amazon-ads/create";
-import { MATCH_LABEL } from "@/lib/amazon-ads/create-calc";
+import { MATCH_LABEL, SD_TACTIC_LABEL, sdTargetKey, sdTargetText } from "@/lib/amazon-ads/create-calc";
 
 export const metadata: Metadata = { title: "広告の運用 | ZERO-BIT" };
 
@@ -123,7 +123,9 @@ async function Ads() {
               <li key={d.id} className="flex flex-col gap-2.5 rounded-lg border border-stone-300 bg-white px-5 py-4">
                 <div className="flex flex-wrap items-center gap-2">
                   <Tag tone={d.status === "failed" ? "red" : "amber"}>{d.status === "failed" ? "作るのに失敗" : "承認待ち"}</Tag>
-                  <span className="font-mono text-xs text-stone-600">SP {d.targeting === "auto" ? "オート" : "マニュアル"}</span>
+                  <span className="font-mono text-xs text-stone-600">
+                    {d.adProduct === "sd" && d.tactic ? `SD ${SD_TACTIC_LABEL[d.tactic]}` : `SP ${d.targeting === "auto" ? "オート" : "マニュアル"}`}
+                  </span>
                   <span className="font-medium">{d.name}</span>
                 </div>
                 <div className="text-sm text-stone-700">
@@ -141,6 +143,16 @@ async function Ads() {
                       ))}
                     </ul>
                   </details>
+                )}
+                {d.sdTargets.length > 0 && (
+                  <ul className="flex flex-col gap-0.5 pl-4 text-sm text-stone-700">
+                    {d.sdTargets.map((t) => (
+                      <li key={sdTargetKey(t)}>
+                        {sdTargetText(t)}
+                        {d.targetsDone.includes(sdTargetKey(t)) && <span className="ml-1 text-xs text-green-800">作成済み</span>}
+                      </li>
+                    ))}
+                  </ul>
                 )}
                 {d.error && <p className="text-sm text-[#8a1c12]">前回のエラー：{d.error}</p>}
                 <DraftButtons id={d.id} label={d.name} retry={d.status === "failed"} canDiscard={d.status === "draft" || d.campaignId === null} />

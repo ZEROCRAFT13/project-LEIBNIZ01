@@ -36,6 +36,13 @@ const fake = (async (input: string | URL, init?: RequestInit) => {
       207,
     );
   }
+  // SD（従来の API）：配列で送り、配列で返る
+  if (url.pathname.startsWith("/sd/")) {
+    const res = url.pathname.split("/").pop();
+    const key = { campaigns: "campaignId", adGroups: "adGroupId", productAds: "adId", targets: "targetId" }[res as string]!;
+    const rows = body as unknown as { expression?: { value?: string }[] }[];
+    return json(rows.map((r) => (r.expression?.[0]?.value === "B0BADBAD01" ? { code: "INVALID_ARGUMENT", description: "テスト：使えない ASIN" } : { code: "SUCCESS", [key]: Number(id()) })));
+  }
   return json({}, 404);
 }) as unknown as typeof fetch;
 
@@ -121,5 +128,29 @@ describe("おすすめキーワード（読むだけ）", () => {
     expect(sent!.headers["Content-Type"]).toBe("application/vnd.spkeywordsrecommendation.v5+json");
     expect(sent!.body).toMatchObject({ asins: ["B0ZBDUMMY1"] });
     expect(await recommendKeywords(owner, 999999, config, recFake)).toMatchObject({ ok: false });
+  });
+});
+
+describe("SD の作成", () => {
+  it("キャンペーン（狙い方・開始日）→ 広告グループ → 広告（出品 SKU）→ ターゲット。失敗したターゲットだけやり直す", async () => {
+    const { saveSdDraft } = await import("@/lib/amazon-ads/create");
+    calls.length = 0;
+    const d = (await saveSdDraft(owner, {
+      name: "テスト SD 商品", listingId: listing, dailyBudget: 1500, defaultBid: 40, tactic: "T00020",
+      targets: [{ kind: "similar_product" }, { kind: "asin", value: "B0BADBAD01" }],
+    })) as { id: number };
+    const r = await createFromDraft(owner, d.id, config, fake, new Date("2026-12-16T03:00:00Z"));
+    expect(r).toMatchObject({ ok: false, message: expect.stringContaining("使えない ASIN") });
+    expect(calls.map((c) => c.path)).toEqual(["/sd/campaigns", "/sd/adGroups", "/sd/productAds", "/sd/targets"]);
+    expect(calls[0].body).toEqual([{ name: "テスト SD 商品", tactic: "T00020", startDate: "20261216", state: "enabled", budget: 1500, budgetType: "daily", costType: "cpc" }]);
+    expect(calls[2].body).toMatchObject([{ sku: "ZB-G5060-R5-FBA" }]);
+    const open = (await listDrafts()).open.find((x) => x.id === d.id)!;
+    expect(open).toMatchObject({ status: "failed", tactic: "T00020", targetsDone: ["similar_product"] });
+    const [camp] = await query<{ ad_product: string; cost_type: string }>(`SELECT ad_product, cost_type FROM core.ad_campaigns WHERE campaign_id = $1`, [open.campaignId]);
+    expect(camp).toEqual({ ad_product: "sd", cost_type: "cpc" });
+    // やり直しはターゲットの失敗した分だけ（まだ失敗する）
+    calls.length = 0;
+    await createFromDraft(owner, d.id, config, fake);
+    expect(calls.map((c) => [c.path, (c.body as unknown as unknown[]).length])).toEqual([["/sd/targets", 1]]);
   });
 });
