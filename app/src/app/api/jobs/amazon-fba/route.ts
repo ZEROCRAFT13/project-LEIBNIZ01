@@ -3,21 +3,30 @@ import { syncFbaInventory } from "@/lib/amazon/fba-sync";
 import { jobSecretOk } from "@/lib/amazon/job-auth";
 import { createSpApi, spApiConfigFromEnv } from "@/lib/amazon/sp-api";
 import { updateFbmPlanTasks } from "@/lib/fbm-plan";
+import { stepListingsImport } from "@/lib/amazon/listings-report";
 
 // FBA の在庫と販売ペースの取り込み（Cloud Scheduler から1時間ごとに呼ぶ）。
 // あわせて、自社出荷の作り置き・出品数の直しの ToDo を見直す（lib/fbm-plan.ts）。
+// 出品詳細レポート（セラー SKU と ASIN）も1日1回読み込む（頼む → 次の回で取る。機種へのひもづけは人が画面で決める）。
 // 合言葉（Authorization: Bearer …）がないと動かない。返すのは件数だけ。
 
 export async function POST(request: NextRequest) {
   if (!jobSecretOk(request.headers.get("authorization"))) return new Response("Unauthorized", { status: 401 });
   const config = spApiConfigFromEnv();
   if (!config) return Response.json({ ok: false, error: "SP-API のキーが設定されていません" }, { status: 503 });
-  const r = await syncFbaInventory(createSpApi(config), "incremental");
+  const api = createSpApi(config);
+  const r = await syncFbaInventory(api, "incremental");
+  let listings = null;
+  try {
+    listings = (await stepListingsImport(api)).status;
+  } catch {
+    // 次の回（1時間後）にやり直す
+  }
   let fbmPlan = null;
   try {
     fbmPlan = await updateFbmPlanTasks();
   } catch {
     // 次の回（1時間後）にやり直す
   }
-  return Response.json({ ...r, fbmPlan }, { status: r.ok ? 200 : 502 });
+  return Response.json({ ...r, fbmPlan, listings }, { status: r.ok ? 200 : 502 });
 }

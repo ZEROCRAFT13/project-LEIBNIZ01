@@ -38,7 +38,7 @@ async function NewAd() {
       </header>
       {listings.length === 0 ? (
         <p role="status" className="rounded-md bg-[#fdebd9] px-4 py-3 text-sm text-[#7a2e05]">
-          広告できる出品がありません。先に 設定 → 出品 で、機種の出品（セラー SKU と ASIN）を登録してください。
+          広告できる出品がありません。先に「設定 → Amazon の出品」で、読み込んだセラー SKU と ASIN を機種にひもづけてください。
         </p>
       ) : (
         <NewCampaignForm listings={listings} month={todayJst().slice(0, 7)} capRoom={cs.cap === null ? null : Math.max(0, cs.cap - cs.used - cs.drafts)} />

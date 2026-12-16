@@ -81,6 +81,15 @@ async function SettingsMenu() {
       </li>
       <li>
         <Link
+          href="/settings/listings"
+          className="flex flex-col gap-1 rounded-lg border border-stone-300 bg-white p-5 hover:border-blue-700"
+        >
+          <span className="font-bold">Amazon の出品</span>
+          <span className="text-sm text-stone-600">出品詳細レポートから読み込んだセラー SKU と ASIN を、機種にひもづける</span>
+        </Link>
+      </li>
+      <li>
+        <Link
           href="/settings/inbox"
           className="flex flex-col gap-1 rounded-lg border border-stone-300 bg-white p-5 hover:border-blue-700"
         >
