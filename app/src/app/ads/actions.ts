@@ -4,6 +4,9 @@ import { refresh } from "next/cache";
 import { requireAds } from "@/lib/auth/session";
 import { addAiNotes } from "@/lib/amazon-ads/ai-notes";
 import { approveProposal, generateProposals, rejectProposal, setTargetRatioPct } from "@/lib/amazon-ads/proposals";
+import { createFromDraft, discardDraft, saveDraft } from "@/lib/amazon-ads/create";
+import { parseDraftForm } from "@/lib/amazon-ads/create-calc";
+import { redirect } from "next/navigation";
 
 // 広告の変更案の操作。代表だけ（ルール4：広告の変更は人の承認を通す）。
 // 「承認して反映」を押したときだけ広告 API で変える。
@@ -46,6 +49,42 @@ export async function ratioAction(_prev: AdsActionState, formData: FormData): Pr
   const viewer = await requireAds("/ads");
   const pct = Number(formData.get("pct"));
   const r = await setTargetRatioPct({ kind: "user", userId: viewer.user.id }, pct);
+  refresh();
+  return r;
+}
+
+/** 新しい広告の下書きを保存する（まだ何も作らない） */
+export async function saveDraftAction(_prev: AdsActionState, formData: FormData): Promise<AdsActionState> {
+  const viewer = await requireAds("/ads/new");
+  const v = parseDraftForm({
+    targeting: formData.get("targeting"),
+    name: formData.get("name"),
+    listingId: formData.get("listingId"),
+    dailyBudget: formData.get("dailyBudget"),
+    defaultBid: formData.get("defaultBid"),
+    keywords: formData.get("keywords"),
+  });
+  if (!v.ok) return v;
+  const r = await saveDraft(viewer.user.id, v.value);
+  if (!r.ok) return r;
+  redirect("/ads#drafts");
+}
+
+/** 承認して作る（広告 API で本当に作る） */
+export async function createDraftAction(_prev: AdsActionState, formData: FormData): Promise<AdsActionState> {
+  const viewer = await requireAds("/ads");
+  const id = idOf(formData);
+  if (!id) return { ok: false, message: "下書きが見つかりません。" };
+  const r = await createFromDraft(viewer.user.id, id);
+  refresh();
+  return r;
+}
+
+export async function discardDraftAction(_prev: AdsActionState, formData: FormData): Promise<AdsActionState> {
+  const viewer = await requireAds("/ads");
+  const id = idOf(formData);
+  if (!id) return { ok: false, message: "下書きが見つかりません。" };
+  const r = await discardDraft(viewer.user.id, id);
   refresh();
   return r;
 }

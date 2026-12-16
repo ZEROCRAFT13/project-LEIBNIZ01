@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
-import { approveAction, ratioAction, regenerateAction, rejectAction, type AdsActionState } from "./actions";
+import { approveAction, createDraftAction, discardDraftAction, ratioAction, regenerateAction, rejectAction, type AdsActionState } from "./actions";
 
 function Message({ state }: { state: AdsActionState }) {
   if (!state) return null;
@@ -68,5 +68,37 @@ export function RatioForm({ pct }: { pct: number }) {
       </label>
       <Message state={s} />
     </form>
+  );
+}
+
+/** 下書き：承認して作成・破棄 */
+export function DraftButtons({ id, label, retry, canDiscard }: { id: number; label: string; retry: boolean; canDiscard: boolean }) {
+  const [a, create, creating] = useActionState(createDraftAction, null);
+  const [d, discard, discarding] = useActionState(discardDraftAction, null);
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex flex-wrap gap-2">
+        <form
+          action={create}
+          onSubmit={(e) => {
+            if (!window.confirm(`「${label}」を Amazon に作ります。作るとすぐ配信が始まります。よろしいですか？`)) e.preventDefault();
+          }}
+        >
+          <input type="hidden" name="id" value={id} />
+          <button type="submit" disabled={creating || discarding} className="inline-flex min-h-9 items-center rounded-md border border-blue-800 bg-blue-800 px-3.5 text-sm font-medium text-white disabled:opacity-60">
+            {creating ? "作っています…" : retry ? "続きから作り直す" : "承認して作成"}
+          </button>
+        </form>
+        {canDiscard && (
+          <form action={discard}>
+            <input type="hidden" name="id" value={id} />
+            <button type="submit" disabled={creating || discarding} className="inline-flex min-h-9 items-center rounded-md border border-[#cfcfc8] bg-white px-3.5 text-sm font-medium text-stone-900 disabled:opacity-60">
+              破棄
+            </button>
+          </form>
+        )}
+      </div>
+      <Message state={a ?? d} />
+    </div>
   );
 }

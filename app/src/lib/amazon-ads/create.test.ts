@@ -1,0 +1,107 @@
+// 新しい広告の作成：下書き → 承認して作成（テスト用 DB。広告 API はまねる。名前・数字は作ったダミー）
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { adsConfigFromEnv } from "@/lib/amazon-ads/calc";
+import { saveAdsConnection } from "@/lib/amazon-ads/connection";
+import { createFromDraft, discardDraft, listDrafts, saveDraft } from "@/lib/amazon-ads/create";
+import { getPool, query } from "@/lib/db";
+
+const config = adsConfigFromEnv({ ADS_CLIENT_ID: "amzn1.application-oa2-client.test", ADS_CLIENT_SECRET: "cs", ADS_TOKEN_KEY: Buffer.alloc(32, 7).toString("base64") })!;
+const calls: { path: string; body: { [k: string]: { [k: string]: unknown }[] } }[] = [];
+let failAdGroupOnce = false;
+let n = 95000;
+const fake = (async (input: string | URL, init?: RequestInit) => {
+  const url = new URL(String(input));
+  const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status });
+  if (url.hostname === "api.amazon.co.jp") return json({ access_token: "Atza|test" });
+  const body = JSON.parse(String(init?.body));
+  calls.push({ path: url.pathname, body });
+  const id = () => String(++n);
+  if (url.pathname === "/adsApi/v1/create/campaigns") return json({ success: [{ index: 0, campaign: { campaignId: id() } }], error: [] }, 207);
+  if (url.pathname === "/adsApi/v1/create/adGroups") {
+    if (failAdGroupOnce) {
+      failAdGroupOnce = false;
+      return json({ success: [], error: [{ index: 0, errors: [{ code: "INVALID_ARGUMENT", message: "テスト：広告グループの失敗" }] }] }, 207);
+    }
+    return json({ success: [{ index: 0, adGroup: { adGroupId: id() } }], error: [] }, 207);
+  }
+  if (url.pathname === "/adsApi/v1/create/ads") return json({ success: [{ index: 0, ad: { adId: id() } }], error: [] }, 207);
+  if (url.pathname === "/adsApi/v1/create/targets") {
+    const ts = body.targets as { targetDetails: { keywordTarget: { keyword: string } } }[];
+    const bad = ts.map((t, i) => (t.targetDetails.keywordTarget.keyword === "だめな語" ? i : -1)).filter((i) => i >= 0);
+    return json(
+      {
+        success: ts.map((_, i) => i).filter((i) => !bad.includes(i)).map((i) => ({ index: i, target: { targetId: id() } })),
+        error: bad.map((i) => ({ index: i, errors: [{ message: "テスト：使えないキーワード" }] })),
+      },
+      207,
+    );
+  }
+  return json({}, 404);
+}) as unknown as typeof fetch;
+
+let owner = 0;
+let listing = 0;
+beforeAll(async () => {
+  owner = (await query<{ id: number }>("SELECT id FROM core.users WHERE email = 'owner@zerobit.example'"))[0].id;
+  listing = (await query<{ id: number }>("SELECT l.id::int AS id FROM core.amazon_listings l WHERE l.seller_sku = 'ZB-G5060-R5-FBA'"))[0].id;
+  await saveAdsConnection(owner, config, "Atzr|refresh-dummy", { profileId: "1234567890", name: "テストストア" });
+});
+afterAll(async () => {
+  await getPool().end();
+});
+
+describe("新しい広告の作成", () => {
+  it("オート：下書きを保存しただけでは何も作らない。承認するとキャンペーン → 広告グループ → 広告（出品 SKU）の順に作る", async () => {
+    const d = await saveDraft(owner, { targeting: "auto", name: "テスト オート", listingId: listing, dailyBudget: 1000, defaultBid: 45, keywords: [] });
+    expect(d.ok).toBe(true);
+    expect(calls).toEqual([]);
+    const id = (d as { id: number }).id;
+    expect(await createFromDraft(owner, id, config, fake)).toMatchObject({ ok: true });
+    expect(calls.map((c) => c.path)).toEqual(["/adsApi/v1/create/campaigns", "/adsApi/v1/create/adGroups", "/adsApi/v1/create/ads"]);
+    expect(calls[0].body.campaigns[0]).toMatchObject({ name: "テスト オート", autoCreationSettings: { autoCreateTargets: true } });
+    expect(calls[2].body.ads[0]).toMatchObject({ creative: { productCreative: { productCreativeSettings: { advertisedProduct: { productId: "ZB-G5060-R5-FBA", productIdType: "SKU" } } } } });
+    const [row] = await query<{ status: string; campaign_id: string }>(`SELECT status, campaign_id FROM core.ad_campaign_drafts WHERE id = $1`, [id]);
+    expect(row.status).toBe("created");
+    expect(await query(`SELECT name, targeting, daily_budget::int FROM core.ad_campaigns WHERE campaign_id = $1`, [row.campaign_id])).toEqual([
+      { name: "テスト オート", targeting: "auto", daily_budget: 1000 },
+    ]);
+    expect(await createFromDraft(owner, id, config, fake)).toMatchObject({ ok: false });
+  });
+
+  it("マニュアル：途中で失敗したら作れたところまで残し、やり直しは続きから（キャンペーン・作れたキーワードを二重に作らない）", async () => {
+    calls.length = 0;
+    const d = (await saveDraft(owner, {
+      targeting: "manual", name: "テスト マニュアル", listingId: listing, dailyBudget: 2000, defaultBid: 50,
+      keywords: [{ keyword: "ゲーミングpc", matchType: "EXACT", bid: 60 }, { keyword: "だめな語", matchType: "BROAD", bid: null }],
+    })) as { id: number };
+    failAdGroupOnce = true;
+    expect(await createFromDraft(owner, d.id, config, fake)).toMatchObject({ ok: false, message: expect.stringContaining("広告グループの失敗") });
+    let open = (await listDrafts()).open.find((x) => x.id === d.id)!;
+    expect(open).toMatchObject({ status: "failed" });
+    expect(open.campaignId).not.toBeNull();
+
+    // やり直し：広告グループから。キーワードは1つ失敗
+    expect((await createFromDraft(owner, d.id, config, fake)).ok).toBe(false);
+    open = (await listDrafts()).open.find((x) => x.id === d.id)!;
+    expect(open.keywordsDone).toEqual(["EXACT:ゲーミングpc"]);
+    expect(open.error).toContain("使えないキーワード");
+    // 途中まで作ったものは破棄できない（セラーセントラルで止める）
+    expect(await discardDraft(owner, d.id)).toMatchObject({ ok: false });
+
+    expect(calls.map((c) => c.path)).toEqual([
+      "/adsApi/v1/create/campaigns",
+      "/adsApi/v1/create/adGroups",
+      "/adsApi/v1/create/adGroups",
+      "/adsApi/v1/create/ads",
+      "/adsApi/v1/create/targets",
+    ]);
+    expect(calls[4].body.targets.map((t) => t.bid)).toEqual([{ bid: 60 }, { bid: 50 }]);
+  });
+
+  it("下書きは破棄できる。破棄・作成したものは書き換えられない", async () => {
+    const d = (await saveDraft(owner, { targeting: "auto", name: "テスト 破棄", listingId: listing, dailyBudget: 500, defaultBid: 30, keywords: [] })) as { id: number };
+    expect(await discardDraft(owner, d.id)).toMatchObject({ ok: true });
+    await expect(getPool().query(`UPDATE core.ad_campaign_drafts SET status = 'draft', decided_by = NULL, decided_at = NULL WHERE id = $1`, [d.id])).rejects.toThrow(/変えられません/);
+    expect(await saveDraft(owner, { targeting: "auto", name: "x", listingId: 999999, dailyBudget: 500, defaultBid: 30, keywords: [] })).toMatchObject({ ok: false });
+  });
+});

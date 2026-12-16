@@ -41,7 +41,7 @@ export async function SideNav() {
             ...(canFinance(viewer)
               ? [
                   { href: "/sales", label: "売上・広告" },
-                  ...(adProposals !== null ? [{ href: "/ads", label: "広告の変更案", badge: adProposals }] : []),
+                  ...(adProposals !== null ? [{ href: "/ads", label: "広告の運用", badge: adProposals }] : []),
                   { href: "/finance", label: "会計・入金" },
                 ]
               : []),

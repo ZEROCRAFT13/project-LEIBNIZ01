@@ -1,0 +1,47 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { Suspense } from "react";
+import { Loading } from "@/components/ui";
+import { listAdListings } from "@/lib/amazon-ads/create";
+import { requireAds } from "@/lib/auth/session";
+import { todayJst } from "@/lib/format";
+import { NewCampaignForm } from "./form";
+
+export const metadata: Metadata = { title: "新しい広告 | ZERO-BIT" };
+
+// 新しい広告キャンペーンの下書き（仕様書 F14）。いまは SP のオート・マニュアル。保存しても、承認するまで Amazon には何も作らない。
+
+export default function NewAdPage() {
+  return (
+    <main className="flex w-full flex-1 flex-col gap-5 px-4 py-7 sm:px-8">
+      <Suspense fallback={<Loading />}>
+        <NewAd />
+      </Suspense>
+    </main>
+  );
+}
+
+async function NewAd() {
+  await requireAds("/ads/new");
+  const listings = await listAdListings();
+  return (
+    <>
+      <header className="flex flex-col gap-2">
+        <p className="text-sm">
+          <Link href="/ads">← 広告の運用</Link>
+        </p>
+        <h1 className="text-2xl font-bold">新しい広告（SP）</h1>
+        <p className="text-sm leading-7 text-stone-700">
+          中身を入れて下書きを保存し、「広告の運用」の画面で「承認して作成」を押すと、Amazon にキャンペーン・広告グループ・広告（とキーワード）を作ります。SD・SB はあとで足します。
+        </p>
+      </header>
+      {listings.length === 0 ? (
+        <p role="status" className="rounded-md bg-[#fdebd9] px-4 py-3 text-sm text-[#7a2e05]">
+          広告できる出品がありません。先に 設定 → 出品 で、機種の出品（セラー SKU と ASIN）を登録してください。
+        </p>
+      ) : (
+        <NewCampaignForm listings={listings} month={todayJst().slice(0, 7)} />
+      )}
+    </>
+  );
+}

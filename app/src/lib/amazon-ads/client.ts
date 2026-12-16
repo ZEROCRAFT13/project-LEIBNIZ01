@@ -66,6 +66,7 @@ const WRITE_PATHS: { method: "POST" | "PUT"; path: RegExp }[] = [
   { method: "POST", path: /^\/adsApi\/v1\/update\/campaigns$/ },
   { method: "PUT", path: /^\/sd\/campaigns$/ },
   { method: "POST", path: /^\/adsApi\/v1\/(update|create)\/targets$/ },
+  { method: "POST", path: /^\/adsApi\/v1\/create\/(campaigns|adGroups|ads)$/ },
   { method: "PUT", path: /^\/sd\/targets$/ },
 ];
 
@@ -192,4 +193,9 @@ export async function updateTargets(call: Call, product: "sp" | "sb" | "sd", bod
 /** キーワード（または除外）を作る（承認した変更案の反映だけが呼ぶ）。SP・SB の v1 の create */
 export async function createTargets(call: Call, body: unknown, f: Fetch = fetch): Promise<unknown> {
   return adsFetch(call, "POST", "/adsApi/v1/create/targets", body, {}, f, { v1: true, write: true });
+}
+
+/** 新しいキャンペーン・広告グループ・広告を作る（承認した下書きの作成だけが呼ぶ）。SP の v1 の create */
+export async function createV1(call: Call, resource: "campaigns" | "adGroups" | "ads", body: unknown, f: Fetch = fetch): Promise<unknown> {
+  return adsFetch(call, "POST", `/adsApi/v1/create/${resource}`, body, {}, f, { v1: true, write: true });
 }
