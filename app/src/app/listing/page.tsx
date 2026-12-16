@@ -15,7 +15,12 @@ export const metadata: Metadata = { title: "出品台帳 | ZERO-BIT" };
 export default function ListingPage() {
   return (
     <main className="flex w-full max-w-6xl flex-1 flex-col gap-5 px-4 py-7 sm:px-8">
-      <h1 className="text-2xl font-bold">出品台帳</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold">出品台帳</h1>
+        <Link href="/listing/settings" className="text-sm text-blue-800 hover:underline">
+          売価の設定（手数料・共通コスト・利益率）
+        </Link>
+      </div>
       <Suspense fallback={<Loading />}>
         <Ledger />
       </Suspense>

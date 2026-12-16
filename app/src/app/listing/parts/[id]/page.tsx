@@ -6,6 +6,7 @@ import { Card, Loading } from "@/components/ui";
 import { requireManager } from "@/lib/auth/session";
 import { getListingPartForEdit } from "@/lib/listing/part-models";
 import { PartModelsForm } from "../../forms";
+import { PartCostForm } from "../../price-forms";
 
 export const metadata: Metadata = { title: "出品用の部品 | 出品台帳 | ZERO-BIT" };
 
@@ -33,12 +34,17 @@ async function Part({ params }: { params: PageProps<"/listing/parts/[id]">["para
       <h1 className="text-2xl font-bold">
         {p.name} <span className="text-base font-normal text-stone-500">（{p.categoryName}）</span>
       </h1>
+      <Card title="見込みの仕入単価">
+        <div className="flex flex-col gap-2 px-5 py-4">
+          <p className="text-sm text-stone-700">売価の計算に使う見込みの単価です（価格の変動を見込んで、実際の仕入れより高めに置く）。実績との差は月に1回見ます。</p>
+          <PartCostForm partId={p.id} cost={p.estCost} />
+        </div>
+      </Card>
       <Card title="組立で使ってよい型番">
         <div className="flex flex-col gap-3 px-5 py-4">
           <p className="text-sm leading-6 text-stone-700">
             この部品を使う機種の構成表に、ここで選んだ型番が「使ってよい型番」として入ります（メーカー違いを複数選べます）。
             「候補」は名前の型番から選んだものです。合っているか見てから選んでください。
-            見込みの仕入単価：{p.estCost === null ? "なし" : `${p.estCost.toLocaleString("ja-JP")}円`}
           </p>
           <PartModelsForm partId={p.id} candidates={p.candidates} />
         </div>
