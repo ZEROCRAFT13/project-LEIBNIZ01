@@ -2,6 +2,8 @@ import "server-only";
 import { AD_PRODUCTS, lookbackRange, parseCampaignReport, type AdProduct, type AdsConfig } from "@/lib/amazon-ads/calc";
 import { AdsError, campaignReportStatus, downloadReport, requestCampaignReport, type Fetch } from "@/lib/amazon-ads/client";
 import { getAdsAccess, reportAdsHealth } from "@/lib/amazon-ads/connection";
+import { structureDue } from "@/lib/amazon-ads/structure-calc";
+import { syncAdStructure, type StructureSummary } from "@/lib/amazon-ads/structure";
 import { withActor, type Actor } from "@/lib/db";
 
 // 広告の実績を読み込む（仕様書 F14）。レポートは非同期なので、1回の読み込みで次の2つをする。
@@ -22,6 +24,8 @@ export type AdsSyncSummary = {
   pending: number;
   /** 頼めなかった種類（SB・SD）と理由 */
   unavailable: { product: AdProduct; error: string }[];
+  /** 広告の中身を読み直したとき（6時間おき）の件数。読めなかったら error */
+  structure?: StructureSummary | { error: string };
 };
 export type AdsSyncResult = { ok: true; summary: AdsSyncSummary } | { ok: false; error: string; needsReauth?: boolean };
 
@@ -124,6 +128,20 @@ export async function syncAds(config: AdsConfig, actor: Actor, mode: "manual" | 
       );
       summary.requested = true;
       summary.pending += 1;
+    }
+    // 3. 広告の中身（キャンペーン・広告グループ・広告・ターゲット）を、前に読んでから6時間たっていれば読み直す。
+    //    読めなくても実績の取り込みは成功のまま（つなぎ直しが要るときだけ失敗）
+    const [st] = (
+      await withActor(actor, (c) => c.query<{ t: Date | null }>(`SELECT structure_synced_at AS t FROM core.ads_connections WHERE id = $1`, [access.connectionId]))
+    ).rows;
+    if (structureDue(st?.t ?? null, new Date())) {
+      try {
+        summary.structure = await syncAdStructure(call, actor, f);
+        await withActor(actor, (c) => c.query(`UPDATE core.ads_connections SET structure_synced_at = now() WHERE id = $1`, [access.connectionId]));
+      } catch (e) {
+        if (e instanceof AdsError && e.needsReauth) throw e;
+        summary.structure = { error: (e instanceof Error ? e.message : "不明なエラー").slice(0, 200) };
+      }
     }
     await withActor(actor, (c) => c.query(`UPDATE core.ads_connections SET last_synced_at = now(), last_error = NULL WHERE id = $1`, [access.connectionId]));
   } catch (e) {

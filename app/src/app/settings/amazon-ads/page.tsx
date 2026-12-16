@@ -94,11 +94,11 @@ async function Ads({ searchParams }: { searchParams: PageProps<"/settings/amazon
                 <dd>{latest ? `${ymd(latest)} まで` : "まだありません"}</dd>
                 {unavailable.length > 0 && (
                   <>
-                    <dt className="text-stone-600">読めない種類</dt>
+                    <dt className="text-stone-600">読めないもの</dt>
                     <dd className="text-stone-700">
                       {unavailable.map((u) => (
-                        <div key={u.product}>
-                          {AD_PRODUCT_LABEL[u.product]}：{u.error}
+                        <div key={`${u.what}-${u.product ?? "all"}`}>
+                          {u.product ? AD_PRODUCT_LABEL[u.product] : "すべて"}の{u.what}：{u.error}
                         </div>
                       ))}
                     </dd>

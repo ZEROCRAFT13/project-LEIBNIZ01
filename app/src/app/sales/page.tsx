@@ -357,11 +357,12 @@ async function AdsSection({ month, gross, revenue }: { month: string; gross: num
         )}
         {campaigns.length > 0 && (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[48rem] text-sm tabular-nums">
+            <table className="w-full min-w-[56rem] text-sm tabular-nums">
               <thead>
                 <tr className="border-b border-stone-300 text-left text-stone-600">
                   <th className="py-1 pr-3 font-medium">キャンペーン</th>
                   <th className="py-1 pr-3 font-medium">種類</th>
+                  <th className="py-1 pr-3 font-medium">機種</th>
                   <th className="py-1 pr-3 font-medium">状態</th>
                   <th className="py-1 pr-3 text-right font-medium">1日の予算</th>
                   <th className="py-1 pr-3 text-right font-medium">表示</th>
@@ -376,7 +377,11 @@ async function AdsSection({ month, gross, revenue }: { month: string; gross: num
                 {campaigns.map((c) => (
                   <tr key={c.campaignId} className="border-b border-stone-100 last:border-0">
                     <td className="py-1 pr-3">{c.name}</td>
-                    <td className="py-1 pr-3 font-mono text-xs">{AD_PRODUCT_LABEL[c.adProduct]}</td>
+                    <td className="py-1 pr-3 font-mono text-xs">
+                      {AD_PRODUCT_LABEL[c.adProduct]}
+                      {c.targeting ? ` ${c.targeting === "auto" ? "オート" : "マニュアル"}` : ""}
+                    </td>
+                    <td className="py-1 pr-3 font-mono text-xs">{c.skus.join("・") || "—"}</td>
                     <td className="py-1 pr-3 text-stone-600">{campaignStateLabel(c.state)}</td>
                     <td className="py-1 pr-3 text-right">{c.dailyBudget === null ? "—" : money(c.dailyBudget)}</td>
                     <td className="py-1 pr-3 text-right">{c.impressions.toLocaleString("ja-JP")}</td>

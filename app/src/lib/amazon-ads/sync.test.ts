@@ -71,11 +71,11 @@ describe("Amazon 広告の実績の読み込み", () => {
 
   it("1回目はきのうまでの14日ぶんを SP・SB・SD ごとに頼む。SB が使えなければ飛ばして記録。できるまでは待ち、頼み直さない", async () => {
     const sbNo = { product: "sb", error: "広告 API が 400 を返しました（Sponsored Brands is not available for this profile）。" };
-    expect(await syncAds(config, { kind: "system" }, "scheduled", "2026-12-11", fakeAmazon)).toEqual({
+    expect(await syncAds(config, { kind: "system" }, "scheduled", "2026-12-11", fakeAmazon)).toMatchObject({
       ok: true,
       summary: { downloaded: 0, rows: 0, skipped: 0, requested: true, pending: 2, unavailable: [sbNo] },
     });
-    expect(await adsUnavailable()).toEqual([sbNo]);
+    expect((await adsUnavailable()).filter((u) => u.what === "実績")).toEqual([{ ...sbNo, what: "実績" }]);
     const types = calls.filter((c) => c.method === "POST" && c.url.endsWith("/reporting/reports")).map((c) => JSON.parse(String(c.body)).configuration.reportTypeId);
     expect(types).toEqual(["spCampaigns", "sbCampaigns", "sdCampaigns"]);
     const post = calls.find((c) => c.method === "POST" && c.url.endsWith("/reporting/reports"))!;
@@ -86,7 +86,7 @@ describe("Amazon 広告の実績の読み込み", () => {
       "Content-Type": "application/vnd.createasyncreportrequest.v3+json",
     });
     expect(JSON.parse(String(post.body))).toMatchObject({ startDate: "2026-11-27", endDate: "2026-12-10" });
-    expect(await syncAds(config, { kind: "system" }, "scheduled", "2026-12-11", fakeAmazon)).toEqual({
+    expect(await syncAds(config, { kind: "system" }, "scheduled", "2026-12-11", fakeAmazon)).toMatchObject({
       ok: true,
       summary: { downloaded: 0, rows: 0, skipped: 0, requested: false, pending: 2, unavailable: [sbNo] },
     });
