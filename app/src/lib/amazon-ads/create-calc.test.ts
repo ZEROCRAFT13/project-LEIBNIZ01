@@ -323,12 +323,13 @@ describe("SB のコレクション・ストアスポットライト", () => {
 });
 
 describe("複数の出品（SKU）", () => {
-  it("出品の並び：重なりは1つに、1〜20個", async () => {
+  it("出品の並び：重なりは1つに、1〜50個", async () => {
     const { parseListingIds, parseDraftForm } = await import("./create-calc");
     expect(parseListingIds(["3", "5", "3"])).toEqual([3, 5]);
     expect(parseListingIds([])).toBeNull();
     expect(parseListingIds(["x"])).toBeNull();
-    expect(parseListingIds(Array.from({ length: 21 }, (_, i) => String(i + 1)))).toBeNull();
+    expect(parseListingIds(Array.from({ length: 50 }, (_, i) => String(i + 1)))).toHaveLength(50);
+    expect(parseListingIds(Array.from({ length: 51 }, (_, i) => String(i + 1)))).toBeNull();
     expect(parseDraftForm({ targeting: "auto", name: "n", listingId: "3", listingIds: ["3", "7"], dailyBudget: "1000", defaultBid: "40", keywords: "" })).toMatchObject({
       ok: true, value: { listingId: 3, listingIds: [3, 7] },
     });

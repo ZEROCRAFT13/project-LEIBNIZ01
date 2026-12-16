@@ -7,7 +7,7 @@ export type MatchType = "EXACT" | "PHRASE" | "BROAD";
 export const MATCH_LABEL: Record<MatchType, string> = { EXACT: "完全一致", PHRASE: "フレーズ一致", BROAD: "部分一致" };
 export type DraftKeyword = { keyword: string; matchType: MatchType; bid: number | null };
 
-export const LIMITS = { nameMax: 128, budgetMin: 100, budgetMax: 1_000_000, bidMin: 2, bidMax: 10_000, keywordsMax: 200, keywordMax: 80, listingsMax: 20 } as const;
+export const LIMITS = { nameMax: 128, budgetMin: 100, budgetMax: 1_000_000, bidMin: 2, bidMax: 10_000, keywordsMax: 200, keywordMax: 80, listingsMax: 50, recAsinsMax: 20 } as const;
 
 const MATCH_WORDS: Record<string, MatchType> = {
   exact: "EXACT", 完全一致: "EXACT", 完全: "EXACT",
@@ -187,9 +187,9 @@ export function createdTargets(body: unknown): { done: number[]; error: string |
 
 export type KeywordRec = { keyword: string; bids: Partial<Record<MatchType, number>> };
 
-/** 機種の ASIN（複数可）から、クリックの多い順に最大100件 */
+/** 機種の ASIN（複数可。最初の20件まで）から、クリックの多い順に最大100件 */
 export function keywordRecRequest(asins: string | string[]) {
-  const list = [...new Set(Array.isArray(asins) ? asins : [asins])].slice(0, LIMITS.listingsMax);
+  const list = [...new Set(Array.isArray(asins) ? asins : [asins])].slice(0, LIMITS.recAsinsMax);
   return { recommendationType: "KEYWORDS_FOR_ASINS", asins: list, maxRecommendations: 100, sortDimension: "CLICKS", locale: "ja_JP", bidsEnabled: true };
 }
 
