@@ -78,7 +78,9 @@ afterAll(async () => {
 describe("受信箱の取り込み", () => {
   it("問い合わせ用のあて先だけを Gmail に頼み、取り込む・取り込まないを分ける", async () => {
     const r = await importInboxMails(config, INBOX, { kind: "system" }, "scheduled", 3, fakeGoogle);
-    expect(r).toEqual({ ok: true, summary: { listed: 5, imported: 3, amazon: 1, skipped: 2, duplicate: 0, errors: 0 } });
+    expect(r).toEqual({ ok: true, summary: { listed: 5, imported: 3, amazon: 1, skipped: 2, duplicate: 0, errors: 0 }, conversationIds: expect.any(Array) });
+    // 新しいメッセージが入った会話（返信の下書きを頼む先）：Amazon 1つと、Gmail 1つ（2通）
+    if (r.ok) expect(new Set(r.conversationIds).size).toBe(2);
     expect(asked).toContain("{to:info@zerobit.example to:support@zerobit.example}");
     const log = await query<{ gmail_id: string; result: string; skip_reason: string | null }>(
       `SELECT gmail_id, result, skip_reason FROM core.inbox_mails WHERE gmail_id = ANY($1) ORDER BY gmail_id`,
@@ -136,7 +138,7 @@ describe("受信箱の取り込み", () => {
       headers: { From: "dummybuyer01@marketplace.amazon.co.jp", To: "support@zerobit.example", Subject: "Re: 注文" }, body: "まだ直りません",
     });
     const r = await importInboxMails(config, INBOX, { kind: "system" }, "manual", 3, fakeGoogle);
-    expect(r).toEqual({ ok: true, summary: { listed: 6, imported: 1, amazon: 1, skipped: 0, duplicate: 0, errors: 0 } });
+    expect(r).toEqual({ ok: true, summary: { listed: 6, imported: 1, amazon: 1, skipped: 0, duplicate: 0, errors: 0 }, conversationIds: [expect.any(Number)] });
     const [again] = await convs();
     expect(again.status).toBe("needs_reply");
     expect(again.reply_due_at?.toISOString()).toBe(new Date(T0 + 7_200_000 + 24 * 3_600_000).toISOString());

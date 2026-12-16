@@ -47,7 +47,8 @@ export type InboxImportSummary = {
   duplicate: number;
   errors: number;
 };
-export type InboxImportResult = { ok: true; summary: InboxImportSummary } | { ok: false; error: string; needsReauth?: boolean };
+/** conversationIds：新しいメッセージが入った会話（返信の下書きを頼むため。画面・ログには出さない） */
+export type InboxImportResult = { ok: true; summary: InboxImportSummary; conversationIds: number[] } | { ok: false; error: string; needsReauth?: boolean };
 
 type ListReply = { messages?: { id?: unknown }[]; nextPageToken?: unknown };
 type MessageReply = { id?: unknown; threadId?: unknown; internalDate?: unknown; payload?: GmailPart };
@@ -80,6 +81,7 @@ export async function importInboxMails(
   );
   const runId = run.rows[0].id;
   const summary: InboxImportSummary = { listed: 0, imported: 0, amazon: 0, skipped: 0, duplicate: 0, errors: 0 };
+  const touched: number[] = [];
   const finish = async (ok: boolean, error: string | null) => {
     await withActor(actor, async (c) => {
       await c.query(`UPDATE core.integration_runs SET finished_at = now(), ok = $2, error = $3, summary = $4 WHERE id = $1`, [
@@ -196,6 +198,7 @@ export async function importInboxMails(
             receivedAt,
             messageId,
           ]);
+          touched.push(Number(conversationId));
           return true;
         });
         if (imported) {
@@ -212,7 +215,7 @@ export async function importInboxMails(
     }
 
     await finish(true, null);
-    return { ok: true, summary };
+    return { ok: true, summary, conversationIds: touched };
   } catch (e) {
     // エラーの文に件名・本文は入らない（Gmail と DB のエラーだけ）
     const message = e instanceof Error ? e.message : "不明なエラー";

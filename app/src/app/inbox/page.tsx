@@ -17,13 +17,15 @@ import {
 } from "@/lib/pii/inbox";
 import { gmailThreadUrl, STATUS_ACTIONS, statusView, type ConversationStatus } from "@/lib/pii/inbox-calc";
 import { getGmailConnection } from "@/lib/gmail/connection";
+import { replyDraftJob, type ReplyDraftJob } from "@/lib/ai/gateway";
 import { setStatusAction } from "./actions";
 import { ReplyBox } from "./reply";
 
 export const metadata: Metadata = { title: "受信箱 | ZERO-BIT" };
 
 // 受信箱（仕様書 F2）。LINE・Amazon の購入者メッセージ・Gmail（問い合わせ用のアドレス）をまとめて見る。
-// 件名・相手・本文は個人情報の窓口から読む。返信は「承認して送る」を押したときだけ Gmail で送る（ルール4）。AI の下書きはあとで足す。
+// 件名・相手・本文は個人情報の窓口から読む。返信は「承認して送る」を押したときだけ Gmail で送る（ルール4）。
+// 返信の下書きはローカルLLMが作る（新しく届いた会話は自動で頼む）。下書きは人が確かめて直してから送る。
 
 const TABS: { ch: InboxChannel; label: string }[] = [
   { ch: "line", label: "LINE" },
@@ -89,7 +91,7 @@ async function Inbox({ searchParams }: { searchParams: PageProps<"/inbox">["sear
   const mailbox = p.ch === "gmail" && !spam && p.box !== "all" ? p.box : null;
   const list = p.ch === "line" ? [] : await listInbox({ channel: p.ch, mailbox, spam });
   const curId = p.id ?? list[0]?.id ?? null;
-  const [cur, gmail] = await Promise.all([curId ? getConversation(curId) : null, getGmailConnection()]);
+  const [cur, gmail, aiJob] = await Promise.all([curId ? getConversation(curId) : null, getGmailConnection(), curId ? replyDraftJob(curId) : null]);
   const canSend = gmail?.status === "active" && gmail.canSend;
   const now = new Date();
 
@@ -139,7 +141,7 @@ async function Inbox({ searchParams }: { searchParams: PageProps<"/inbox">["sear
       ) : (
         <div className="flex flex-wrap items-stretch gap-4">
           <ConversationList list={list} p={p} curId={cur?.id ?? null} now={now} />
-          {cur ? <ConversationView c={cur} now={now} canSend={canSend} /> : <p className="flex-[999_1_440px] text-sm text-stone-600">会話が見つかりません。</p>}
+          {cur ? <ConversationView c={cur} now={now} canSend={canSend} aiJob={aiJob} /> : <p className="flex-[999_1_440px] text-sm text-stone-600">会話が見つかりません。</p>}
           {cur && <ContextPanel c={cur} />}
         </div>
       )}
@@ -213,7 +215,7 @@ function ConversationList({ list, p, curId, now }: { list: InboxRow[]; p: Params
   );
 }
 
-function ConversationView({ c, now, canSend }: { c: ConversationDetail; now: Date; canSend: boolean }) {
+function ConversationView({ c, now, canSend, aiJob }: { c: ConversationDetail; now: Date; canSend: boolean; aiJob: ReplyDraftJob | null }) {
   const st = statusView(c.status, c.replyDueAt, now);
   const gmail = gmailThreadUrl(c.threadId);
   return (
@@ -256,12 +258,14 @@ function ConversationView({ c, now, canSend }: { c: ConversationDetail; now: Dat
       <div className="flex flex-col gap-3 border-t border-stone-300 px-5 py-3.5">
         {c.status !== "spam" && c.channel !== "line" && c.mailbox && (
           <ReplyBox
-            key={`${c.id}-${c.messages.length}`}
+            key={`${c.id}-${c.messages.length}-${c.draft?.byAi ? c.draft.id : 0}`}
             id={c.id}
             from={c.mailbox}
             toLabel={c.channel === "amazon" ? "購入者（Amazon の中継アドレス）" : "お客様（届いたメールの返信先）"}
             draft={c.draft}
             canSend={canSend}
+            canAskAi={c.status === "needs_reply"}
+            aiJob={aiJob ? { status: aiJob.status, error: aiJob.error, stale: aiJob.status === "queued" && now.getTime() - aiJob.at.getTime() > 3 * 60_000 } : null}
           />
         )}
         <div className="flex flex-wrap items-center gap-2">

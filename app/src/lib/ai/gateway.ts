@@ -1,6 +1,6 @@
 import "server-only";
 import type { PoolClient } from "pg";
-import { query, withActor } from "@/lib/db";
+import { query, withActor, type Actor } from "@/lib/db";
 import {
   GPU_SHARE_OK,
   inputSha256,
@@ -178,6 +178,7 @@ export async function submitResult(worker: Worker, r: WorkerResult): Promise<{ o
         `UPDATE core.ai_jobs SET status = 'done', result = $2, ai_call_id = $3, finished_at = now(), lease_until = NULL WHERE id = $1`,
         [job.id, JSON.stringify(result), call.rows[0].id],
       );
+      if (kind.linkCall && result) await kind.linkCall(c, { subjectType: job.subject_type, subjectId: job.subject_id }, result, call.rows[0].id);
       return { ok: true, status: "done" };
     }
     if (job.attempts < MAX_ATTEMPTS) {
@@ -372,4 +373,61 @@ export async function enqueueReadOrderMail(actorId: number, gmailMessageRowId: n
       message: added ? "ローカルLLMに読ませる仕事を積みました。読めれば下書きができます。" : "もう読む順番を待っています。",
     };
   });
+}
+
+// ---------- 受信箱の返信の下書き（ローカルLLM） ----------
+
+/**
+ * 会話の返信の下書きを、ローカルLLMに頼む（待っている仕事・書きかけの返信があれば積まない）。
+ * Amazon は返信の期限（24時間）があるので先にする
+ */
+export async function enqueueReplyDraft(actor: Actor, conversationId: number): Promise<Result> {
+  if (!(await getLocalModel())) return { ok: false, message: "ローカルLLM の準備ができていません（設定 → ローカルLLM でモデルを固定してください）。" };
+  return withActor(actor, async (c) => {
+    const [cv] = (
+      await c.query<{ channel: string; status: string; open_reply: boolean }>(
+        `SELECT channel, status,
+                EXISTS (SELECT 1 FROM core.messages m WHERE m.conversation_id = cv.id AND m.direction = 'out' AND m.status IN ('draft', 'approved')) AS open_reply
+           FROM core.conversations cv WHERE id = $1`,
+        [conversationId],
+      )
+    ).rows;
+    if (!cv) return { ok: false, message: "会話が見つかりません。" };
+    if (cv.channel === "line") return { ok: false, message: "LINE の下書きはまだ作れません。" };
+    if (cv.status !== "needs_reply") return { ok: false, message: "返信待ちの会話だけ、下書きを頼めます。" };
+    if (cv.open_reply) return { ok: false, message: "もう返信の下書きがあります（作り直すときは、先に破棄してください）。" };
+    const open = await c.query(
+      `SELECT 1 FROM core.ai_jobs WHERE kind = 'draft_reply' AND subject_type = 'conversation' AND subject_id = $1 AND status IN ('queued', 'claimed')`,
+      [conversationId],
+    );
+    if (open.rowCount) return { ok: true, message: "もう下書きを作る順番を待っています。" };
+    await c.query(
+      `INSERT INTO core.ai_jobs (kind, route, subject_type, subject_id, priority, created_by) VALUES ('draft_reply', 'local', 'conversation', $1, $2, $3)`,
+      [conversationId, cv.channel === "amazon" ? 10 : 5, actor.kind === "user" ? actor.userId : null],
+    );
+    return { ok: true, message: "ローカルLLMに下書きを頼みました。数十秒で返信の欄に入ります。" };
+  });
+}
+
+/** 新しく届いたメッセージの会話に、下書きを頼む（取り込みのあと。ローカルLLMのモデルを固定していなければ頼まない） */
+export async function enqueueReplyDraftsAfterImport(conversationIds: number[]): Promise<number> {
+  if (conversationIds.length === 0 || !(await getLocalModel())) return 0;
+  let n = 0;
+  for (const id of [...new Set(conversationIds)]) {
+    const r = await enqueueReplyDraft({ kind: "system" }, id).catch(() => null);
+    if (r?.ok && r.message.startsWith("ローカルLLMに")) n += 1;
+  }
+  return n;
+}
+
+export type ReplyDraftJob = { status: "queued" | "claimed" | "done" | "failed"; error: string | null; at: Date };
+
+/** 会話の下書きの仕事の様子（いちばん新しいもの） */
+export async function replyDraftJob(conversationId: number): Promise<ReplyDraftJob | null> {
+  const [r] = await query<{ status: ReplyDraftJob["status"]; error: string | null; created_at: Date }>(
+    `SELECT status, error, created_at FROM core.ai_jobs WHERE kind = 'draft_reply' AND subject_type = 'conversation' AND subject_id = $1
+      ORDER BY id DESC LIMIT 1`,
+    [conversationId],
+  );
+  return r ? { status: r.status, error: r.error, at: r.created_at } : null;
 }
