@@ -8,6 +8,7 @@ import { getPool, query } from "@/lib/db";
 const config = adsConfigFromEnv({ ADS_CLIENT_ID: "amzn1.application-oa2-client.test", ADS_CLIENT_SECRET: "cs", ADS_TOKEN_KEY: Buffer.alloc(32, 7).toString("base64") })!;
 const calls: { path: string; body: { [k: string]: { [k: string]: unknown }[] } }[] = [];
 let failAdGroupOnce = false;
+let failSku = "";
 let n = 95000;
 const fake = (async (input: string | URL, init?: RequestInit) => {
   const url = new URL(String(input));
@@ -24,7 +25,18 @@ const fake = (async (input: string | URL, init?: RequestInit) => {
     }
     return json({ success: [{ index: 0, adGroup: { adGroupId: id() } }], error: [] }, 207);
   }
-  if (url.pathname === "/adsApi/v1/create/ads") return json({ success: [{ index: 0, ad: { adId: id() } }], error: [] }, 207);
+  if (url.pathname === "/adsApi/v1/create/ads") {
+    const ads = body.ads as { creative: { productCreative?: { productCreativeSettings: { advertisedProduct: { productId: string } } } } }[];
+    const sku = (i: number) => ads[i].creative.productCreative?.productCreativeSettings.advertisedProduct.productId;
+    const bad = ads.map((_, i) => (sku(i) && sku(i) === failSku ? i : -1)).filter((i) => i >= 0);
+    return json(
+      {
+        success: ads.map((_, i) => i).filter((i) => !bad.includes(i)).map((i) => ({ index: i, ad: { adId: id() } })),
+        error: bad.map((i) => ({ index: i, errors: [{ message: "テスト：この SKU は広告できません" }] })),
+      },
+      207,
+    );
+  }
   if (url.pathname === "/adsApi/v1/create/targets") {
     const ts = body.targets as { targetDetails: { keywordTarget: { keyword: string } } }[];
     const bad = ts.map((t, i) => (t.targetDetails.keywordTarget.keyword === "だめな語" ? i : -1)).filter((i) => i >= 0);
@@ -225,5 +237,32 @@ describe("SB コレクションの作成", () => {
     });
     const done = (await listDrafts()).recent.find((x) => x.id === d.id)!;
     expect(done).toMatchObject({ status: "created", sbFormat: "collection_manual", sbAsins: ["B0TEST0001", "B0TEST0002", "B0TEST0003"], landingType: "ASIN_LIST" });
+  });
+});
+
+describe("1つのキャンペーンに複数の出品（SKU）", () => {
+  it("SP：選んだ出品ごとに広告を作る。失敗した SKU だけやり直す", async () => {
+    const listing2 = (await query<{ id: number }>("SELECT l.id::int AS id FROM core.amazon_listings l WHERE l.seller_sku = 'ZB-G5070-R7-FBA'"))[0].id;
+    calls.length = 0;
+    const d = (await saveDraft(owner, { targeting: "auto", name: "テスト 複数SKU オート", listingId: listing, listingIds: [listing, listing2], dailyBudget: 2000, defaultBid: 40, keywords: [] })) as { id: number };
+    failSku = "ZB-G5070-R7-FBA";
+    const r = await createFromDraft(owner, d.id, config, fake, new Date("2026-12-16T03:00:00Z"));
+    expect(r).toMatchObject({ ok: false, message: expect.stringContaining("この SKU は広告できません") });
+    const ads = calls.find((c) => c.path === "/adsApi/v1/create/ads")!;
+    expect(ads.body.ads).toHaveLength(2);
+    let open = (await listDrafts()).open.find((x) => x.id === d.id)!;
+    expect(open.listings.map((l) => [l.sellerSku, l.adId !== null])).toEqual([["ZB-G5060-R5-FBA", true], ["ZB-G5070-R7-FBA", false]]);
+    // やり直しは、失敗した SKU だけ
+    failSku = "";
+    calls.length = 0;
+    expect(await createFromDraft(owner, d.id, config, fake)).toMatchObject({ ok: true });
+    expect(calls.map((c) => c.path)).toEqual(["/adsApi/v1/create/ads"]);
+    expect(calls[0].body.ads).toHaveLength(1);
+    const done = (await listDrafts()).recent.find((x) => x.id === d.id)!;
+    expect(done.listings.every((l) => l.adId !== null)).toBe(true);
+    open = done;
+  });
+  it("使っていない・ない出品が入っていたら保存しない", async () => {
+    expect(await saveDraft(owner, { targeting: "auto", name: "x", listingId: listing, listingIds: [listing, 999999], dailyBudget: 1000, defaultBid: 40, keywords: [] })).toMatchObject({ ok: false });
   });
 });
