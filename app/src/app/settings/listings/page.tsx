@@ -2,9 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { Card, Loading, Tag } from "@/components/ui";
+import { listSkuProposals } from "@/lib/amazon/listing-skus";
 import { listImportedListings } from "@/lib/amazon/listings-report";
 import { requireManager } from "@/lib/auth/session";
-import { ImportNowButton, RegisterRow, RegisterSuggestedButton } from "./forms";
+import { CreateSkusButton, ImportNowButton, RegisterRow, RegisterSuggestedButton } from "./forms";
 
 export const metadata: Metadata = { title: "Amazon の出品 | ZERO-BIT" };
 
@@ -29,7 +30,8 @@ const yen = (n: number | null) => (n === null ? "—" : `${n.toLocaleString("ja-
 
 async function Listings() {
   await requireManager("/settings/listings");
-  const { rows, skus, lastImport, pending } = await listImportedListings();
+  const [{ rows, skus, lastImport, pending }, proposals] = await Promise.all([listImportedListings(), listSkuProposals()]);
+  const creatable = proposals.filter((p) => !p.similar).length;
   const open = rows.filter((r) => !r.registered && !r.gone);
   const ready = open.filter((r) => r.suggestion && !r.suggestion.conflict).length;
   const done = rows.filter((r) => r.registered && !r.gone);
@@ -48,6 +50,78 @@ async function Listings() {
         </div>
         <ImportNowButton />
       </section>
+
+      <Card title="機種を作る案" aside={`${proposals.length}件`}>
+        <div className="flex flex-col gap-3 px-5 py-4">
+          {/* ボタンは案がなくなっても同じ場所に置く（作った結果のメッセージを消さないため） */}
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            {proposals.length === 0 ? (
+              <p className="text-sm text-stone-600">ありません（販売中で、まだ機種にない出品から作ります）。</p>
+            ) : (
+              <p className="max-w-3xl text-sm leading-6 text-stone-700">
+                販売中で、まだ機種にない出品から作る案です。商品名から CPU・GPU・メモリ・SSD・OS を読み、同じ構成の FBA と自社出荷は1つの機種にまとめます。
+                型番は部品マスタに合うもの（CPU・GPU・OS）だけ入れます。ケース・電源などの枠と、残りの型番は機種の画面で足してください。自社出荷の作り置きの目標は 0 台で作ります。
+              </p>
+            )}
+            <CreateSkusButton count={creatable} />
+          </div>
+          {proposals.length > 0 && (
+            <>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[60rem] text-sm">
+                  <thead className="text-left text-stone-600">
+                    <tr className="border-b border-stone-300">
+                      <th className="py-1.5 pr-3 font-medium">機種コード・名前</th>
+                      <th className="py-1.5 pr-3 font-medium">出品</th>
+                      <th className="py-1.5 pr-3 font-medium">構成（読めた枠）</th>
+                      <th className="py-1.5 pr-3 text-right font-medium">定価</th>
+                      <th className="py-1.5 font-medium"></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {proposals.map((p) => (
+                      <tr key={p.key} className="border-b border-stone-100 align-top last:border-0">
+                        <td className="max-w-80 py-2 pr-3">
+                          <span className="font-mono text-xs">{p.code}</span>
+                          {p.kind === "parts" && (
+                            <span className="ml-2">
+                              <Tag tone="gray">部品の出品</Tag>
+                            </span>
+                          )}
+                          <br />
+                          <span>{p.name}</span>
+                          {p.notes.length > 0 && <span className="mt-1 block text-xs leading-5 text-stone-600">{p.notes.join("。")}</span>}
+                          {p.similar && <span className="mt-1 block text-xs text-[#7a2e05]">似た機種 {p.similar} があります（まとめて作るときは作りません）</span>}
+                        </td>
+                        <td className="whitespace-nowrap py-2 pr-3 font-mono text-xs leading-5">
+                          {p.fba && <span className="block">FBA {p.fba.sellerSku}</span>}
+                          {p.fbm && <span className="block">FBM {p.fbm.sellerSku}</span>}
+                        </td>
+                        <td className="py-2 pr-3 text-xs leading-5">
+                          {p.slots.length === 0
+                            ? "—"
+                            : p.slots.map((s) => (
+                                <span key={s.slot} className="block">
+                                  {s.slot}：{s.label}
+                                  <span className={s.partModelIds.length > 0 ? "text-green-900" : "text-stone-500"}>
+                                    {s.partModelIds.length > 0 ? `（型番 ${s.partModelIds.length}件）` : "（型番は後で）"}
+                                  </span>
+                                </span>
+                              ))}
+                        </td>
+                        <td className="whitespace-nowrap py-2 pr-3 text-right font-mono text-xs">{yen(p.listPrice)}</td>
+                        <td className="py-2">
+                          <CreateSkusButton proposalKey={p.key} code={p.code} />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </div>
+      </Card>
 
       <Card title="まだ機種にひもづいていない出品" aside={`${open.length}件`}>
         <div className="flex flex-col gap-3 px-5 py-4">
