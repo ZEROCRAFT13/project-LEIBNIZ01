@@ -32,7 +32,7 @@ export async function GET(request: NextRequest) {
     const profile = (await gmailGet(tokens.accessToken, "/profile", {})) as { emailAddress?: unknown };
     const email = typeof profile.emailAddress === "string" ? profile.emailAddress : "";
     if (!email || !addressAllowed(config, email)) return back("error=wrong_address");
-    await saveGmailConnection(viewer.user.id, config, tokens.refreshToken, email);
+    await saveGmailConnection(viewer.user.id, config, tokens.refreshToken, email, tokens.canSend);
   } catch (e) {
     console.warn(`Gmail につなげませんでした: ${e instanceof Error ? e.message : "不明なエラー"}`);
     return back(e instanceof Error && e.message.includes("権限") ? "error=no_scope" : "error=failed");

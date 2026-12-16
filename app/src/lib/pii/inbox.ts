@@ -84,7 +84,8 @@ export async function listInbox(filter: InboxFilter): Promise<InboxRow[]> {
        FROM core.conversations c
        LEFT JOIN core.units u ON u.id = c.unit_id
        LEFT JOIN core.orders o ON o.id = c.order_id
-       LEFT JOIN LATERAL (SELECT m.id FROM core.messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) lm ON true
+       LEFT JOIN LATERAL (SELECT m.id FROM core.messages m WHERE m.conversation_id = c.id AND m.status IN ('received', 'sent')
+                           ORDER BY coalesce(m.sent_at, m.created_at) DESC, m.id DESC LIMIT 1) lm ON true
       WHERE c.channel = $1 AND (c.status = 'spam') = $2 AND ($3::text IS NULL OR c.mailbox = $3)
       ORDER BY (c.status = 'needs_reply') DESC, c.reply_due_at ASC NULLS LAST, coalesce(c.last_inbound_at, c.created_at) DESC
       LIMIT 100`,
@@ -142,6 +143,8 @@ export type ConversationDetail = {
   counterpart: string | null;
   subject: string;
   messages: InboxMessage[];
+  /** 書きかけの返信（下書き・送る途中）。送った返信は messages に入る */
+  draft: { id: number; status: "draft" | "approved"; text: string; sendError: string | null } | null;
   unit: { mgmtNo: string; skuCode: string; skuName: string; status: string; shippedAt: Date | null; warrantyMonths: number } | null;
   order: { orderNo: string; isFba: boolean; orderedAt: Date; deliveredAt: Date | null; status: string; skus: string[] } | null;
   history: number;
@@ -165,8 +168,9 @@ export async function getConversation(id: number): Promise<ConversationDetail | 
   );
   if (!c) return null;
   const [msgs, unit, order] = await Promise.all([
-    query<{ id: number; direction: "in" | "out"; author_kind: string; status: string; created_at: Date }>(
-      `SELECT id, direction, author_kind, status, created_at FROM core.messages WHERE conversation_id = $1 ORDER BY created_at, id`,
+    query<{ id: number; direction: "in" | "out"; author_kind: string; status: string; created_at: Date; sent_at: Date | null; send_error: string | null }>(
+      `SELECT id, direction, author_kind, status, created_at, sent_at, send_error FROM core.messages
+        WHERE conversation_id = $1 AND status <> 'discarded' ORDER BY coalesce(sent_at, created_at), id`,
       [id],
     ),
     c.unit_id
@@ -212,10 +216,18 @@ export async function getConversation(id: number): Promise<ConversationDetail | 
     name: displayName(c.channel, counterpart),
     counterpart: c.channel === "amazon" ? null : counterpart,
     subject: decryptPii(keys, h?.subject_enc) ?? "",
-    messages: msgs.map((m) => {
+    messages: msgs.filter((m) => m.status !== "draft" && m.status !== "approved").map((m) => {
       const full = decryptPii(keys, body.get(Number(m.id))) ?? "（本文を読めませんでした）";
-      return { id: Number(m.id), direction: m.direction, authorKind: m.author_kind, status: m.status, at: m.created_at, text: stripQuoted(full), fullText: full };
+      // 送った返信は引用を付けないので、そのまま出す
+      const text = m.direction === "out" ? full : stripQuoted(full);
+      return { id: Number(m.id), direction: m.direction, authorKind: m.author_kind, status: m.status, at: m.sent_at ?? m.created_at, text, fullText: full };
     }),
+    draft: (() => {
+      const r = msgs.find((m) => m.direction === "out" && (m.status === "draft" || m.status === "approved"));
+      return r
+        ? { id: Number(r.id), status: r.status as "draft" | "approved", text: decryptPii(keys, body.get(Number(r.id))) ?? "", sendError: r.send_error }
+        : null;
+    })(),
     unit: u ? { mgmtNo: u.mgmt_no, skuCode: u.code, skuName: u.name, status: u.status, shippedAt: u.shipped_at, warrantyMonths: u.warranty_months } : null,
     order: o
       ? { orderNo: o.external_order_no, isFba: o.is_fba, orderedAt: o.ordered_at, deliveredAt: o.delivered_at, status: o.status, skus: o.skus }

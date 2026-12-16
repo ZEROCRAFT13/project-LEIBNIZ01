@@ -3,9 +3,11 @@
 import { refresh } from "next/cache";
 import { requireInbox } from "@/lib/auth/session";
 import { setConversationStatus } from "@/lib/pii/inbox";
+import { inboxSetup } from "@/lib/pii/inbox-import";
+import { discardReplyDraft, saveReplyDraft, sendReply } from "@/lib/pii/reply";
 import type { ConversationStatus } from "@/lib/pii/inbox-calc";
 
-// 受信箱の操作。代表・サポート担当だけ。状態を変えるだけで、お客様には何も送らない（送信は承認つきで別に作る）
+// 受信箱の操作。代表・サポート担当だけ。お客様に送るのは「承認して送る」を押したときだけ（ルール4）
 
 const STATUSES: ConversationStatus[] = ["needs_reply", "waiting_customer", "closed", "spam"];
 
@@ -16,4 +18,41 @@ export async function setStatusAction(formData: FormData): Promise<void> {
   if (!STATUSES.includes(to)) return;
   const r = await setConversationStatus({ kind: "user", userId: viewer.user.id }, id, to);
   if (r.ok) refresh();
+}
+
+export type ReplyState = { ok: boolean; message: string } | null;
+
+const convId = (formData: FormData) => {
+  const id = Number(formData.get("id"));
+  return Number.isSafeInteger(id) && id > 0 ? id : 0;
+};
+
+/** 返信の下書きを保存する（送らない） */
+export async function saveReplyAction(_prev: ReplyState, formData: FormData): Promise<ReplyState> {
+  const viewer = await requireInbox("/inbox");
+  const r = await saveReplyDraft({ kind: "user", userId: viewer.user.id }, convId(formData), formData.get("text"));
+  if (r.ok) refresh();
+  return r;
+}
+
+export async function discardReplyAction(_prev: ReplyState, formData: FormData): Promise<ReplyState> {
+  const viewer = await requireInbox("/inbox");
+  const r = await discardReplyDraft({ kind: "user", userId: viewer.user.id }, convId(formData));
+  refresh();
+  return r;
+}
+
+/** 承認して送る：いまの本文を下書きに保存してから、押した人の承認で送る */
+export async function sendReplyAction(_prev: ReplyState, formData: FormData): Promise<ReplyState> {
+  const viewer = await requireInbox("/inbox");
+  const actor = { kind: "user" as const, userId: viewer.user.id };
+  const id = convId(formData);
+  if (formData.get("resume") !== "1") {
+    const saved = await saveReplyDraft(actor, id, formData.get("text"));
+    if (!saved.ok) return saved;
+  }
+  const setup = inboxSetup();
+  const r = await sendReply(actor, id, setup.ok ? { config: setup.config, inboxAddresses: setup.addresses } : { config: null, inboxAddresses: null });
+  refresh();
+  return r;
 }

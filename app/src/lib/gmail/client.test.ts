@@ -5,6 +5,7 @@ import {
   addressAllowed,
   exchangeGmailCode,
   GMAIL_SCOPE,
+  GMAIL_SEND_SCOPE,
   gmailAuthorizeUrl,
   gmailConfigFromEnv,
   gmailGet,
@@ -34,9 +35,9 @@ describe("設定", () => {
     expect(addressAllowed(only, "other@example.jp")).toBe(false);
   });
 
-  it("同意の画面：読むだけ・オフライン・会社のドメイン・PKCE", () => {
+  it("同意の画面：読む・送る（受信箱の返信）・オフライン・会社のドメイン・PKCE", () => {
     const u = new URL(gmailAuthorizeUrl(config, { state: "S", verifier: "V" }));
-    expect(u.searchParams.get("scope")).toBe(`${GMAIL_SCOPE} email`);
+    expect(u.searchParams.get("scope")).toBe(`${GMAIL_SCOPE} ${GMAIL_SEND_SCOPE} email`);
     expect(u.searchParams.get("access_type")).toBe("offline");
     expect(u.searchParams.get("hd")).toBe("example.jp");
     expect(u.searchParams.get("redirect_uri")).toBe("https://app.example.jp/settings/gmail/callback");
@@ -47,11 +48,15 @@ describe("設定", () => {
 
 describe("トークン", () => {
   const start = { state: "S", verifier: "V" };
-  it("読む権限が許可されていれば、トークンを返す", async () => {
+  it("読む権限が許可されていれば、トークンを返す。送る権限があるかも返す（外してもよい）", async () => {
     expect(await exchangeGmailCode(config, "CODE", start, reply(200, { access_token: "AT", refresh_token: "RT", scope: `email ${GMAIL_SCOPE}` }))).toEqual({
       accessToken: "AT",
       refreshToken: "RT",
+      canSend: false,
     });
+    expect(
+      await exchangeGmailCode(config, "CODE", start, reply(200, { access_token: "AT", refresh_token: "RT", scope: `email ${GMAIL_SCOPE} ${GMAIL_SEND_SCOPE}` })),
+    ).toMatchObject({ canSend: true });
   });
 
   it("読む権限のチェックを外されたら断る。エラーの文にトークンを出さない", async () => {

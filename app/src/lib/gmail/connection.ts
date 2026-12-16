@@ -19,12 +19,14 @@ export type GmailConnectionView = {
   connectedBy: string;
   lastReadAt: Date | null;
   lastError: string | null;
+  /** 受信箱の返信を送る許可があるか（ないときはつなぎ直す） */
+  canSend: boolean;
 };
 
 export async function getGmailConnection(): Promise<GmailConnectionView | null> {
   const [row] = await query<GmailConnectionView>(
     `SELECT c.id, c.email, c.status, c.connected_at AS "connectedAt", u.display_name AS "connectedBy",
-            c.last_read_at AS "lastReadAt", c.last_error AS "lastError"
+            c.last_read_at AS "lastReadAt", c.last_error AS "lastError", c.can_send AS "canSend"
        FROM core.gmail_connections c JOIN core.users u ON u.id = c.connected_by
       WHERE c.status <> 'disconnected'`,
   );
@@ -32,7 +34,7 @@ export async function getGmailConnection(): Promise<GmailConnectionView | null> 
 }
 
 /** つなぐ（前の接続は解除してトークンを消す）。読めなくなったときの ToDo は閉じる */
-export async function saveGmailConnection(actorId: number, config: GmailConfig, refreshToken: string, email: string): Promise<void> {
+export async function saveGmailConnection(actorId: number, config: GmailConfig, refreshToken: string, email: string, canSend = false): Promise<void> {
   const actor = { kind: "user" as const, userId: actorId };
   await withActor(actor, async (c) => {
     const old = await c.query<{ id: number }>(`SELECT id FROM core.gmail_connections WHERE status <> 'disconnected' FOR UPDATE`);
@@ -40,9 +42,10 @@ export async function saveGmailConnection(actorId: number, config: GmailConfig, 
       await c.query(`DELETE FROM auth.gmail_tokens WHERE connection_id = $1`, [o.id]);
       await c.query(`UPDATE core.gmail_connections SET status = 'disconnected', disconnected_at = now() WHERE id = $1`, [o.id]);
     }
-    const r = await c.query<{ id: number }>(`INSERT INTO core.gmail_connections (email, connected_by) VALUES ($1, $2) RETURNING id`, [
+    const r = await c.query<{ id: number }>(`INSERT INTO core.gmail_connections (email, connected_by, can_send) VALUES ($1, $2, $3) RETURNING id`, [
       email.toLowerCase(),
       actorId,
+      canSend,
     ]);
     await c.query(`INSERT INTO auth.gmail_tokens (connection_id, refresh_token_enc) VALUES ($1, $2)`, [
       r.rows[0].id,

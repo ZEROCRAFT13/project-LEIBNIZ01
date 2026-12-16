@@ -16,12 +16,14 @@ import {
   type InboxRow,
 } from "@/lib/pii/inbox";
 import { gmailThreadUrl, STATUS_ACTIONS, statusView, type ConversationStatus } from "@/lib/pii/inbox-calc";
+import { getGmailConnection } from "@/lib/gmail/connection";
 import { setStatusAction } from "./actions";
+import { ReplyBox } from "./reply";
 
 export const metadata: Metadata = { title: "受信箱 | ZERO-BIT" };
 
 // 受信箱（仕様書 F2）。LINE・Amazon の購入者メッセージ・Gmail（問い合わせ用のアドレス）をまとめて見る。
-// 件名・相手・本文は個人情報の窓口から読む。送信と AI の下書きはまだない（あとで、人の承認つきで足す）。
+// 件名・相手・本文は個人情報の窓口から読む。返信は「承認して送る」を押したときだけ Gmail で送る（ルール4）。AI の下書きはあとで足す。
 
 const TABS: { ch: InboxChannel; label: string }[] = [
   { ch: "line", label: "LINE" },
@@ -36,7 +38,7 @@ const CH_INFO: Record<InboxChannel, { info: string; tag: string; tagClass: strin
 };
 
 const ACTION_LABEL: Record<ConversationStatus, string> = {
-  waiting_customer: "返信した（お客様の返事待ちへ）",
+  waiting_customer: "ほかで返信した（返事待ちへ）",
   closed: "対応不要（閉じる）",
   spam: "迷惑メールにする",
   needs_reply: "受信箱に戻す（要対応）",
@@ -87,7 +89,8 @@ async function Inbox({ searchParams }: { searchParams: PageProps<"/inbox">["sear
   const mailbox = p.ch === "gmail" && !spam && p.box !== "all" ? p.box : null;
   const list = p.ch === "line" ? [] : await listInbox({ channel: p.ch, mailbox, spam });
   const curId = p.id ?? list[0]?.id ?? null;
-  const cur = curId ? await getConversation(curId) : null;
+  const [cur, gmail] = await Promise.all([curId ? getConversation(curId) : null, getGmailConnection()]);
+  const canSend = gmail?.status === "active" && gmail.canSend;
   const now = new Date();
 
   return (
@@ -136,7 +139,7 @@ async function Inbox({ searchParams }: { searchParams: PageProps<"/inbox">["sear
       ) : (
         <div className="flex flex-wrap items-stretch gap-4">
           <ConversationList list={list} p={p} curId={cur?.id ?? null} now={now} />
-          {cur ? <ConversationView c={cur} now={now} /> : <p className="flex-[999_1_440px] text-sm text-stone-600">会話が見つかりません。</p>}
+          {cur ? <ConversationView c={cur} now={now} canSend={canSend} /> : <p className="flex-[999_1_440px] text-sm text-stone-600">会話が見つかりません。</p>}
           {cur && <ContextPanel c={cur} />}
         </div>
       )}
@@ -210,7 +213,7 @@ function ConversationList({ list, p, curId, now }: { list: InboxRow[]; p: Params
   );
 }
 
-function ConversationView({ c, now }: { c: ConversationDetail; now: Date }) {
+function ConversationView({ c, now, canSend }: { c: ConversationDetail; now: Date; canSend: boolean }) {
   const st = statusView(c.status, c.replyDueAt, now);
   const gmail = gmailThreadUrl(c.threadId);
   return (
@@ -229,7 +232,7 @@ function ConversationView({ c, now }: { c: ConversationDetail; now: Date }) {
           return (
             <div key={m.id} className={`flex max-w-[560px] flex-col gap-1 ${me ? "items-end self-end" : "items-start"}`}>
               <span className="text-[11px] text-stone-600">
-                {me ? "こちら" : c.name} · <span className="font-mono">{ymdHm(m.at)}</span>
+                {me ? (m.status === "sent" ? "こちら（送信済み）" : "こちら") : c.name} · <span className="font-mono">{ymdHm(m.at)}</span>
               </span>
               <div
                 className={`whitespace-pre-line px-3.5 py-2.5 text-sm leading-7 ${
@@ -251,12 +254,15 @@ function ConversationView({ c, now }: { c: ConversationDetail; now: Date }) {
         })}
       </div>
       <div className="flex flex-col gap-3 border-t border-stone-300 px-5 py-3.5">
-        {c.status === "needs_reply" && (
-          <p className="text-sm text-stone-700">
-            返信と AI の下書きは、このあと人の確認つきで足します。それまでは
-            {c.channel === "amazon" ? " Amazon の通知メールに、登録アドレスから" : " Gmail で、受け取ったアドレスから"}
-            返信し、終わったら「返信した」を押してください。
-          </p>
+        {c.status !== "spam" && c.channel !== "line" && c.mailbox && (
+          <ReplyBox
+            key={`${c.id}-${c.messages.length}`}
+            id={c.id}
+            from={c.mailbox}
+            toLabel={c.channel === "amazon" ? "購入者（Amazon の中継アドレス）" : "お客様（届いたメールの返信先）"}
+            draft={c.draft}
+            canSend={canSend}
+          />
         )}
         <div className="flex flex-wrap items-center gap-2">
           {STATUS_ACTIONS[c.status].map((to) => (
@@ -265,9 +271,7 @@ function ConversationView({ c, now }: { c: ConversationDetail; now: Date }) {
               <input type="hidden" name="to" value={to} />
               <button
                 type="submit"
-                className={`inline-flex min-h-9 items-center rounded-md border px-3.5 text-sm font-medium ${
-                  to === "waiting_customer" ? "border-blue-800 bg-blue-800 text-white" : "border-[#cfcfc8] bg-white text-stone-900"
-                }`}
+                className="inline-flex min-h-9 items-center rounded-md border border-[#cfcfc8] bg-white px-3.5 text-sm font-medium text-stone-900"
               >
                 {ACTION_LABEL[to]}
               </button>
