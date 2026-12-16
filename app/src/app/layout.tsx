@@ -8,9 +8,11 @@ import "@fontsource/ibm-plex-sans-jp/700.css";
 import "@fontsource/ibm-plex-mono/400.css";
 import "@fontsource/ibm-plex-mono/500.css";
 import "./globals.css";
+import { brandName } from "@/lib/brand";
 
 export const metadata: Metadata = {
-  title: "ZERO-BIT 基幹システム",
+  // 各画面の題のうしろにブランドの名前を付ける（ビルドのときの ZB_BRAND_NAME）
+  title: { template: `%s | ${brandName()}`, default: `${brandName()} 基幹システム` },
   description: "在庫・個体トレース・受信箱・会計をまとめる社内システム",
 };
 

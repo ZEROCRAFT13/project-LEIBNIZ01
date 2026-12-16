@@ -6,7 +6,7 @@ import { Card, Loading } from "@/components/ui";
 import { requireFinance } from "@/lib/auth/session";
 import { getCompanyProfile } from "@/lib/company";
 
-export const metadata: Metadata = { title: "自社の情報 | ZERO-BIT" };
+export const metadata: Metadata = { title: "自社の情報" };
 
 export default function CompanyPage() {
   return (

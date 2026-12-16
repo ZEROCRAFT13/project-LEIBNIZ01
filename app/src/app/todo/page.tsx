@@ -10,7 +10,7 @@ import { ymd, ymdHm } from "@/lib/format";
 import { dueGroup, dueGroupLabel, orderNextStep, type DueGroup } from "@/lib/task-calc";
 import { listOpenTasks, listRecentlyFinished, type TaskRow } from "@/lib/tasks";
 
-export const metadata: Metadata = { title: "ToDo | ZERO-BIT" };
+export const metadata: Metadata = { title: "ToDo" };
 
 export default function TodoPage() {
   return (

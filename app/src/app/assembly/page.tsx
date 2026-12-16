@@ -7,7 +7,7 @@ import { listInProgress, listSkus } from "@/lib/assembly";
 import { canInspect, requireAssembler } from "@/lib/auth/session";
 import { startUnitAction } from "./actions";
 
-export const metadata: Metadata = { title: "組立 | ZERO-BIT" };
+export const metadata: Metadata = { title: "組立" };
 
 export default function AssemblyHomePage() {
   return (

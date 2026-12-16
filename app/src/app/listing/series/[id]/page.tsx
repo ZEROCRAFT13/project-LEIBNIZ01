@@ -8,7 +8,7 @@ import { getSeriesDetail } from "@/lib/listing/ledger";
 import { getSeriesPricing } from "@/lib/listing/pricing";
 import { AckButton, FillSuggestedButton, PriceCell } from "../../price-forms";
 
-export const metadata: Metadata = { title: "シリーズ | 出品台帳 | ZERO-BIT" };
+export const metadata: Metadata = { title: "シリーズ | 出品台帳" };
 
 export default function SeriesPage({ params }: PageProps<"/listing/series/[id]">) {
   return (

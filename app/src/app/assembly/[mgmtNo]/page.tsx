@@ -11,7 +11,7 @@ import { canInspect, requireAssembler } from "@/lib/auth/session";
 import { getReworkRequest } from "@/lib/inspection";
 import { ymdHm } from "@/lib/format";
 
-export const metadata: Metadata = { title: "組立 | ZERO-BIT" };
+export const metadata: Metadata = { title: "組立" };
 
 export default function AssemblyUnitPage({ params, searchParams }: PageProps<"/assembly/[mgmtNo]">) {
   return (

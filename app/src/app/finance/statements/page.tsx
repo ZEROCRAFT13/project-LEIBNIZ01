@@ -11,7 +11,7 @@ import { yen, ymd, ymdHm } from "@/lib/format";
 import { label, purchaseStatusLabel } from "@/lib/labels";
 import type { StatementRow } from "@/lib/freee/statements";
 
-export const metadata: Metadata = { title: "口座・カードの明細 | ZERO-BIT" };
+export const metadata: Metadata = { title: "口座・カードの明細" };
 
 const TYPE_LABEL = { bank_account: "銀行", credit_card: "カード", wallet: "その他" } as const;
 

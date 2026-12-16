@@ -6,7 +6,7 @@ import { requirePurchaser } from "@/lib/auth/session";
 import { label, partCategoryLabel } from "@/lib/labels";
 import { listAllPartModels } from "@/lib/masters";
 
-export const metadata: Metadata = { title: "部品の型番 | ZERO-BIT" };
+export const metadata: Metadata = { title: "部品の型番" };
 
 export default function PartsPage({ searchParams }: PageProps<"/settings/parts">) {
   return (

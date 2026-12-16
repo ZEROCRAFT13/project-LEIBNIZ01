@@ -5,8 +5,9 @@ import { Loading } from "@/components/ui";
 import { requireAssembler } from "@/lib/auth/session";
 import { LABEL_LENGTH_MM, TAPES, isPlaceholderUrl, labelUrl, parseLabelRequest } from "@/lib/label-calc";
 import { getLabelUnits, qrSvg } from "@/lib/label-print";
+import { brandName } from "@/lib/brand";
 
-export const metadata: Metadata = { title: "シールを印刷 | ZERO-BIT" };
+export const metadata: Metadata = { title: "シールを印刷" };
 
 const tape = TAPES[24];
 
@@ -99,7 +100,7 @@ async function Labels({ searchParams }: { searchParams: PageProps<"/labels/print
                 >
                   {l.mgmtNo}
                 </span>
-                <span style={{ fontSize: "2.4mm", lineHeight: 1.1 }}>ZERO-BIT・{l.skuCode}</span>
+                <span style={{ fontSize: "2.4mm", lineHeight: 1.1 }}>{brandName()}・{l.skuCode}</span>
               </div>
             </div>
           )),

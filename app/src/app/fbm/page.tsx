@@ -12,7 +12,7 @@ import { fbmStatusLabel } from "@/lib/fbm-calc";
 import { listFbmOrders, listFbmSkus, nowLocalMinute } from "@/lib/fbm";
 import { yen, ymdHm } from "@/lib/format";
 
-export const metadata: Metadata = { title: "自社出荷 | ZERO-BIT" };
+export const metadata: Metadata = { title: "自社出荷" };
 
 export default function FbmPage() {
   return (

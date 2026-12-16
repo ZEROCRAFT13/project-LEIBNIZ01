@@ -10,7 +10,7 @@ import { listOtherLabels, listSettlements, listTransactionKinds, type Settlement
 import { requireFinance } from "@/lib/auth/session";
 import { ymd, ymdHm } from "@/lib/format";
 
-export const metadata: Metadata = { title: "売上・入金 | ZERO-BIT" };
+export const metadata: Metadata = { title: "売上・入金" };
 
 export default function FinancePage() {
   return (

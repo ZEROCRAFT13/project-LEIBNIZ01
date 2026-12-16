@@ -10,7 +10,7 @@ import { OPEN_GOODS_STATUSES } from "@/lib/purchase-calc";
 import { countOpenDrafts } from "@/lib/purchase-drafts";
 import { listPurchases, type PurchaseRow } from "@/lib/purchasing";
 
-export const metadata: Metadata = { title: "仕入れ | ZERO-BIT" };
+export const metadata: Metadata = { title: "仕入れ" };
 
 export default function PurchasesPage() {
   return (

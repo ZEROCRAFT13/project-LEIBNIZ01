@@ -6,7 +6,7 @@ import { requireManager } from "@/lib/auth/session";
 import { yen } from "@/lib/format";
 import { listSkusWithSummary } from "@/lib/skus";
 
-export const metadata: Metadata = { title: "機種と構成表 | ZERO-BIT" };
+export const metadata: Metadata = { title: "機種と構成表" };
 
 export default function SkusPage() {
   return (

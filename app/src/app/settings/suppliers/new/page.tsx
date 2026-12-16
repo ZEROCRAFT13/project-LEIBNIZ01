@@ -5,7 +5,7 @@ import { SupplierForm } from "@/components/settings/master-forms";
 import { Card, Loading } from "@/components/ui";
 import { requirePurchaser } from "@/lib/auth/session";
 
-export const metadata: Metadata = { title: "仕入先を追加 | ZERO-BIT" };
+export const metadata: Metadata = { title: "仕入先を追加" };
 
 export default function NewSupplierPage() {
   return (

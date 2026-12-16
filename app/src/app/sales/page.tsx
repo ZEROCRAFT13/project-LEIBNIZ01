@@ -11,7 +11,7 @@ import { adRatios, breakevenAcosPct } from "@/lib/amazon-ads/calc";
 import { AD_PRODUCT_LABEL, campaignStateLabel } from "@/lib/amazon-ads/calc";
 import { adCampaignsForMonth, adLatestDate, adMonths } from "@/lib/amazon-ads/summary";
 
-export const metadata: Metadata = { title: "売上サマリー | ZERO-BIT" };
+export const metadata: Metadata = { title: "売上サマリー" };
 
 export default function SalesPage({ searchParams }: PageProps<"/sales">) {
   return (

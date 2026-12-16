@@ -7,7 +7,7 @@ import { listImportedListings } from "@/lib/amazon/listings-report";
 import { requireManager } from "@/lib/auth/session";
 import { CreateSkusButton, ImportNowButton, RegisterRow, RegisterSuggestedButton } from "./forms";
 
-export const metadata: Metadata = { title: "Amazon の出品 | ZERO-BIT" };
+export const metadata: Metadata = { title: "Amazon の出品" };
 
 // Amazon の出品（出品詳細レポートから読み込んだセラー SKU と ASIN）。機種にひもづけると、在庫・広告・自社出荷で使える。
 // 読み込みは毎日（毎時の FBA の取り込みのついで）。ひもづけは人が決める（プログラムは機種のコードから提案する）。

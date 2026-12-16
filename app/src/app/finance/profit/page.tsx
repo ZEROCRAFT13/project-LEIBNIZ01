@@ -6,7 +6,7 @@ import { requireFinance } from "@/lib/auth/session";
 import { COST_SOURCE_LABELS, type CostSource } from "@/lib/gross-profit-calc";
 import { getMonthProfit, profitMonths, type MissingPart } from "@/lib/gross-profit";
 
-export const metadata: Metadata = { title: "機種ごとの粗利 | ZERO-BIT" };
+export const metadata: Metadata = { title: "機種ごとの粗利" };
 
 export default function ProfitPage({ searchParams }: PageProps<"/finance/profit">) {
   return (

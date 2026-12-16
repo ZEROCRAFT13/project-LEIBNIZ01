@@ -13,7 +13,7 @@ import { PartImageForm } from "../../images/text-forms";
 import { PartModelsForm } from "../../forms";
 import { PartCostForm } from "../../price-forms";
 
-export const metadata: Metadata = { title: "出品用の部品 | 出品台帳 | ZERO-BIT" };
+export const metadata: Metadata = { title: "出品用の部品 | 出品台帳" };
 
 export default function ListingPartPage({ params }: PageProps<"/listing/parts/[id]">) {
   return (

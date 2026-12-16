@@ -8,7 +8,7 @@ import { listExpenseCategories } from "@/lib/expenses";
 import { todayJst, yen, ymd } from "@/lib/format";
 import { listInternalAssets, listInternalParts, SPARE_STALE_DAYS, type InternalPartRow } from "@/lib/internal-parts";
 
-export const metadata: Metadata = { title: "自社用の部品と機器 | ZERO-BIT" };
+export const metadata: Metadata = { title: "自社用の部品と機器" };
 
 export default function InternalPage() {
   return (

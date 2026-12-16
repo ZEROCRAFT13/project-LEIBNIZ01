@@ -8,7 +8,7 @@ import { requireManager } from "@/lib/auth/session";
 import { todayJst, yen, ymd, ymdHm } from "@/lib/format";
 import { SPARE_STALE_DAYS, getInternalPart, listInternalAssets } from "@/lib/internal-parts";
 
-export const metadata: Metadata = { title: "自社用の部品 | ZERO-BIT" };
+export const metadata: Metadata = { title: "自社用の部品" };
 
 export default function InternalPartPage({ params }: PageProps<"/internal/parts/[id]">) {
   return (

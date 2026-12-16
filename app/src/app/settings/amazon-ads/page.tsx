@@ -11,7 +11,7 @@ import { adLatestDate, adsUnavailable } from "@/lib/amazon-ads/summary";
 import { requireFinance } from "@/lib/auth/session";
 import { ymd, ymdHm } from "@/lib/format";
 
-export const metadata: Metadata = { title: "Amazon 広告 | ZERO-BIT" };
+export const metadata: Metadata = { title: "Amazon 広告" };
 
 const ERRORS: Record<string, string> = {
   not_configured: "広告 API の鍵がこの環境に設定されていません（docs/deploy.md 手順17）。",

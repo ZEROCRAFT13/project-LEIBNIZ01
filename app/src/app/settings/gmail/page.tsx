@@ -12,7 +12,7 @@ import { SUPPORTED_SHOPS } from "@/lib/order-mail";
 import { listMailEvents, MAIL_EVENT_WAIT_DAYS } from "@/lib/purchase-mail-events";
 import { DELIVERED_MAIL_SHOPS, SHIPPING_MAIL_SHOPS } from "@/lib/shipping-mail";
 
-export const metadata: Metadata = { title: "Gmail（仕入れのメール） | ZERO-BIT" };
+export const metadata: Metadata = { title: "Gmail（仕入れのメール）" };
 
 const ERRORS: Record<string, string> = {
   not_configured: "Gmail の鍵がこの環境に設定されていません（docs/deploy.md 手順15）。",

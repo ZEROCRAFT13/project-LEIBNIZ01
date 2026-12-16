@@ -7,7 +7,7 @@ import { requireManager } from "@/lib/auth/session";
 import { ymdHm } from "@/lib/format";
 import { listStocktakes, stocktakeParts, type StocktakePart } from "@/lib/internal-stocktake";
 
-export const metadata: Metadata = { title: "自社用の部品の棚卸 | ZERO-BIT" };
+export const metadata: Metadata = { title: "自社用の部品の棚卸" };
 
 export default function StocktakePage() {
   return (

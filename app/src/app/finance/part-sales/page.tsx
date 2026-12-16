@@ -7,7 +7,7 @@ import { requireFinance } from "@/lib/auth/session";
 import { todayJst, yen, ymd } from "@/lib/format";
 import { listPartners, listPartSales } from "@/lib/part-sales";
 
-export const metadata: Metadata = { title: "部品の販売 | ZERO-BIT" };
+export const metadata: Metadata = { title: "部品の販売" };
 
 export default function PartSalesPage() {
   return (

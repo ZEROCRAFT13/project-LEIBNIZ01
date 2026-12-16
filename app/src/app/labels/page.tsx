@@ -7,7 +7,7 @@ import { ymdHm } from "@/lib/format";
 import { label, unitStatusLabel } from "@/lib/labels";
 import { listLabelUnits } from "@/lib/label-print";
 
-export const metadata: Metadata = { title: "管理番号シール | ZERO-BIT" };
+export const metadata: Metadata = { title: "管理番号シール" };
 
 export default function LabelsPage() {
   return (

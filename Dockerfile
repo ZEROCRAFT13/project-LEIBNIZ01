@@ -8,7 +8,10 @@ RUN npm ci --no-audit --no-fund
 
 FROM node:22.22.0-slim AS build
 WORKDIR /app
-ENV NEXT_TELEMETRY_DISABLED=1
+# ブランドの表示（lib/brand.ts）。画面の題はビルドのときに決まるので、ここでも渡す。空なら ZERO-BIT・同梱のロゴ
+ARG ZB_BRAND_NAME=
+ARG ZB_BRAND_LOGO=
+ENV NEXT_TELEMETRY_DISABLED=1 ZB_BRAND_NAME=$ZB_BRAND_NAME ZB_BRAND_LOGO=$ZB_BRAND_LOGO
 COPY --from=deps /app/node_modules ./node_modules
 COPY app/ ./
 # public/ は中身が無いと git に入らない。無くても下の COPY が通るように作っておく
@@ -18,7 +21,9 @@ RUN mkdir -p public && npm run build
 FROM node:22.22.0-slim AS app
 WORKDIR /app
 ARG ZB_VERSION=dev
-ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=8080 HOSTNAME=0.0.0.0 ZB_VERSION=$ZB_VERSION
+ARG ZB_BRAND_NAME=
+ARG ZB_BRAND_LOGO=
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=8080 HOSTNAME=0.0.0.0 ZB_VERSION=$ZB_VERSION ZB_BRAND_NAME=$ZB_BRAND_NAME ZB_BRAND_LOGO=$ZB_BRAND_LOGO
 COPY --from=build --chown=node:node /app/.next/standalone ./
 COPY --from=build --chown=node:node /app/.next/static ./.next/static
 COPY --from=build --chown=node:node /app/public ./public

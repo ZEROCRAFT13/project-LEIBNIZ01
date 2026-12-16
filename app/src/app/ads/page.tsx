@@ -18,7 +18,7 @@ import { CapForm, DecideButtons, DraftButtons, RatioForm, RegenerateButton } fro
 import { listDrafts } from "@/lib/amazon-ads/create";
 import { MATCH_LABEL, SB_FORMAT_LABEL, SD_TACTIC_LABEL, sdTargetKey, sdTargetText } from "@/lib/amazon-ads/create-calc";
 
-export const metadata: Metadata = { title: "広告の運用 | ZERO-BIT" };
+export const metadata: Metadata = { title: "広告の運用" };
 
 // 広告の変更案（仕様書 F14）。プログラムが決まりで作った案を、代表が1件ずつ承認して反映・見送りする。
 // 承認するまで広告は何も変わらない（ルール4）。

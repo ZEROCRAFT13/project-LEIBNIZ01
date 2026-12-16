@@ -9,7 +9,7 @@ import { canAssemble, devLoginEnabled, getDevice, getViewer } from "@/lib/auth/s
 import { listDevLoginUsers, listPinWorkers } from "@/lib/auth/store";
 import { devLoginAction } from "./actions";
 
-export const metadata: Metadata = { title: "ログイン | ZERO-BIT" };
+export const metadata: Metadata = { title: "ログイン" };
 
 const errors: Record<string, string> = {
   google_not_configured:

@@ -8,7 +8,7 @@ import { ymdHm } from "@/lib/format";
 import { listInspectionQueue } from "@/lib/inspection";
 import { stageLabel } from "@/lib/inspection-calc";
 
-export const metadata: Metadata = { title: "検品 | ZERO-BIT" };
+export const metadata: Metadata = { title: "検品" };
 
 export default function InspectionHomePage() {
   return (

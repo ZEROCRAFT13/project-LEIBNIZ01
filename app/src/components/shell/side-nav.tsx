@@ -5,6 +5,7 @@ import { canAds, canAssemble, canDocuments, canFinance, canInbox, canInspect, ca
 import { countOpenProposals } from "@/lib/amazon-ads/proposals";
 import { inboxCounts } from "@/lib/pii/inbox";
 import { countOpenTasks } from "@/lib/tasks";
+import { brandName } from "@/lib/brand";
 
 // 左のメニュー（デザインの黒い帯）。ログインしている人と役割に合わせて出し分ける（見せ分けだけ。守りは各画面の require〜）。
 // スマホ・タブレットの幅では上の帯になり、「メニュー」から開く。ログインしていなければ何も出さない。
@@ -55,7 +56,7 @@ export async function SideNav() {
       className="flex flex-wrap items-center gap-x-4 gap-y-3 bg-stone-900 px-4 py-3 text-white md:sticky md:top-0 md:h-screen md:w-58 md:shrink-0 md:flex-col md:flex-nowrap md:items-stretch md:gap-6 md:overflow-y-auto md:px-3.5 md:py-5 print:hidden"
     >
       <Link href={viewer.kind === "worker" ? "/assembly" : "/"} className="flex flex-col gap-0.5 md:px-3 md:py-1">
-        <span className="font-mono text-lg font-medium tracking-[0.06em]">ZERO-BIT</span>
+        <span className="font-mono text-lg font-medium tracking-[0.06em]">{brandName()}</span>
         <span className="hidden text-xs text-[#a3a8b2] md:block">基幹システム</span>
       </Link>
       {process.env.NODE_ENV !== "production" && (

@@ -8,7 +8,7 @@ import { requireAds } from "@/lib/auth/session";
 import { todayJst } from "@/lib/format";
 import { NewCampaignForm } from "./form";
 
-export const metadata: Metadata = { title: "新しい広告 | ZERO-BIT" };
+export const metadata: Metadata = { title: "新しい広告" };
 
 // 新しい広告キャンペーンの下書き（仕様書 F14）。SP のオート・マニュアル、SD、SB（動画・コレクション・ストアスポットライト）。保存しても、承認するまで Amazon には何も作らない。
 

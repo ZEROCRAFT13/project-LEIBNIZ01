@@ -12,7 +12,7 @@ import { merchantPart } from "@/lib/expense-calc";
 import { listExpenseCategories } from "@/lib/expenses";
 import { getStatementLine, statementCandidates } from "@/lib/statement-matching";
 
-export const metadata: Metadata = { title: "明細 | ZERO-BIT" };
+export const metadata: Metadata = { title: "明細" };
 
 export default function StatementPage({ params }: PageProps<"/finance/statements/[id]">) {
   return (

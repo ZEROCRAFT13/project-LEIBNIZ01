@@ -8,7 +8,7 @@ import { listDevices, type DeviceRow } from "@/lib/auth/store";
 import { ymdHm } from "@/lib/format";
 import { revokeDeviceAction } from "../actions";
 
-export const metadata: Metadata = { title: "組立用の端末 | ZERO-BIT" };
+export const metadata: Metadata = { title: "組立用の端末" };
 
 export default function DevicesPage() {
   return (

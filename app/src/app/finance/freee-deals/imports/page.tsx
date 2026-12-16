@@ -8,7 +8,7 @@ import { freeeConfigFromEnv } from "@/lib/freee/client";
 import { IMPORT_KEYS, listImportDeals, listRegisteredImportDeals, loadSettingOptions } from "@/lib/freee/purchase-deals";
 import { yen, ymd, ymdHm } from "@/lib/format";
 
-export const metadata: Metadata = { title: "freee への記帳（前払いと輸入） | ZERO-BIT" };
+export const metadata: Metadata = { title: "freee への記帳（前払いと輸入）" };
 
 export default function ImportDealsPage() {
   return (

@@ -4,7 +4,7 @@ import { Suspense } from "react";
 import { Loading } from "@/components/ui";
 import { requireManager } from "@/lib/auth/session";
 
-export const metadata: Metadata = { title: "設定 | ZERO-BIT" };
+export const metadata: Metadata = { title: "設定" };
 
 export default function SettingsPage() {
   return (

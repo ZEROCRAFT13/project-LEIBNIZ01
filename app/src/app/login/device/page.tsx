@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { EnrollForm } from "@/components/auth/enroll-form";
 
-export const metadata: Metadata = { title: "組立用の端末を登録 | ZERO-BIT" };
+export const metadata: Metadata = { title: "組立用の端末を登録" };
 
 export default function EnrollDevicePage() {
   return (

@@ -5,8 +5,9 @@ import { CategoryList, RuleList } from "@/components/expenses/expense-settings";
 import { Card, Loading } from "@/components/ui";
 import { requireFinance } from "@/lib/auth/session";
 import { listExpenseCategories, loadExpenseRules } from "@/lib/expenses";
+import { brandName } from "@/lib/brand";
 
-export const metadata: Metadata = { title: "経費の区分とルール | ZERO-BIT" };
+export const metadata: Metadata = { title: "経費の区分とルール" };
 
 export default function ExpenseSettingsPage() {
   return (
@@ -40,7 +41,7 @@ async function Settings() {
         <div className="flex flex-col gap-3 px-5 py-4">
           <p className="text-sm text-stone-700">
             全角・半角、大文字・小文字、空白の違いは気にしなくて大丈夫です。2つ以上当たれば、長い名前のルールを使います。仕入先の「明細に出る名前」が入っている明細には付けません（仕入れの支払いとして照合します）。
-            銀行の振込・引き落としは、このルールに当たったものだけを ZERO-BIT に入れます。<strong>人の名前はルールにしないでください</strong>（振込の相手の名前を残さないため。個人への支払いは手で入れます）。
+            銀行の振込・引き落としは、このルールに当たったものだけを {brandName()} に入れます。<strong>人の名前はルールにしないでください</strong>（振込の相手の名前を残さないため。個人への支払いは手で入れます）。
           </p>
           <RuleList rules={rules} categories={active} />
         </div>

@@ -8,7 +8,7 @@ import { todayJst } from "@/lib/format";
 import { listAgents } from "@/lib/imports";
 import { listPartModels } from "@/lib/purchasing";
 
-export const metadata: Metadata = { title: "買い付けを登録 | ZERO-BIT" };
+export const metadata: Metadata = { title: "買い付けを登録" };
 
 export default function NewImportPage() {
   return (

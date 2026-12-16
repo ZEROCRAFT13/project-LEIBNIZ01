@@ -3,11 +3,12 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { Card, Loading } from "@/components/ui";
 import { requireManager } from "@/lib/auth/session";
+import { brandHasDefaultLogo } from "@/lib/brand";
 import { getMediaPage, getSharedImageGen } from "@/lib/listing/images";
 import { MaterialSelect, MaterialUpload } from "../images/maker";
 import { SharedGenForm } from "../images/text-forms";
 
-export const metadata: Metadata = { title: "素材と共通の文言 | 出品台帳 | ZERO-BIT" };
+export const metadata: Metadata = { title: "素材と共通の文言 | 出品台帳" };
 
 export default function MediaPage() {
   return (
@@ -42,11 +43,11 @@ async function Media() {
         <div className="flex flex-col gap-3 px-5 py-4 text-sm">
           <div className="flex flex-col gap-1">
             <span className="text-stone-600">白い画像（ヒーロー）に置くロゴ</span>
-            <MaterialSelect mode={{ type: "logo", which: "light" }} current={logo.light} options={logos} />
+            <MaterialSelect mode={{ type: "logo", which: "light" }} current={logo.light} options={logos} defaultLogo={brandHasDefaultLogo()} />
           </div>
           <div className="flex flex-col gap-1">
             <span className="text-stone-600">黒い画像（CPU・グラボ紹介）に置くロゴ</span>
-            <MaterialSelect mode={{ type: "logo", which: "dark" }} current={logo.dark} options={logos} />
+            <MaterialSelect mode={{ type: "logo", which: "dark" }} current={logo.dark} options={logos} defaultLogo={brandHasDefaultLogo()} />
           </div>
         </div>
       </Card>

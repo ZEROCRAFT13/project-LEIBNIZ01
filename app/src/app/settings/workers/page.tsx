@@ -7,7 +7,7 @@ import { requireManager } from "@/lib/auth/session";
 import { PIN_MAX_FAILS, listWorkerAccounts, type WorkerAccount } from "@/lib/auth/store";
 import { deactivatePartTimerAction, setInspectorAction, unlockPinAction } from "../actions";
 
-export const metadata: Metadata = { title: "バイトとPIN | ZERO-BIT" };
+export const metadata: Metadata = { title: "バイトとPIN" };
 
 export default function WorkersPage() {
   return (

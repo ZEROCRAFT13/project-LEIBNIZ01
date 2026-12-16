@@ -21,7 +21,7 @@ import { spApiConfigFromEnv } from "@/lib/amazon/sp-api";
 import { yen, ymdHm } from "@/lib/format";
 import { carrierLabel, label, unitStatusLabel } from "@/lib/labels";
 
-export const metadata: Metadata = { title: "自社出荷 | ZERO-BIT" };
+export const metadata: Metadata = { title: "自社出荷" };
 
 export default function FbmOrderPage({ params }: PageProps<"/fbm/[id]">) {
   return (
