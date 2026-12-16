@@ -5,6 +5,7 @@ import { getAdsAccess, reportAdsHealth } from "@/lib/amazon-ads/connection";
 import { structureDue } from "@/lib/amazon-ads/structure-calc";
 import { syncAdStructure, type StructureSummary } from "@/lib/amazon-ads/structure";
 import { generateProposalsIfDue, type GenerateSummary } from "@/lib/amazon-ads/proposals";
+import { syncDetailReports, type DetailSummary } from "@/lib/amazon-ads/detail-reports";
 import { withActor, type Actor } from "@/lib/db";
 
 // 広告の実績を読み込む（仕様書 F14）。レポートは非同期なので、1回の読み込みで次の2つをする。
@@ -27,6 +28,8 @@ export type AdsSyncSummary = {
   unavailable: { product: AdProduct; error: string }[];
   /** 広告の中身を読み直したとき（6時間おき）の件数。読めなかったら error */
   structure?: StructureSummary | { error: string };
+  /** キーワード・ターゲットごと、検索語句ごとの実績（1日1回頼む） */
+  details?: DetailSummary;
   /** 広告の変更案を作ったとき（1日1回）の件数。作れなかったら error */
   proposals?: GenerateSummary | { error: string };
 };
@@ -67,7 +70,7 @@ export async function syncAds(config: AdsConfig, actor: Actor, mode: "manual" | 
     const pending = await withActor(actor, (c) =>
       c.query<{ id: number; report_id: string; ad_product: AdProduct; old: boolean }>(
         `SELECT id, report_id, ad_product, requested_at < now() - make_interval(hours => $1) AS old
-           FROM core.ad_report_requests WHERE status = 'pending' ORDER BY id`,
+           FROM core.ad_report_requests WHERE status = 'pending' AND report_kind = 'campaigns' ORDER BY id`,
         [REPORT_GIVE_UP_HOURS],
       ),
     );
@@ -132,6 +135,9 @@ export async function syncAds(config: AdsConfig, actor: Actor, mode: "manual" | 
       summary.requested = true;
       summary.pending += 1;
     }
+    // 2b. キーワード・ターゲットごと、検索語句ごとの実績（1日1回）。キャンペーンのレポートを頼めない種類は飛ばす
+    summary.details = await syncDetailReports(call, actor, today, summary.unavailable.map((u) => u.product), f);
+
     // 3. 広告の中身（キャンペーン・広告グループ・広告・ターゲット）を、前に読んでから6時間たっていれば読み直す。
     //    読めなくても実績の取り込みは成功のまま（つなぎ直しが要るときだけ失敗）
     const [st] = (

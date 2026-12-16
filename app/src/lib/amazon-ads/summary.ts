@@ -54,16 +54,45 @@ export async function adLatestDate(): Promise<string | null> {
 }
 
 /** 最後の読み込みで読めなかったもの：実績のレポート（種類ごと）と、広告の中身（種類ごと、または全体のエラー） */
-export async function adsUnavailable(): Promise<{ product: AdProduct | null; what: "実績" | "中身"; error: string }[]> {
-  const [rep] = await query<{ u: { product: AdProduct; error: string }[] | null }>(
-    `SELECT summary->'unavailable' AS u FROM core.integration_runs WHERE kind = 'amazon_ads' AND ok ORDER BY id DESC LIMIT 1`,
+export async function adsUnavailable(): Promise<{ product: AdProduct | null; what: "実績" | "中身" | "キーワードの実績" | "検索語句の実績"; error: string }[]> {
+  const [rep] = await query<{ u: { product: AdProduct; error: string }[] | null; d: { product: AdProduct; kind: string; error: string }[] | null }>(
+    `SELECT summary->'unavailable' AS u, summary->'details'->'unavailable' AS d FROM core.integration_runs WHERE kind = 'amazon_ads' AND ok ORDER BY id DESC LIMIT 1`,
   );
   const [st] = await query<{ s: { unavailable?: { product: AdProduct; error: string }[]; error?: string } | null }>(
     `SELECT summary->'structure' AS s FROM core.integration_runs WHERE kind = 'amazon_ads' AND ok AND summary ? 'structure' ORDER BY id DESC LIMIT 1`,
   );
-  const out: { product: AdProduct | null; what: "実績" | "中身"; error: string }[] = [];
+  const out: { product: AdProduct | null; what: "実績" | "中身" | "キーワードの実績" | "検索語句の実績"; error: string }[] = [];
   for (const u of Array.isArray(rep?.u) ? rep.u : []) out.push({ product: u.product, what: "実績", error: u.error });
+  for (const u of Array.isArray(rep?.d) ? rep.d : [])
+    out.push({ product: u.product, what: u.kind === "search_terms" ? "検索語句の実績" : "キーワードの実績", error: u.error });
   if (typeof st?.s?.error === "string") out.push({ product: null, what: "中身", error: st.s.error });
   for (const u of Array.isArray(st?.s?.unavailable) ? st.s.unavailable : []) out.push({ product: u.product, what: "中身", error: u.error });
   return out;
+}
+
+export type SearchTermRow = {
+  adProduct: AdProduct;
+  campaignName: string | null;
+  targetText: string;
+  matchType: string | null;
+  searchTerm: string;
+  clicks: number;
+  cost: number;
+  sales: number;
+  orders: number;
+  acosPct: number | null;
+};
+
+/** 検索語句ごとの実績（直近に読んだ14日ぶん）。広告費の多い順 */
+export async function topSearchTerms(limit = 30): Promise<{ periodStart: string | null; periodEnd: string | null; rows: SearchTermRow[] }> {
+  const rows = await query<SearchTermRow & { periodStart: string; periodEnd: string }>(
+    `SELECT t.ad_product AS "adProduct", c.name AS "campaignName", t.target_text AS "targetText", t.match_type AS "matchType", t.search_term AS "searchTerm",
+            t.clicks, t.cost::int AS cost, t.sales::int AS sales, t.orders,
+            CASE WHEN t.sales > 0 THEN round(t.cost * 100.0 / t.sales, 1)::float8 END AS "acosPct",
+            t.period_start::text AS "periodStart", t.period_end::text AS "periodEnd"
+       FROM core.ad_search_term_stats t LEFT JOIN core.ad_campaigns c ON c.campaign_id = t.campaign_id
+      ORDER BY t.cost DESC, t.search_term LIMIT $1`,
+    [limit],
+  );
+  return { periodStart: rows[0]?.periodStart ?? null, periodEnd: rows[0]?.periodEnd ?? null, rows };
 }

@@ -41,15 +41,15 @@ describe("freee との接続（テスト用 DB）", () => {
 
     const { f, sent } = fakeToken([
       { status: 200, body: { access_token: "AT1", refresh_token: "RT1" } },
-      { status: 200, body: { access_token: "AT2", refresh_token: "RT2" } },
+      { status: 200, body: { access_token: "AT2", refresh_token: "RT2-plain-refresh-token" } },
     ]);
     expect(await getFreeeAccess(config, { kind: "system" }, f)).toEqual({ ok: true, access: { accessToken: "AT1", companyId: 111 } });
     expect(await getFreeeAccess(config, { kind: "system" }, f)).toMatchObject({ ok: true, access: { accessToken: "AT2" } });
     expect(sent).toEqual(["RT0", "RT1"]); // 古いトークンを二度使わない
-    expect(await storedToken()).toBe("RT2");
-    // DB にはトークンがそのまま入っていない
+    expect(await storedToken()).toBe("RT2-plain-refresh-token");
+    // DB にはトークンがそのまま入っていない（暗号文がたまたま短い文字を含むことはあるので、長い文字で確かめる）
     const [raw] = await query<{ enc: string }>(`SELECT refresh_token_enc AS enc FROM auth.freee_tokens`);
-    expect(raw.enc).not.toContain("RT2");
+    expect(raw.enc).not.toContain("plain-refresh-token");
   });
 
   it("つなぎ直しが要るとき（invalid_grant）は needs_reauth にし、毎日の更新で ToDo を出す。つなぎ直すと閉じる", async () => {
