@@ -61,6 +61,7 @@ const ALLOWED_PATHS = [
   /^\/sd\/(campaigns|adGroups|productAds|targets)$/,
   /^\/sp\/targets\/keywords\/recommendations$/,
   /^\/brands$/,
+  /^\/sp\/campaigns\/budget\/usage$/,
   /^\/assets\/search$/,
 ];
 
@@ -234,6 +235,18 @@ export async function searchAssets(call: Call, body: unknown, f: Fetch = fetch):
     "/assets/search",
     body,
     { "Content-Type": "application/json", Accept: "application/vnd.creativeassetssearchassetsresponse.v3+json" },
+    f,
+  );
+}
+
+/** SP のキャンペーンの、今日の予算の使い具合（読むだけ。100件まで） */
+export async function spBudgetUsage(call: Call, campaignIds: string[], f: Fetch = fetch): Promise<unknown> {
+  return adsFetch(
+    call,
+    "POST",
+    "/sp/campaigns/budget/usage",
+    { campaignIds: campaignIds.slice(0, 100) },
+    { "Content-Type": "application/vnd.spcampaignbudgetusage.v1+json", Accept: "application/vnd.spcampaignbudgetusage.v1+json" },
     f,
   );
 }

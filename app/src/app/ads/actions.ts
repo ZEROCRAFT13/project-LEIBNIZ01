@@ -10,6 +10,8 @@ import { parseDraftForm, parseListingIds, parseSbForm, parseSdForm } from "@/lib
 import { redirect } from "next/navigation";
 import { planWithClaude } from "@/lib/amazon-ads/plan";
 import { setBudgetCap } from "@/lib/amazon-ads/cap";
+import { startPacing, stopPacing } from "@/lib/amazon-ads/pacing";
+import { parsePacingForm } from "@/lib/amazon-ads/pacing-calc";
 
 // 広告の変更案の操作。代表だけ（ルール4：広告の変更は人の承認を通す）。
 // 「承認して反映」を押したときだけ広告 API で変える。
@@ -183,6 +185,32 @@ export type CapState = { ok: boolean; message: string } | null;
 export async function capAction(_prev: CapState, formData: FormData): Promise<CapState> {
   const viewer = await requireAds("/ads");
   const r = await setBudgetCap(viewer.user.id, formData.get("cap"));
+  refresh();
+  return r;
+}
+
+export type PacingState = { ok: boolean; message: string } | null;
+
+/** 時間帯の自動運用を始める（代表の承認。CLAUDE.md ルール4の例外の「承認した運用ルール」） */
+export async function startPacingAction(_prev: PacingState, formData: FormData): Promise<PacingState> {
+  const viewer = await requireAds("/ads");
+  const v = parsePacingForm({
+    peakStart: formData.get("peakStart"),
+    peakEnd: formData.get("peakEnd"),
+    minPct: formData.get("minPct"),
+    maxPct: formData.get("maxPct"),
+    campaignIds: formData.getAll("campaignId"),
+  });
+  if (!v.ok) return v;
+  const r = await startPacing(viewer.user.id, v.value);
+  refresh();
+  return r;
+}
+
+/** 止める（自動で変えた入札を基本に戻す） */
+export async function stopPacingAction(): Promise<PacingState> {
+  const viewer = await requireAds("/ads");
+  const r = await stopPacing(viewer.user.id);
   refresh();
   return r;
 }
