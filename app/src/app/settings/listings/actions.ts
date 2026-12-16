@@ -1,6 +1,7 @@
 "use server";
 
 import { refresh } from "next/cache";
+import { createSkusFromProposals } from "@/lib/amazon/listing-skus";
 import { importListingsNow, registerReportListing, registerSuggested } from "@/lib/amazon/listings-report";
 import { createSpApi, spApiConfigFromEnv } from "@/lib/amazon/sp-api";
 import { requireManager } from "@/lib/auth/session";
@@ -31,6 +32,16 @@ export async function registerAction(_prev: ListingsState, formData: FormData): 
 export async function registerSuggestedAction(): Promise<ListingsState> {
   const viewer = await requireManager("/settings/listings");
   const r = await registerSuggested(viewer.user.id);
+  refresh();
+  return r;
+}
+
+/** 案から機種を作る。key があればその案だけ（似た機種があっても）、なければ似た機種がない案をすべて */
+export async function createSkusAction(_prev: ListingsState, formData: FormData): Promise<ListingsState> {
+  const viewer = await requireManager("/settings/listings");
+  const key = formData.get("key");
+  if (key !== null && (typeof key !== "string" || key.length > 500 || !/^[!-~]+$/.test(key))) return { ok: false, message: "案の指定が正しくありません。" };
+  const r = await createSkusFromProposals(viewer.user.id, key ? [key] : undefined);
   refresh();
   return r;
 }
