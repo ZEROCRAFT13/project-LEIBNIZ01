@@ -51,6 +51,8 @@ const fakeAmazon = (async (input: string | URL, init?: RequestInit) => {
   }
   if (url === "https://download.example/spCampaigns.json.gz") return new Response(gzipSync(Buffer.from(JSON.stringify(rows))));
   if (url === "https://download.example/sdCampaigns.json.gz") return new Response(gzipSync(Buffer.from(JSON.stringify(sdRows))));
+  // キーワード・検索語句のレポート（ここでは空。中身は detail-reports.test.ts で確かめる）
+  if (url.startsWith("https://download.example/")) return new Response(gzipSync(Buffer.from("[]")));
   return json({}, 404);
 }) as unknown as typeof fetch;
 
@@ -77,7 +79,8 @@ describe("Amazon 広告の実績の読み込み", () => {
     });
     expect((await adsUnavailable()).filter((u) => u.what === "実績")).toEqual([{ ...sbNo, what: "実績" }]);
     const types = calls.filter((c) => c.method === "POST" && c.url.endsWith("/reporting/reports")).map((c) => JSON.parse(String(c.body)).configuration.reportTypeId);
-    expect(types).toEqual(["spCampaigns", "sbCampaigns", "sdCampaigns"]);
+    // キャンペーンのあとに、キーワード・検索語句（SB はキャンペーンを頼めなかったので飛ばす）
+    expect(types).toEqual(["spCampaigns", "sbCampaigns", "sdCampaigns", "spTargeting", "spSearchTerm", "sdTargeting"]);
     const post = calls.find((c) => c.method === "POST" && c.url.endsWith("/reporting/reports"))!;
     expect(post.headers).toMatchObject({
       Authorization: "Bearer Atza|test",

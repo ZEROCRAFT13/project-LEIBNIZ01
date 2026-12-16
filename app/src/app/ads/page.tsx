@@ -5,6 +5,7 @@ import { Loading, Tag } from "@/components/ui";
 import { AD_PRODUCT_LABEL } from "@/lib/amazon-ads/calc";
 import { PROPOSAL_KIND_LABEL } from "@/lib/amazon-ads/proposal-calc";
 import { getTargetRatioPct, listOpenProposals, listRecentDecisions, type ProposalRow } from "@/lib/amazon-ads/proposals";
+import { topSearchTerms } from "@/lib/amazon-ads/summary";
 import { requireAds } from "@/lib/auth/session";
 import { ymdHm } from "@/lib/format";
 import { DecideButtons, RatioForm, RegenerateButton } from "./forms";
@@ -43,7 +44,7 @@ const STATUS: Record<ProposalRow["status"], { label: string; tone: "blue" | "gra
 
 async function Ads() {
   await requireAds("/ads");
-  const [open, recent, ratio] = await Promise.all([listOpenProposals(), listRecentDecisions(), getTargetRatioPct()]);
+  const [open, recent, ratio, terms] = await Promise.all([listOpenProposals(), listRecentDecisions(), getTargetRatioPct(), topSearchTerms()]);
   return (
     <>
       <header className="flex flex-col gap-2">
@@ -114,6 +115,56 @@ async function Ads() {
                       <Tag tone={STATUS[p.status].tone}>{STATUS[p.status].label}</Tag>
                       {p.decidedBy && <span className="ml-2 text-xs text-stone-600">{p.decidedBy}</span>}
                     </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section aria-labelledby="terms-h" className="flex flex-col gap-3">
+        <h2 id="terms-h" className="text-lg font-bold">
+          検索語句（広告費の多い順）
+          {terms.periodStart && (
+            <span className="ml-2 text-sm font-normal text-stone-600">
+              {terms.periodStart} 〜 {terms.periodEnd}
+            </span>
+          )}
+        </h2>
+        {terms.rows.length === 0 ? (
+          <p className="text-sm text-stone-600">まだ読んでいません。広告の実績を読むついでに、1日1回読みます。</p>
+        ) : (
+          <div className="overflow-x-auto rounded-lg border border-stone-300 bg-white">
+            <table className="w-full min-w-[52rem] text-sm tabular-nums">
+              <thead className="text-left text-stone-600">
+                <tr className="border-b border-stone-300">
+                  <th className="px-4 py-2 font-medium">検索語句</th>
+                  <th className="px-4 py-2 font-medium">キーワード・ターゲット</th>
+                  <th className="px-4 py-2 font-medium">キャンペーン</th>
+                  <th className="px-4 py-2 text-right font-medium">クリック</th>
+                  <th className="px-4 py-2 text-right font-medium">広告費</th>
+                  <th className="px-4 py-2 text-right font-medium">売上</th>
+                  <th className="px-4 py-2 text-right font-medium">注文</th>
+                  <th className="px-4 py-2 text-right font-medium">ACOS</th>
+                </tr>
+              </thead>
+              <tbody>
+                {terms.rows.map((t, i) => (
+                  <tr key={i} className="border-b border-stone-200 last:border-b-0">
+                    <td className="px-4 py-2 font-medium">{t.searchTerm}</td>
+                    <td className="px-4 py-2 text-stone-700">
+                      {t.targetText}
+                      {t.matchType && <span className="ml-1 font-mono text-xs text-stone-500">{t.matchType}</span>}
+                    </td>
+                    <td className="px-4 py-2 text-stone-700">
+                      <span className="font-mono text-xs text-stone-500">{AD_PRODUCT_LABEL[t.adProduct]}</span> {t.campaignName ?? "—"}
+                    </td>
+                    <td className="px-4 py-2 text-right">{t.clicks}</td>
+                    <td className="px-4 py-2 text-right">{yen(t.cost)}</td>
+                    <td className="px-4 py-2 text-right">{yen(t.sales)}</td>
+                    <td className="px-4 py-2 text-right">{t.orders}</td>
+                    <td className="px-4 py-2 text-right">{t.acosPct === null ? "—" : `${t.acosPct}%`}</td>
                   </tr>
                 ))}
               </tbody>

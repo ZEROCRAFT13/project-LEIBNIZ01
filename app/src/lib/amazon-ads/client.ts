@@ -117,7 +117,12 @@ export async function listAdsProfiles(call: Call, f: Fetch = fetch): Promise<unk
 
 /** キャンペーンの実績のレポートを頼む。返すのはレポートの ID */
 export async function requestCampaignReport(call: Call, startDate: string, endDate: string, f: Fetch = fetch, product: AdProduct = "sp"): Promise<string> {
-  const r = (await adsFetch(call, "POST", "/reporting/reports", campaignReportRequest(startDate, endDate, product), {
+  return requestReport(call, campaignReportRequest(startDate, endDate, product), f);
+}
+
+/** レポートを頼む（中身は calc.ts・detail-report-calc.ts が作る）。レポートの ID を返す */
+export async function requestReport(call: Call, body: unknown, f: Fetch = fetch): Promise<string> {
+  const r = (await adsFetch(call, "POST", "/reporting/reports", body, {
     "Content-Type": "application/vnd.createasyncreportrequest.v3+json",
     Accept: "application/vnd.createasyncreportresponse.v3+json",
   }, f)) as { reportId?: unknown } | null;
