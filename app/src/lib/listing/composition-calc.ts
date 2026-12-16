@@ -22,7 +22,7 @@ export type CompChild = {
 };
 
 export type ResolvedSlot = { slotKey: string; categoryKey: string; partId: number; qty: number; fromAxis: boolean };
-export type Resolved = { excluded: boolean; missingAxes: string[]; slots: ResolvedSlot[] };
+export type Resolved = { excluded: boolean; missingAxes: string[]; slots: ResolvedSlot[]; /** ルールで足す原価 */ extras: { label: string; amount: number }[] };
 
 const clamp = (n: number, max: number) => Math.max(1, Math.min(max, Math.round(n) || 1));
 
@@ -45,6 +45,7 @@ export function resolveComposition(categories: CompCategory[], parts: Map<number
   // ③ ルール
   const axisByKey = new Map(series.axes.map((a) => [a.key, a]));
   let excluded = false;
+  const extras: { label: string; amount: number }[] = [];
   for (const r of series.rules) {
     const hit = r.conds.length > 0 && r.conds.every((c) => {
       const a = axisByKey.get(c.axis);
@@ -54,6 +55,7 @@ export function resolveComposition(categories: CompCategory[], parts: Map<number
     });
     if (!hit) continue;
     if (r.type === "exclude") excluded = true;
+    else if (r.type === "cost") extras.push({ label: r.label || "加算", amount: r.amount });
     else if (r.type === "slot" && r.slot && r.part) {
       const d = defBy.get(r.slot);
       const p = partByKey.get(r.part);
@@ -81,7 +83,7 @@ export function resolveComposition(categories: CompCategory[], parts: Map<number
     const s = slots.get(d.key);
     if (s) out.push({ slotKey: d.key, categoryKey: d.categoryKey, partId: s.partId, qty: s.qty, fromAxis: false });
   }
-  return { excluded, missingAxes, slots: out };
+  return { excluded, missingAxes, slots: out, extras };
 }
 
 export type SkuSlotPlan = { slot: string; category: string; qty: number; required: boolean; anyPart: boolean; options: number[] };

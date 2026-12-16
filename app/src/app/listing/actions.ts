@@ -5,6 +5,8 @@ import { requireManager } from "@/lib/auth/session";
 import { importLedger } from "@/lib/listing/ledger-import";
 import { applyLedgerSkus } from "@/lib/listing/ledger-skus";
 import { setListingPartModels } from "@/lib/listing/part-models";
+import { ackChildPrice, fillSuggestedPrices, savePricingSettings, setChildPrice, setPartEstCost } from "@/lib/listing/pricing";
+import { parseSettingsInput } from "@/lib/listing/pricing-calc";
 import { parseLedgerBackup } from "@/lib/listing/ledger-import-calc";
 
 // 出品台帳のバックアップ（JSON）を取り込む。代表・管理者だけ。
@@ -47,6 +49,76 @@ export async function savePartModelsAction(_prev: SimpleState, formData: FormDat
   if (!Number.isSafeInteger(id) || id <= 0) return { ok: false, message: "部品の指定が正しくありません。" };
   const ids = formData.getAll("model").map(Number);
   const r = await setListingPartModels(viewer.user.id, id, ids);
+  if (r.ok) refresh();
+  return r;
+}
+
+const intOrNull = (v: FormDataEntryValue | null): number | null | "bad" => {
+  const t = String(v ?? "").normalize("NFKC").replace(/[,\s円¥]/g, "");
+  if (t === "") return null;
+  const n = Number(t);
+  return Number.isSafeInteger(n) ? n : "bad";
+};
+const idOf = (v: FormDataEntryValue | null) => {
+  const n = Number(v);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+};
+
+/** 子の構成の売価を決める */
+export async function setPriceAction(_prev: SimpleState, formData: FormData): Promise<SimpleState> {
+  const viewer = await requireManager("/listing");
+  const id = idOf(formData.get("childId"));
+  const price = intOrNull(formData.get("price"));
+  if (!id || price === "bad") return { ok: false, message: "売価は円の整数で入れてください。" };
+  const r = await setChildPrice(viewer.user.id, id, price);
+  if (r.ok) refresh();
+  return r;
+}
+
+/** 赤字・急な値動きを確認した */
+export async function ackPriceAction(_prev: SimpleState, formData: FormData): Promise<SimpleState> {
+  const viewer = await requireManager("/listing");
+  const id = idOf(formData.get("childId"));
+  const kind = formData.get("kind");
+  if (!id || (kind !== "loss" && kind !== "jump")) return { ok: false, message: "指定が正しくありません。" };
+  const r = await ackChildPrice(viewer.user.id, id, kind);
+  if (r.ok) refresh();
+  return r;
+}
+
+/** 売価が空の構成に提案の売価を入れる */
+export async function fillSuggestedAction(_prev: SimpleState, formData: FormData): Promise<SimpleState> {
+  const viewer = await requireManager("/listing");
+  const id = idOf(formData.get("seriesId"));
+  if (!id) return { ok: false, message: "シリーズの指定が正しくありません。" };
+  const r = await fillSuggestedPrices(viewer.user.id, id);
+  if (r.ok) refresh();
+  return r;
+}
+
+/** 売価の設定を保存する */
+export async function saveSettingsAction(_prev: SimpleState, formData: FormData): Promise<SimpleState> {
+  const viewer = await requireManager("/listing");
+  let raw: unknown;
+  try {
+    raw = JSON.parse(String(formData.get("settings") ?? ""));
+  } catch {
+    return { ok: false, message: "設定が読めません。" };
+  }
+  const r = parseSettingsInput(raw);
+  if (!r.ok) return r;
+  await savePricingSettings(viewer.user.id, r.value);
+  refresh();
+  return { ok: true, message: "保存しました。" };
+}
+
+/** 出品用の部品の見込みの仕入単価を直す */
+export async function setPartCostAction(_prev: SimpleState, formData: FormData): Promise<SimpleState> {
+  const viewer = await requireManager("/listing");
+  const id = idOf(formData.get("partId"));
+  const cost = intOrNull(formData.get("cost"));
+  if (!id || cost === "bad") return { ok: false, message: "見込みの仕入単価は円の整数で入れてください。" };
+  const r = await setPartEstCost(viewer.user.id, id, cost);
   if (r.ok) refresh();
   return r;
 }
