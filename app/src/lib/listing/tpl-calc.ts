@@ -204,7 +204,7 @@ export type DescSettings = { bulletLimit: number; highlightLimit: number; bodyLi
 export type TextIssue = { level: "error" | "warn"; code: string; message: string };
 export type DescView = { bullets: string[]; highlight: string; body: string; bodyText: string; issues: TextIssue[]; empty: boolean; total: number };
 
-const DESC_RE = /\[([^[\]\n]*\{[^{}\n]+\}[^[\]\n]*)\]|\{([^{}\n]+)\}/g;
+export const DESC_RE = /\[([^[\]\n]*\{[^{}\n]+\}[^[\]\n]*)\]|\{([^{}\n]+)\}/g;
 const DESC_BAD = /[™®€…†‡¢£¥©±~]/g;
 const EMOJI = /\p{Extended_Pictographic}/u;
 const len = (t: string) => Array.from(t).length;

@@ -44,9 +44,14 @@ async function Series({ params }: { params: PageProps<"/listing/series/[id]">["p
           {s.name}
           {s.code && <span className="ml-3 font-mono text-base font-normal text-stone-500">{s.code}</span>}
         </h1>
-        <Link href={`/listing/series/${s.id}/texts`} className="text-sm text-blue-800 hover:underline">
-          タイトル・SKU・説明文 →
-        </Link>
+        <span className="flex gap-4">
+          <Link href={`/listing/series/${s.id}/texts`} className="text-sm text-blue-800 hover:underline">
+            タイトル・SKU・説明文 →
+          </Link>
+          <Link href={`/listing/series/${s.id}/images`} className="text-sm text-blue-800 hover:underline">
+            商品画像 →
+          </Link>
+        </span>
       </div>
       <Card title="シリーズの設定">
         <dl className="grid gap-x-6 gap-y-2 px-5 py-4 text-sm sm:grid-cols-[10rem_1fr]">
