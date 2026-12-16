@@ -35,7 +35,7 @@ export async function SideNav() {
             ...(canInspect(viewer) ? [{ href: "/inspection", label: "検品" }] : []),
           ],
           [
-            ...(canManage(viewer) ? [{ href: "/fba", label: "FBA 納品" }, { href: "/fbm", label: "自社出荷" }, { href: "/internal", label: "自社用の部品" }] : []),
+            ...(canManage(viewer) ? [{ href: "/listing", label: "出品台帳" }, { href: "/fba", label: "FBA 納品" }, { href: "/fbm", label: "自社出荷" }, { href: "/internal", label: "自社用の部品" }] : []),
           ],
           [
             ...(canFinance(viewer)
