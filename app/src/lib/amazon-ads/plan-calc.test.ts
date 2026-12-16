@@ -1,6 +1,6 @@
 // 新しい広告の設定を Claude に考えてもらうときの決め方（DB・通信なし。キーワード・数字は作ったダミー）
 import { describe, expect, it } from "vitest";
-import { maxCpc, parsePlanAnswer, planInputJson, planNames, planNumbers, PLAN_PROMPT, splitBudget, type PlanInput } from "./plan-calc";
+import { maxCpc, parsePlanAnswer, planInputJson, planNames, planNumbers, PLAN_PROMPT, splitBudget, splitBudgetBy, type PlanInput } from "./plan-calc";
 
 const input: PlanInput = {
   products: [{ sku: "ZB-G5070-R7", name: "ゲーミングPC RTX 5070", asin: "B0ZBDUMMY2", fulfillment: "fba" }],
@@ -81,6 +81,50 @@ describe("数字（プログラムで計算する）", () => {
     expect(splitBudget(1234.5)).toBeNull();
   });
   it("キャンペーン名", () => {
-    expect(planNames("RTX5070 白", "2026-12")).toEqual({ auto: "RTX5070 白 SPオート 2026-12", manual: "RTX5070 白 SPマニュアル 2026-12" });
+    expect(planNames("RTX5070 白", "2026-12")).toEqual({ auto: "RTX5070 白 SPオート 2026-12", manual: "RTX5070 白 SPマニュアル 2026-12", product: "RTX5070 白 SP商品 2026-12" });
   });
 });
+
+describe("まとめて作る種類（商品ターゲティングを含む）", () => {
+  it("予算を割合で分ける：100円単位、どれも100円以上、端数は割合のいちばん大きい種類へ。合計は超えない", () => {
+    expect(splitBudgetBy(1500, { auto: 3, manual: 5, product: 2 })).toEqual({ manual: 800, auto: 400, product: 300 });
+    expect(splitBudgetBy(1000, { auto: 30, manual: 50, product: 20 })).toEqual({ manual: 500, auto: 300, product: 200 });
+    expect(splitBudgetBy(300, { auto: 1, manual: 8, product: 1 })).toEqual({ manual: 100, auto: 100, product: 100 });
+    expect(splitBudgetBy(250, { auto: 1, manual: 8, product: 1 })).toBeNull(); // 3つとも100円にできない
+    expect(splitBudgetBy(500, { product: 1 })).toEqual({ product: 500 });
+    expect(splitBudgetBy(1000, {})).toBeNull();
+    expect(splitBudgetBy(1000, { auto: 0, manual: 0 })).toBeNull();
+    expect(splitBudgetBy(1000, { auto: 1.5 })).toBeNull();
+    expect(splitBudgetBy(999.5, { auto: 1 })).toBeNull();
+    for (const total of [300, 700, 1234, 1500, 9999]) {
+      const r = splitBudgetBy(total, { auto: 3, manual: 5, product: 2 })!;
+      expect(r.auto! + r.manual! + r.product!).toBeLessThanOrEqual(total);
+      expect(Object.values(r).every((v) => v! >= 100 && v! % 100 === 0)).toBe(true);
+    }
+  });
+
+  it("答え：キーワードはマニュアルのときだけ要る。狙う先は候補の中からだけ（数の上限つき）", () => {
+    const p: PlanInput = {
+      ...input,
+      kinds: ["auto", "product"],
+      categories: [{ id: "1", name: "a", path: "/a" }],
+      competitors: Array.from({ length: 20 }, (_, i) => ({ asin: `B0ZZCOMP${String(i).padStart(2, "0")}`, title: "t", brand: "b" })),
+      ownModels: [{ asin: "B0ZZOWN001", sku: "ZB-1", name: "n" }],
+    };
+    const a = parsePlanAnswer(
+      { label: "x", keywords: [{ keyword: "ゲーミングpc", matchType: "EXACT" }], categories: ["1", "2", 1], competitors: [...p.competitors!.map((c) => c.asin.toLowerCase()), "B0FAKE0000"], own: ["B0ZZOWN001", "B0ZZOWN002"], note: "" },
+      p,
+    )!;
+    expect(a.keywords).toEqual([]); // マニュアルを作らないので読まない
+    expect(a.categories).toEqual(["1"]);
+    expect(a.competitors).toHaveLength(15);
+    expect(a.own).toEqual(["B0ZZOWN001"]);
+    expect(parsePlanAnswer({ label: "x", keywords: [] }, { ...input, kinds: ["auto"] })).toMatchObject({ label: "x", keywords: [], categories: [] });
+    expect(parsePlanAnswer({ label: "x", keywords: [] }, { ...input, kinds: ["manual"] })).toBeNull();
+    // 候補は商品ターゲティングのときだけ Claude に渡す
+    expect(JSON.parse(planInputJson(p)).competitorCandidates).toHaveLength(20);
+    expect(JSON.parse(planInputJson({ ...p, kinds: ["auto"] })).competitorCandidates).toBeUndefined();
+    expect(PLAN_PROMPT.version).toBe(2);
+  });
+});
+

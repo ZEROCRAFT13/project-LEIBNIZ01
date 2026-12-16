@@ -179,13 +179,20 @@ export async function sbAssetsAction(): Promise<SbAssetsState> {
 
 export type PlanState = { ok: false; message: string } | null;
 
-/** Claude に新しい広告（SP のオート・マニュアル）の設定を考えてもらい、下書きを2つ作る（まだ Amazon には作らない） */
+/** Claude に新しい広告（SP のオート・マニュアル・商品ターゲティングのうち選んだもの）の設定を考えてもらい、下書きを作る（まだ Amazon には作らない） */
 export async function planAction(_prev: PlanState, formData: FormData): Promise<PlanState> {
   const viewer = await requireAds("/ads/new");
   const ids = parseListingIds(formData.getAll("listingId"));
   if (!ids) return { ok: false, message: "広告する出品を選んでください。" };
-  const total = Number(String(formData.get("totalBudget") ?? "").normalize("NFKC").replace(/[,円\s]/g, ""));
-  const r = await planWithClaude(viewer.user.id, ids, total);
+  const num = (v: FormDataEntryValue | null) => Number(String(v ?? "").normalize("NFKC").replace(/[,円%\s]/g, ""));
+  const total = num(formData.get("totalBudget"));
+  // 作る種類（チェックしたもの）と、それぞれの割合
+  const weights: Partial<Record<"auto" | "manual" | "product", number>> = {};
+  for (const k of formData.getAll("planKind")) {
+    if (k === "auto" || k === "manual" || k === "product") weights[k] = num(formData.get(`planWeight_${k}`));
+  }
+  if (Object.keys(weights).length === 0) return { ok: false, message: "作る種類を1つ以上選んでください。" };
+  const r = await planWithClaude(viewer.user.id, ids, total, { weights });
   if (!r.ok) return r;
   redirect("/ads#drafts");
 }

@@ -25,6 +25,8 @@ const ads = (async (input: string | URL, init?: RequestInit) => {
       ],
     });
   }
+  if (url.pathname === "/sp/targets/products/recommendations") return json({ recommendations: [{ recommendedAsin: "B0ZZREC001", themes: ["Similar items"] }] });
+  if (url.pathname === "/sp/targets/categories/recommendations") return json({ categories: [{ id: "2151981051", name: "デスクトップ", path: "/パソコン/デスクトップ", canBeTargeted: true }] });
   return json({}, 404);
 }) as unknown as typeof fetch;
 let claudeInput = "";
@@ -90,5 +92,60 @@ describe("Claude に新しい広告の設定を考えてもらう", () => {
     expect(await planWithClaude(owner, [l1], 1000, { config, f: ads, claudeFetch: claude("わかりません"), env })).toMatchObject({ ok: false, message: expect.stringContaining("形") });
     expect(await planWithClaude(owner, [l1], 1000, { config, f: ads, claudeFetch: claude("{}"), env: {} })).toMatchObject({ ok: false, message: expect.stringContaining("Claude API") });
     expect(await planWithClaude(owner, [999999], 1000, { config, f: ads, claudeFetch: claude("{}"), env })).toMatchObject({ ok: false });
+  });
+
+  it("選んだ種類（オート・マニュアル・商品ターゲティング）をまとめて作る。予算は割合で分け、競合はカタログで見つかった商品から選ぶ", async () => {
+    const searched: string[] = [];
+    const catalog = {
+      async searchCatalog(q: string) {
+        searched.push(q);
+        return [
+          { asin: "B0ZZCOMP01", title: "ゲーミングPC RTX 5070 Ryzen 7 他社", brand: "OTHER" },
+          { asin: "B0ZBDUMMY2", title: "自社の機種", brand: "ZB" }, // 自社の ASIN（とそのブランド）は外れる
+          { asin: "B0ZZCOMP02", title: "自社ブランドの別の商品", brand: "ZB" },
+        ];
+      },
+    };
+    const answer = JSON.stringify({
+      label: "3種テスト",
+      keywords: [{ keyword: "ゲーミングpc", matchType: "EXACT", source: "amazon" }],
+      categories: ["2151981051", "9999"], // 候補にない id は捨てる
+      competitors: ["B0ZZCOMP01", "B0ZZCOMP02", "B0ZZFAKE99"], // 候補にない・自社ブランドは捨てる
+      own: ["B0ZBDUMMY2"],
+      note: "近い機種と競合を狙います。",
+    });
+    const r = await planWithClaude(owner, [l1], 1500, {
+      config, f: ads, claudeFetch: claude(answer), env, now: new Date("2026-12-16T03:00:00Z"),
+      weights: { auto: 3, manual: 5, product: 2 }, catalog,
+    });
+    if (!r.ok) throw new Error(r.message);
+    expect(searched).toEqual(["ゲーミングpc", "rtx5070 pc"]);
+    expect(claudeInput).toContain("B0ZZCOMP01");
+    expect(claudeInput).not.toContain("B0ZZCOMP02");
+    const drafts = (await listDrafts()).open.filter((d) => r.draftIds.includes(d.id));
+    expect(drafts.map((d) => [d.targeting, d.name, d.dailyBudget])).toEqual([
+      ["auto", "3種テスト SPオート 2026-12", 400],
+      ["manual", "3種テスト SPマニュアル 2026-12", 800], // 750 → 700、端数の 100 は割合のいちばん大きいマニュアルへ
+      ["product", "3種テスト SP商品 2026-12", 300],
+    ]);
+    const product = drafts.find((d) => d.targeting === "product")!;
+    expect(product.spTargets.map((t) => [t.type, t.id, t.source])).toEqual([
+      ["category", "2151981051", "amazon"],
+      ["asin", "B0ZZCOMP01", "competitor"],
+      ["asin", "B0ZBDUMMY2", "own"],
+      ["asin", "B0ZZREC001", "amazon"],
+    ]);
+    expect(r.message).toContain("下書きを3つ");
+  });
+
+  it("商品ターゲティングだけ：キーワードは要らない。カタログを探せない環境では、ほかの狙う先で作る", async () => {
+    const answer = JSON.stringify({ label: "商品だけ", keywords: [], categories: ["2151981051"], competitors: [], own: [], note: "" });
+    const r = await planWithClaude(owner, [l1], 500, { config, f: ads, claudeFetch: claude(answer), env, weights: { product: 1 }, catalog: null });
+    if (!r.ok) throw new Error(r.message);
+    expect(r.draftIds).toHaveLength(1);
+    expect(r.message).toContain("SP-API のカタログを探せない");
+    const d = (await listDrafts()).open.find((x) => x.id === r.draftIds[0])!;
+    expect(d).toMatchObject({ targeting: "product", dailyBudget: 500 });
+    expect(await planWithClaude(owner, [l1], 500, { config, f: ads, claudeFetch: claude(answer), env, weights: {} })).toMatchObject({ ok: false });
   });
 });
