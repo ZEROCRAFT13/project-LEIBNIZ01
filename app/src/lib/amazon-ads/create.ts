@@ -1,6 +1,6 @@
 import "server-only";
 import { adsConfigFromEnv, type AdsConfig } from "@/lib/amazon-ads/calc";
-import { AdsError, createSd, createTargets, createV1, keywordRecommendations, listBrands, searchAssets, type Fetch } from "@/lib/amazon-ads/client";
+import { AdsError, categoryRecommendations, createSd, createTargets, createV1, keywordRecommendations, listBrands, productRecommendations, searchAssets, type Fetch } from "@/lib/amazon-ads/client";
 import { getAdsAccess } from "@/lib/amazon-ads/connection";
 import {
   createAdBody,
@@ -37,6 +37,17 @@ import {
   type DraftInput,
   type DraftKeyword,
   type KeywordRec,
+  categoryRecRequest,
+  createProductTargetsBody,
+  parseCategoryRecs,
+  parseProductRecs,
+  productRecRequest,
+  selfTargets,
+  spTargetKey,
+  type CategoryRec,
+  type ProductRec,
+  type SpTarget,
+  type SpTargeting,
 } from "@/lib/amazon-ads/create-calc";
 import { budgetCapStatus, capCheck } from "@/lib/amazon-ads/cap";
 import { query, withActor, type Actor } from "@/lib/db";
@@ -90,10 +101,17 @@ export async function saveSpDrafts(
     for (const d of drafts) {
       const ids = idsOf(d);
       if (!(await listingsActive(c, ids))) return { ok: false as const, message: "見つからないか、使っていない出品があります。" };
+      const spTargets = d.targeting === "product" ? (d.spTargets ?? []) : [];
+      if (spTargets.length > 0) {
+        // 広告する商品そのものは狙えない
+        const asins = (await c.query<{ asin: string }>(`SELECT asin FROM core.amazon_listings WHERE id = ANY($1::bigint[])`, [ids])).rows.map((r) => r.asin);
+        const self = selfTargets(spTargets, asins);
+        if (self.length > 0) return { ok: false as const, message: `広告する商品そのものは狙えません（${self.slice(0, 3).join("、")}）。` };
+      }
       const r = await c.query<{ id: number }>(
-        `INSERT INTO core.ad_campaign_drafts (ad_product, targeting, name, listing_id, daily_budget, default_bid, keywords, ai_note, ai_call_id, created_by)
-         VALUES ('sp', $1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-        [d.targeting, d.name, ids[0], d.dailyBudget, d.defaultBid, JSON.stringify(d.keywords), d.aiCallId ? (d.aiNote ?? "") || null : null, d.aiCallId ?? null, userId],
+        `INSERT INTO core.ad_campaign_drafts (ad_product, targeting, name, listing_id, daily_budget, default_bid, keywords, sp_targets, ai_note, ai_call_id, created_by)
+         VALUES ('sp', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+        [d.targeting, d.name, ids[0], d.dailyBudget, d.defaultBid, JSON.stringify(d.keywords), JSON.stringify(spTargets), d.aiCallId ? (d.aiNote ?? "") || null : null, d.aiCallId ?? null, userId],
       );
       const id = Number(r.rows[0].id);
       await insertDraftListings(c, id, ids);
@@ -144,7 +162,7 @@ export async function saveSbDraft(userId: number, d: SbDraftInput): Promise<{ ok
 export type DraftRow = {
   id: number;
   adProduct: "sp" | "sb" | "sd";
-  targeting: "auto" | "manual";
+  targeting: SpTargeting;
   name: string;
   skuCode: string;
   /** 広告する出品（並び順）。複数のこともある */
@@ -157,6 +175,8 @@ export type DraftRow = {
   keywordsDone: string[];
   tactic: SdTactic | null;
   sdTargets: SdTarget[];
+  /** SP の商品ターゲティングの狙う先 */
+  spTargets: SpTarget[];
   targetsDone: string[];
   sbFormat: SbFormat | null;
   /** Claude が考えた下書きなら、その考えの説明（ないこともある）と true */
@@ -180,7 +200,7 @@ const DRAFT_SELECT = `SELECT d.id::int AS id, d.ad_product AS "adProduct", d.tar
                     FROM core.ad_draft_listings x JOIN core.amazon_listings l2 ON l2.id = x.listing_id JOIN core.skus s2 ON s2.id = l2.sku_id
                    WHERE x.draft_id = d.id), '[]'::json) AS listings,
         d.daily_budget AS "dailyBudget", d.default_bid AS "defaultBid", d.keywords, d.keywords_done AS "keywordsDone",
-        d.tactic, d.sd_targets AS "sdTargets", d.targets_done AS "targetsDone", d.status,
+        d.tactic, d.sd_targets AS "sdTargets", d.sp_targets AS "spTargets", d.targets_done AS "targetsDone", d.status,
         d.sb_format AS "sbFormat", d.brand_name AS "brandName", d.headline, d.video_asset_id AS "videoAssetId",
         d.sb_asins AS "sbAsins", d.sb_cards AS "sbCards", d.landing_type AS "landingType",
         d.ai_note AS "aiNote", (d.ai_call_id IS NOT NULL) AS "byAi",
@@ -214,7 +234,7 @@ export async function discardDraft(userId: number, id: number): Promise<{ ok: bo
 export async function createFromDraft(userId: number, id: number, config: AdsConfig | null = adsConfigFromEnv(), f: Fetch = fetch, now: Date = new Date()): Promise<{ ok: boolean; message: string }> {
   const actor: Actor = { kind: "user", userId };
   const [d] = await query<{
-    targeting: "auto" | "manual";
+    targeting: SpTargeting;
     name: string;
     daily_budget: number;
     default_bid: number;
@@ -229,6 +249,7 @@ export async function createFromDraft(userId: number, id: number, config: AdsCon
     ad_product: "sp" | "sb" | "sd";
     tactic: SdTactic | null;
     sd_targets: SdTarget[];
+    sp_targets: SpTarget[];
     targets_done: string[];
     asin: string;
     sb_format: SbFormat | null;
@@ -245,7 +266,7 @@ export async function createFromDraft(userId: number, id: number, config: AdsCon
     sb_cards: SbCard[];
   }>(
     `SELECT d.targeting, d.name, d.daily_budget, d.default_bid, d.keywords, d.keywords_done, d.status, d.campaign_id, d.ad_group_id, d.ad_id, l.seller_sku, l.active,
-            d.ad_product, d.tactic, d.sd_targets, d.targets_done, l.asin,
+            d.ad_product, d.tactic, d.sd_targets, d.sp_targets, d.targets_done, l.asin,
             d.sb_format, d.brand_entity_id, d.brand_name, d.headline, d.landing_url, d.video_asset_id, d.video_asset_version, d.logo_asset_id, d.logo_asset_version,
             d.landing_type, d.sb_asins, d.sb_cards
        FROM core.ad_campaign_drafts d JOIN core.amazon_listings l ON l.id = d.listing_id WHERE d.id = $1`,
@@ -300,7 +321,7 @@ export async function createFromDraft(userId: number, id: number, config: AdsCon
     // 写しにも入れる（細かいところは次の読み込みで Amazon から読み直す）
     await set(
       `INSERT INTO core.ad_campaigns (campaign_id, ad_product, name, state, daily_budget, targeting) VALUES ($1, 'sp', $2, 'ENABLED', $3, $4) ON CONFLICT (campaign_id) DO NOTHING`,
-      [campaignId, d.name, d.daily_budget, d.targeting],
+      [campaignId, d.name, d.daily_budget, d.targeting === "auto" ? "auto" : "manual"],
     );
   }
   let adGroupId = d.ad_group_id;
@@ -337,6 +358,19 @@ export async function createFromDraft(userId: number, id: number, config: AdsCon
       if (t.error) return fail(`キーワード（${todo.length - t.done.length}件）：${t.error}`);
     }
   }
+  if (d.targeting === "product") {
+    // 商品ターゲティング：作れていない狙う先だけ作る（作れたものは targets_done に残す）
+    const done = new Set(d.targets_done);
+    const todo = d.sp_targets.filter((t) => !done.has(spTargetKey(t)));
+    if (todo.length > 0) {
+      const r = await step(() => createTargets(call, createProductTargetsBody(adGroupId!, todo, d.default_bid), f));
+      if (r && typeof r === "object" && "error" in r && typeof r.error === "string" && !("success" in r)) return fail(r.error);
+      const t = createdTargets(r);
+      for (const i of t.done) if (todo[i]) done.add(spTargetKey(todo[i]));
+      await set(`UPDATE core.ad_campaign_drafts SET targets_done = $2 WHERE id = $1`, [id, JSON.stringify([...done])]);
+      if (t.error) return fail(`狙う先（${todo.length - t.done.length}件）：${t.error}`);
+    }
+  }
   await set(`UPDATE core.ad_campaign_drafts SET status = 'created', error = NULL, decided_by = $2, decided_at = now() WHERE id = $1`, [id, userId]);
   return { ok: true, message: "広告を作りました。中身は次の読み込み（最大6時間）で、ほかの広告と同じように見えるようになります。" };
 }
@@ -362,6 +396,59 @@ export async function recommendKeywords(
   } catch (e) {
     return { ok: false, message: e instanceof AdsError ? e.message : "広告 API につながりませんでした。" };
   }
+}
+
+export type ProductTargetRecs = {
+  /** Amazon のおすすめの商品（広告 API。使えないときは空） */
+  products: ProductRec[];
+  /** Amazon のおすすめのカテゴリ（細かいものから） */
+  categories: CategoryRec[];
+  /** 自社のほかの機種（選んだ出品にない、使っている出品の ASIN） */
+  own: { asin: string; skuCode: string; name: string }[];
+  /** おすすめを読めなかったときの理由（自社の機種は出す） */
+  note: string | null;
+};
+
+/** 商品ターゲティングで狙う先の候補（読むだけ。何も作らない） */
+export async function recommendProductTargets(
+  userId: number,
+  listingIds: number[],
+  config: AdsConfig | null = adsConfigFromEnv(),
+  f: Fetch = fetch,
+): Promise<({ ok: true } & ProductTargetRecs) | { ok: false; message: string }> {
+  const ls = await query<{ asin: string }>(`SELECT asin FROM core.amazon_listings WHERE id = ANY($1::bigint[]) AND active`, [listingIds]);
+  if (ls.length === 0 || ls.length !== new Set(listingIds).size) return { ok: false, message: "見つからないか、使っていない出品があります。" };
+  const asins = [...new Set(ls.map((l) => l.asin.toUpperCase()))];
+  const own = await query<{ asin: string; skuCode: string; name: string }>(
+    `SELECT DISTINCT ON (upper(l.asin)) upper(l.asin) AS asin, s.code AS "skuCode", s.name
+       FROM core.amazon_listings l JOIN core.skus s ON s.id = l.sku_id
+      WHERE l.active AND upper(l.asin) <> ALL($1::text[]) AND upper(l.asin) ~ '^B0[0-9A-Z]{8}$'
+        -- 同じ種類（PC なら PC、部品なら部品）の出品だけ
+        AND s.kind IN (SELECT s2.kind FROM core.amazon_listings l2 JOIN core.skus s2 ON s2.id = l2.sku_id WHERE l2.id = ANY($2::bigint[]))
+      ORDER BY upper(l.asin), l.id LIMIT 100`,
+    [asins, listingIds],
+  );
+  const empty = { products: [] as ProductRec[], categories: [] as CategoryRec[], own };
+  if (!config) return { ok: true, ...empty, note: "この環境では広告 API を使えないので、Amazon のおすすめは出せません（本番だけ）。" };
+  const access = await getAdsAccess(config, { kind: "user", userId }, f);
+  if (!access.ok) return { ok: true, ...empty, note: access.error };
+  if (!access.profileId) return { ok: true, ...empty, note: "広告のプロフィール（ストア）を選んでいません。" };
+  const call = { accessToken: access.accessToken, clientId: config.clientId, profileId: access.profileId };
+  const errs: string[] = [];
+  const read = async <T,>(fn: () => Promise<unknown>, parse: (b: unknown) => T[], label: string): Promise<T[]> => {
+    try {
+      return parse(await fn());
+    } catch (e) {
+      errs.push(`${label}：${e instanceof AdsError ? e.message : "広告 API につながりませんでした"}`);
+      return [];
+    }
+  };
+  const [products, categories] = await Promise.all([
+    read(() => productRecommendations(call, productRecRequest(asins), f), parseProductRecs, "おすすめの商品"),
+    read(() => categoryRecommendations(call, categoryRecRequest(asins), f), parseCategoryRecs, "おすすめのカテゴリ"),
+  ]);
+  const ownSet = new Set(asins);
+  return { ok: true, products: products.filter((p) => !ownSet.has(p.asin)), categories, own, note: errs.length ? errs.join("／") : null };
 }
 
 type AdListing = { listingId: number; sellerSku: string; active: boolean; adId: string | null };

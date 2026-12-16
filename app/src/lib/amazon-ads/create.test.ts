@@ -38,8 +38,10 @@ const fake = (async (input: string | URL, init?: RequestInit) => {
     );
   }
   if (url.pathname === "/adsApi/v1/create/targets") {
-    const ts = body.targets as { targetDetails: { keywordTarget: { keyword: string } } }[];
-    const bad = ts.map((t, i) => (t.targetDetails.keywordTarget.keyword === "だめな語" ? i : -1)).filter((i) => i >= 0);
+    const ts = body.targets as { targetDetails: { keywordTarget?: { keyword: string }; productTarget?: { product: { productId: string } } } }[];
+    const bad = ts
+      .map((t, i) => (t.targetDetails.keywordTarget?.keyword === "だめな語" || t.targetDetails.productTarget?.product.productId === "B0BADBAD01" ? i : -1))
+      .filter((i) => i >= 0);
     return json(
       {
         success: ts.map((_, i) => i).filter((i) => !bad.includes(i)).map((i) => ({ index: i, target: { targetId: id() } })),
@@ -264,5 +266,78 @@ describe("1つのキャンペーンに複数の出品（SKU）", () => {
   });
   it("使っていない・ない出品が入っていたら保存しない", async () => {
     expect(await saveDraft(owner, { targeting: "auto", name: "x", listingId: listing, listingIds: [listing, 999999], dailyBudget: 1000, defaultBid: 40, keywords: [] })).toMatchObject({ ok: false });
+  });
+});
+
+describe("SP の商品ターゲティング", () => {
+  it("キャンペーン（マニュアル）→ 広告グループ → 広告 → 狙う先（ASIN・カテゴリ）。失敗した狙う先だけやり直す", async () => {
+    calls.length = 0;
+    const d = (await saveDraft(owner, {
+      targeting: "product", name: "テスト 商品", listingId: listing, dailyBudget: 800, defaultBid: 35, keywords: [],
+      spTargets: [
+        { type: "category", id: "2151981051", label: "デスクトップ", source: "amazon", bid: null },
+        { type: "asin", id: "B0ZZCOMP01", matchType: "PRODUCT_EXACT", label: "", source: "competitor", bid: 50 },
+        { type: "asin", id: "B0BADBAD01", matchType: "PRODUCT_SIMILAR", label: "", source: "manual", bid: null },
+      ],
+    })) as { id: number };
+    expect(d.id).toBeGreaterThan(0);
+    const r = await createFromDraft(owner, d.id, config, fake);
+    expect(r).toMatchObject({ ok: false, message: expect.stringContaining("狙う先（1件）") });
+    expect(calls[0].body.campaigns[0]).toMatchObject({ name: "テスト 商品", autoCreationSettings: { autoCreateTargets: false } });
+    const t = calls.find((c) => c.path === "/adsApi/v1/create/targets")!.body.targets;
+    expect(t[0]).toMatchObject({
+      targetType: "PRODUCT_CATEGORY",
+      bid: { bid: 35 },
+      targetDetails: { productCategoryTarget: { productCategoryRefinement: { productCategoryRefinement: { productCategoryId: "2151981051" } } } },
+    });
+    expect(t[1]).toMatchObject({ targetType: "PRODUCT", bid: { bid: 50 }, targetDetails: { productTarget: { matchType: "PRODUCT_EXACT", product: { productId: "B0ZZCOMP01" }, productIdType: "ASIN" } } });
+    let open = (await listDrafts()).open.find((x) => x.id === d.id)!;
+    expect(open.targetsDone).toEqual(["category:2151981051", "asin:PRODUCT_EXACT:B0ZZCOMP01"]);
+    expect(open.spTargets).toHaveLength(3);
+    // 写しのキャンペーンはマニュアル
+    const [c] = await query<{ targeting: string }>(`SELECT targeting FROM core.ad_campaigns WHERE campaign_id = $1`, [open.campaignId]);
+    expect(c.targeting).toBe("manual");
+    // やり直し：失敗した狙う先だけ（ASIN を直せないので、また失敗する）
+    calls.length = 0;
+    expect((await createFromDraft(owner, d.id, config, fake)).ok).toBe(false);
+    expect(calls.map((x) => x.path)).toEqual(["/adsApi/v1/create/targets"]);
+    expect(calls[0].body.targets).toHaveLength(1);
+    open = (await listDrafts()).open.find((x) => x.id === d.id)!;
+    expect(open.targetsDone).toHaveLength(2);
+  });
+
+  it("広告する商品そのものは狙えない", async () => {
+    const [l] = await query<{ asin: string }>(`SELECT asin FROM core.amazon_listings WHERE id = $1`, [listing]);
+    const r = await saveDraft(owner, {
+      targeting: "product", name: "x", listingId: listing, dailyBudget: 800, defaultBid: 35, keywords: [],
+      spTargets: [{ type: "asin", id: l.asin.toUpperCase(), matchType: "PRODUCT_EXACT", label: "", source: "own", bid: null }],
+    });
+    expect(r).toMatchObject({ ok: false, message: expect.stringContaining("広告する商品そのものは狙えません") });
+  });
+
+  it("狙う先の候補：Amazon のおすすめ（商品・カテゴリ）と自社のほかの機種（同じ種類）。読むだけ", async () => {
+    const { recommendProductTargets } = await import("@/lib/amazon-ads/create");
+    const sent: { path: string; headers: Record<string, string>; body: unknown }[] = [];
+    const [l] = await query<{ asin: string }>(`SELECT asin FROM core.amazon_listings WHERE id = $1`, [listing]);
+    const recFake = (async (input: string | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.hostname === "api.amazon.co.jp") return new Response(JSON.stringify({ access_token: "Atza|test" }));
+      sent.push({ path: url.pathname, headers: init?.headers as Record<string, string>, body: JSON.parse(String(init?.body)) });
+      if (url.pathname === "/sp/targets/products/recommendations")
+        return new Response(JSON.stringify({ recommendations: [{ recommendedAsin: "B0ZZREC001", themes: ["Similar items"] }, { recommendedAsin: l.asin, themes: [] }] }));
+      return new Response(JSON.stringify({ categories: [{ id: "1", name: "パソコン", path: "/パソコン", canBeTargeted: true }, { id: "2", name: "デスクトップ", path: "/パソコン/デスクトップ", canBeTargeted: true }, { id: "3", name: "x", path: "/x", canBeTargeted: false }] }));
+    }) as unknown as typeof fetch;
+    const r = await recommendProductTargets(owner, [listing], config, recFake);
+    if (!r.ok) throw new Error(r.message);
+    expect(r.products).toEqual([{ asin: "B0ZZREC001", theme: "Similar items" }]); // 広告する商品そのものは落とす
+    expect(r.categories.map((c) => c.id)).toEqual(["2", "1"]); // 細かいものから。狙えないものは落とす
+    expect(r.own.every((o) => o.asin !== l.asin.toUpperCase())).toBe(true);
+    expect(r.note).toBeNull();
+    expect(sent.map((x) => x.path).sort()).toEqual(["/sp/targets/categories/recommendations", "/sp/targets/products/recommendations"]);
+    expect(sent.find((x) => x.path.includes("products"))!.headers["Content-Type"]).toBe("application/vnd.spproductrecommendation.v3+json");
+    expect(sent.find((x) => x.path.includes("products"))!.body).toMatchObject({ adAsins: [l.asin], locale: "ja_JP" });
+    // 広告 API がない環境：自社の機種だけ出し、理由を付ける
+    const none = await recommendProductTargets(owner, [listing], null, recFake);
+    expect(none).toMatchObject({ ok: true, products: [], categories: [], note: expect.stringContaining("広告 API") });
   });
 });

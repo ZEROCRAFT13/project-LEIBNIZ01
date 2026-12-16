@@ -4,7 +4,7 @@ import { refresh } from "next/cache";
 import { requireAds } from "@/lib/auth/session";
 import { addAiNotes } from "@/lib/amazon-ads/ai-notes";
 import { approveProposal, generateProposals, rejectProposal, setTargetRatioPct } from "@/lib/amazon-ads/proposals";
-import { createFromDraft, discardDraft, loadSbAssets, recommendKeywords, saveDraft, saveSbDraft, saveSdDraft, type SbAssets } from "@/lib/amazon-ads/create";
+import { createFromDraft, discardDraft, loadSbAssets, recommendKeywords, recommendProductTargets, saveDraft, saveSbDraft, saveSdDraft, type ProductTargetRecs, type SbAssets } from "@/lib/amazon-ads/create";
 import type { KeywordRec, SbFormat } from "@/lib/amazon-ads/create-calc";
 import { parseDraftForm, parseListingIds, parseSbForm, parseSdForm } from "@/lib/amazon-ads/create-calc";
 import { redirect } from "next/navigation";
@@ -122,6 +122,7 @@ export async function saveDraftAction(_prev: AdsActionState, formData: FormData)
     dailyBudget: formData.get("dailyBudget"),
     defaultBid: formData.get("defaultBid"),
     keywords: formData.get("keywords"),
+    targets: formData.get("targets"),
   });
   if (!v.ok) return v;
   const r = await saveDraft(viewer.user.id, v.value);
@@ -156,6 +157,16 @@ export async function recommendAction(_prev: RecState, formData: FormData): Prom
   const ids = parseListingIds(formData.getAll("listingId"));
   if (!ids) return { ok: false, message: "広告する機種（出品）を選んでください。" };
   return recommendKeywords(viewer.user.id, ids);
+}
+
+export type ProductRecState = ({ ok: true } & ProductTargetRecs) | { ok: false; message: string } | null;
+
+/** 商品ターゲティングで狙う先の候補を見る（読むだけ。何も作らない） */
+export async function productRecAction(_prev: ProductRecState, formData: FormData): Promise<ProductRecState> {
+  const viewer = await requireAds("/ads/new");
+  const ids = parseListingIds(formData.getAll("listingId"));
+  if (!ids) return { ok: false, message: "広告する機種（出品）を選んでください。" };
+  return recommendProductTargets(viewer.user.id, ids);
 }
 
 export type SbAssetsState = ({ ok: true } & SbAssets) | { ok: false; message: string } | null;

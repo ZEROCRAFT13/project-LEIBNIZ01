@@ -344,3 +344,52 @@ describe("複数の出品（SKU）", () => {
     expect(sdProductAdBody("1", "2", ["A-1", "B-2"])).toHaveLength(2);
   });
 });
+
+describe("SP の商品ターゲティング（決め方）", () => {
+  it("狙う先の欄を読む：ASIN（その商品だけ・広げる）・カテゴリ・入札・どこから来たか", async () => {
+    const { parseSpTargetLines } = await import("./create-calc");
+    expect(parseSpTargetLines("b0zzcomp01, [競合] 他社の RTX5060\nB0ZZCOMP02, 広げる, 40\nカテゴリ:2151981051, [おすすめ] デスクトップ")).toEqual({
+      ok: true,
+      targets: [
+        { type: "asin", id: "B0ZZCOMP01", matchType: "PRODUCT_EXACT", label: "他社の RTX5060", source: "competitor", bid: null },
+        { type: "asin", id: "B0ZZCOMP02", matchType: "PRODUCT_SIMILAR", label: "", source: "manual", bid: 40 },
+        { type: "category", id: "2151981051", label: "デスクトップ", source: "amazon", bid: null },
+      ],
+    });
+    expect(parseSpTargetLines("X123")).toMatchObject({ ok: false, message: expect.stringContaining("1行目") });
+    expect(parseSpTargetLines("カテゴリ:1, 広げる")).toMatchObject({ ok: false });
+    expect(parseSpTargetLines("B0ZZCOMP01, 1")).toMatchObject({ ok: false, message: expect.stringContaining("入札") });
+    expect(parseSpTargetLines("B0ZZCOMP01\nB0ZZCOMP01")).toMatchObject({ ok: false, message: expect.stringContaining("重なって") });
+    // 同じ ASIN でも、その商品だけ・広げるは別の狙う先
+    expect(parseSpTargetLines("B0ZZCOMP01\nB0ZZCOMP01, 広げる")).toMatchObject({ ok: true });
+  });
+
+  it("候補から入れる1行は、読み直すと同じ狙う先になる", async () => {
+    const { parseSpTargetLines, spTargetLine } = await import("./create-calc");
+    const ts = [
+      { type: "asin" as const, id: "B0ZZOWN001", matchType: "PRODUCT_SIMILAR" as const, label: "ZB-1, RTX 5070", source: "own" as const, bid: 60 },
+      { type: "category" as const, id: "99", label: "ゲーミングPC", source: "amazon" as const, bid: null },
+    ];
+    const back = parseSpTargetLines(ts.map(spTargetLine).join("\n"));
+    expect(back).toEqual({ ok: true, targets: [{ ...ts[0], label: "ZB-1 RTX 5070" }, ts[1]] });
+  });
+
+  it("下書きの形：商品ターゲティングは狙う先が要る。オートでは狙う先を読まない", async () => {
+    const { parseDraftForm } = await import("./create-calc");
+    const base = { name: "n", listingId: "3", listingIds: ["3"], dailyBudget: "1000", defaultBid: "40", keywords: "" };
+    expect(parseDraftForm({ ...base, targeting: "product", targets: "" })).toMatchObject({ ok: false, message: expect.stringContaining("狙う ASIN") });
+    expect(parseDraftForm({ ...base, targeting: "product", targets: "B0ZZCOMP01" })).toMatchObject({ ok: true, value: { targeting: "product", spTargets: [{ id: "B0ZZCOMP01" }] } });
+    const auto = parseDraftForm({ ...base, targeting: "auto", targets: "B0ZZCOMP01" });
+    expect(auto.ok && auto.value.spTargets).toBeUndefined();
+  });
+
+  it("おすすめの返事を読む：重なり・形のちがう ASIN を落とす。カテゴリは狙えないものを落とし、細かいものから", async () => {
+    const { parseProductRecs, parseCategoryRecs, selfTargets, productRecRequest } = await import("./create-calc");
+    expect(parseProductRecs({ recommendations: [{ recommendedAsin: "b0zzrec001", themes: ["t"] }, { recommendedAsin: "B0ZZREC001" }, { recommendedAsin: "123" }] })).toEqual([{ asin: "B0ZZREC001", theme: "t" }]);
+    expect(parseProductRecs(null)).toEqual([]);
+    expect(parseCategoryRecs({ categories: [{ id: 1, name: "a", path: "/a" }, { id: "2", name: "b", path: "/a/b" }, { id: "3", canBeTargeted: false, path: "/a/b/c" }] }).map((c) => c.id)).toEqual(["2", "1"]);
+    expect(selfTargets([{ type: "asin", id: "B0ZZOWN001", matchType: "PRODUCT_EXACT", label: "", source: "own", bid: null }, { type: "category", id: "1", label: "", source: "amazon", bid: null }], ["b0zzown001"])).toEqual(["B0ZZOWN001"]);
+    expect(productRecRequest(Array.from({ length: 30 }, (_, i) => `B0ZZ${String(i).padStart(6, "0")}`)).adAsins).toHaveLength(20);
+  });
+});
+
