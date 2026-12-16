@@ -8,8 +8,8 @@ import { dirname, join } from "node:path";
 // ファイル名は中身のハッシュ（sha256）にして、一度書いたら上書きしない（同じ中身なら同じ名前なので、そのまま使う）。
 // （/*turbopackIgnore: true*/ は、実行時に決まるフォルダをビルドが追いかけないための印）
 
-const LOCAL_URI = /^local:([0-9a-f]{2})\/([0-9a-f]{64})\.(pdf|jpg|png|webp|heic)$/;
-const GS_URI = /^gs:\/\/([a-z0-9][a-z0-9._-]{1,61}[a-z0-9])\/([0-9a-f]{2})\/([0-9a-f]{64})\.(pdf|jpg|png|webp|heic)$/;
+const LOCAL_URI = /^local:([0-9a-f]{2})\/([0-9a-f]{64})\.(pdf|jpg|png|webp|heic|xlsx)$/;
+const GS_URI = /^gs:\/\/([a-z0-9][a-z0-9._-]{1,61}[a-z0-9])\/([0-9a-f]{2})\/([0-9a-f]{64})\.(pdf|jpg|png|webp|heic|xlsx)$/;
 
 const MIME: Record<string, string> = {
   pdf: "application/pdf",
@@ -17,6 +17,7 @@ const MIME: Record<string, string> = {
   png: "image/png",
   webp: "image/webp",
   heic: "image/heic",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", // 出品台帳の在庫ファイル
 };
 
 /** Cloud Storage のうち、使うところだけ（テストでまねられるように） */

@@ -18,6 +18,9 @@ export default function ListingPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold">出品台帳</h1>
         <span className="flex gap-4">
+          <Link href="/listing/export" className="text-sm font-medium text-blue-800 hover:underline">
+            在庫ファイルの書き出し
+          </Link>
           <Link href="/listing/media" className="text-sm text-blue-800 hover:underline">
             素材（写真・ロゴ）
           </Link>

@@ -10,6 +10,7 @@ import { parseSettingsInput } from "@/lib/listing/pricing-calc";
 import { alignSkus, saveSeriesTemplates, setChildFeat } from "@/lib/listing/texts";
 import { saveListingFile } from "@/lib/listing/files";
 import { setGenDefaults, setLogo, setPartPhoto } from "@/lib/listing/images";
+import { confirmPriceColumn, runExport, saveColumnRule, undoExport, uploadTemplate, type Preset } from "@/lib/listing/export";
 import { parseLedgerBackup } from "@/lib/listing/ledger-import-calc";
 
 // 出品台帳のバックアップ（JSON）を取り込む。代表・管理者だけ。
@@ -222,6 +223,58 @@ export async function setGenDefaultsAction(_prev: SimpleState, formData: FormDat
   const id = idOf(formData.get("seriesId"));
   if (!id) return { ok: false, message: "シリーズの指定が正しくありません。" };
   const r = await setGenDefaults(viewer.user.id, id);
+  if (r.ok) refresh();
+  return r;
+}
+
+/** 在庫ファイルのテンプレート（Excel）を読み込む */
+export async function uploadTemplateAction(_prev: SimpleState, formData: FormData): Promise<SimpleState> {
+  const viewer = await requireManager("/listing/export");
+  const file = formData.get("file");
+  if (!(file instanceof File) || file.size === 0) return { ok: false, message: "ファイルが選ばれていません。" };
+  if (file.size > 20 * 1024 * 1024) return { ok: false, message: "ファイルが大きすぎます（20MB まで）。" };
+  const r = await uploadTemplate(viewer.user.id, file.name, new Uint8Array(await file.arrayBuffer()));
+  if (r.ok) refresh();
+  return r;
+}
+
+export async function confirmPriceColumnAction(): Promise<SimpleState> {
+  const viewer = await requireManager("/listing/export");
+  await confirmPriceColumn(viewer.user.id);
+  refresh();
+  return { ok: true, message: "売価を書き込む列を確かめました。" };
+}
+
+export async function saveColumnRuleAction(_prev: SimpleState, formData: FormData): Promise<SimpleState> {
+  const viewer = await requireManager("/listing/export");
+  const del = formData.get("delete") === "1";
+  const r = await saveColumnRule(viewer.user.id, String(formData.get("field") ?? ""), del ? null : String(formData.get("tpl") ?? ""), String(formData.get("scope") ?? "both"), String(formData.get("kind") ?? "attr"));
+  if (r.ok) refresh();
+  return r;
+}
+
+const PRESETS_OK = ["new", "price", "regroup", "title", "desc", "image", "all"];
+
+/** 在庫ファイルを書き出す（人が売価を確かめた要約 seen を一緒に送る） */
+export async function runExportAction(_prev: (SimpleState & { id?: number }) | null, formData: FormData): Promise<(SimpleState & { id?: number }) | null> {
+  const viewer = await requireManager("/listing/export");
+  const preset = String(formData.get("preset") ?? "");
+  if (!PRESETS_OK.includes(preset)) return { ok: false, message: "書き出す内容が正しくありません。" };
+  const ids = String(formData.get("series") ?? "").split(",").map(Number).filter((n) => Number.isSafeInteger(n) && n > 0);
+  const r = await runExport(
+    viewer.user.id,
+    { preset: preset as Preset, seriesIds: ids.length ? ids : undefined, changedOnly: formData.get("changed") === "1", deletes: formData.get("del") === "1", markLive: formData.get("markLive") === "1" },
+    String(formData.get("seen") ?? "") || null,
+  );
+  if (r.ok) refresh();
+  return r;
+}
+
+export async function undoExportAction(_prev: SimpleState, formData: FormData): Promise<SimpleState> {
+  const viewer = await requireManager("/listing/export");
+  const id = idOf(formData.get("exportId"));
+  if (!id) return { ok: false, message: "指定が正しくありません。" };
+  const r = await undoExport(viewer.user.id, id);
   if (r.ok) refresh();
   return r;
 }

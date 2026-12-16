@@ -75,7 +75,7 @@ export async function getSeriesTexts(seriesId: number): Promise<SeriesTexts | nu
 
 export async function computeSeries(
   seriesId: number,
-): Promise<{ texts: SeriesTexts; ctx: Map<number, ChildCtx>; series: { images: Record<string, unknown>; imageGen: Record<string, unknown>; axisKeys: string[]; name: string; warranty: string }; imageShared: Record<string, unknown>; entries: { key: string; categoryName: string; partCategory: string }[] } | null> {
+): Promise<{ texts: SeriesTexts; ctx: Map<number, ChildCtx>; parentResolve: Resolver; series: { images: Record<string, unknown>; imageGen: Record<string, unknown>; axisKeys: string[]; name: string; warranty: string }; imageShared: Record<string, unknown>; entries: { key: string; categoryName: string; partCategory: string }[] } | null> {
   const [s] = await query<{
     id: number;
     name: string;
@@ -227,6 +227,7 @@ export async function computeSeries(
   return {
     texts,
     ctx,
+    parentResolve,
     series: { images: s.images ?? {}, imageGen: s.image_gen ?? {}, axisKeys: axes.map((a) => a.key), name: s.name, warranty: s.warranty },
     imageShared: st.image_shared ?? {},
     entries,
