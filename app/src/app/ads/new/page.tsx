@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { Loading } from "@/components/ui";
 import { listAdListings } from "@/lib/amazon-ads/create";
+import { budgetCapStatus } from "@/lib/amazon-ads/cap";
 import { requireAds } from "@/lib/auth/session";
 import { todayJst } from "@/lib/format";
 import { NewCampaignForm } from "./form";
@@ -23,7 +24,7 @@ export default function NewAdPage() {
 
 async function NewAd() {
   await requireAds("/ads/new");
-  const listings = await listAdListings();
+  const [listings, cs] = await Promise.all([listAdListings(), budgetCapStatus()]);
   return (
     <>
       <header className="flex flex-col gap-2">
@@ -40,7 +41,7 @@ async function NewAd() {
           広告できる出品がありません。先に 設定 → 出品 で、機種の出品（セラー SKU と ASIN）を登録してください。
         </p>
       ) : (
-        <NewCampaignForm listings={listings} month={todayJst().slice(0, 7)} />
+        <NewCampaignForm listings={listings} month={todayJst().slice(0, 7)} capRoom={cs.cap === null ? null : Math.max(0, cs.cap - cs.used - cs.drafts)} />
       )}
     </>
   );

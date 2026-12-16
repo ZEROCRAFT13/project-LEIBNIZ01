@@ -9,8 +9,9 @@ import { topSearchTerms } from "@/lib/amazon-ads/summary";
 import { getAiOverall } from "@/lib/amazon-ads/ai-notes";
 import { CLAUDE_MODEL } from "@/lib/ai/claude-calc";
 import { requireAds } from "@/lib/auth/session";
+import { budgetCapStatus } from "@/lib/amazon-ads/cap";
 import { ymdHm } from "@/lib/format";
-import { DecideButtons, DraftButtons, RatioForm, RegenerateButton } from "./forms";
+import { CapForm, DecideButtons, DraftButtons, RatioForm, RegenerateButton } from "./forms";
 import { listDrafts } from "@/lib/amazon-ads/create";
 import { MATCH_LABEL, SB_FORMAT_LABEL, SD_TACTIC_LABEL, sdTargetKey, sdTargetText } from "@/lib/amazon-ads/create-calc";
 
@@ -45,7 +46,15 @@ const STATUS: Record<ProposalRow["status"], { label: string; tone: "blue" | "gra
 
 async function Ads() {
   await requireAds("/ads");
-  const [open, recent, ratio, terms, overall, drafts] = await Promise.all([listOpenProposals(), listRecentDecisions(), getTargetRatioPct(), topSearchTerms(), getAiOverall(), listDrafts()]);
+  const [open, recent, ratio, terms, overall, drafts, cs] = await Promise.all([
+    listOpenProposals(),
+    listRecentDecisions(),
+    getTargetRatioPct(),
+    topSearchTerms(),
+    getAiOverall(),
+    listDrafts(),
+    budgetCapStatus(),
+  ]);
   return (
     <>
       <header className="flex flex-col gap-2">
@@ -54,6 +63,24 @@ async function Ads() {
           実績と在庫から、プログラムが決まりで案を作ります（1日1回、広告の実績を読んだあと）。「承認して反映」を押すまで、広告は何も変わりません。予算・停止・再開はキャンペーンの実績と在庫から、入札・キーワードの追加と除外はキーワードと検索語句ごとの14日の実績から作ります。
         </p>
       </header>
+
+      <section aria-label="広告の1日の上限" className="flex flex-wrap items-start justify-between gap-4 rounded-lg border border-stone-300 bg-white px-5 py-4">
+        <div className="flex flex-col gap-1 text-sm">
+          <span className="font-bold">広告の1日の上限（配信中のキャンペーンの予算の合計）</span>
+          {cs.cap === null ? (
+            <span className="text-[#7a2e05]">まだ決めていません。決めると、予算を上げる案・再開・新しい広告・自動運用が、この額を超えないようにします。</span>
+          ) : (
+            <span className="text-stone-700">
+              上限 <span className="font-mono">{yen(cs.cap)}</span>・配信中の合計 <span className="font-mono">{yen(cs.used)}</span>・残り{" "}
+              <span className={`font-mono ${cs.room !== null && cs.room < 0 ? "text-[#8a1c12]" : ""}`}>{yen(cs.room)}</span>
+              {cs.drafts > 0 && <>（承認待ちの下書き {yen(cs.drafts)}）</>}
+              {cs.room !== null && cs.room < 0 && "。上限を超えています（Amazon で直接変えた分など）。このシステムからは予算を上げません。"}
+            </span>
+          )}
+          <span className="text-xs text-stone-600">決める・変えるのは代表だけです。自動の処理は変えられず、外せません。</span>
+        </div>
+        <CapForm cap={cs.cap} />
+      </section>
 
       <section className="flex flex-wrap items-start justify-between gap-4 rounded-lg border border-stone-300 bg-white px-5 py-4">
         <RatioForm pct={ratio} />

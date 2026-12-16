@@ -9,6 +9,7 @@ import type { KeywordRec, SbFormat } from "@/lib/amazon-ads/create-calc";
 import { parseDraftForm, parseListingIds, parseSbForm, parseSdForm } from "@/lib/amazon-ads/create-calc";
 import { redirect } from "next/navigation";
 import { planWithClaude } from "@/lib/amazon-ads/plan";
+import { setBudgetCap } from "@/lib/amazon-ads/cap";
 
 // 広告の変更案の操作。代表だけ（ルール4：広告の変更は人の承認を通す）。
 // 「承認して反映」を押したときだけ広告 API で変える。
@@ -170,7 +171,18 @@ export async function planAction(_prev: PlanState, formData: FormData): Promise<
   const viewer = await requireAds("/ads/new");
   const ids = parseListingIds(formData.getAll("listingId"));
   if (!ids) return { ok: false, message: "広告する出品を選んでください。" };
-  const r = await planWithClaude(viewer.user.id, ids);
+  const total = Number(String(formData.get("totalBudget") ?? "").normalize("NFKC").replace(/[,円\s]/g, ""));
+  const r = await planWithClaude(viewer.user.id, ids, total);
   if (!r.ok) return r;
   redirect("/ads#drafts");
+}
+
+export type CapState = { ok: boolean; message: string } | null;
+
+/** 広告の1日の上限を決める・変える（代表だけ。消せない） */
+export async function capAction(_prev: CapState, formData: FormData): Promise<CapState> {
+  const viewer = await requireAds("/ads");
+  const r = await setBudgetCap(viewer.user.id, formData.get("cap"));
+  refresh();
+  return r;
 }

@@ -1,6 +1,6 @@
 // 新しい広告の設定を Claude に考えてもらうときの決め方（DB・通信なし。キーワード・数字は作ったダミー）
 import { describe, expect, it } from "vitest";
-import { maxCpc, parsePlanAnswer, planInputJson, planNames, planNumbers, PLAN_PROMPT, type PlanInput } from "./plan-calc";
+import { maxCpc, parsePlanAnswer, planInputJson, planNames, planNumbers, PLAN_PROMPT, splitBudget, type PlanInput } from "./plan-calc";
 
 const input: PlanInput = {
   products: [{ sku: "ZB-G5070-R7", name: "ゲーミングPC RTX 5070", asin: "B0ZBDUMMY2", fulfillment: "fba" }],
@@ -52,7 +52,7 @@ describe("数字（プログラムで計算する）", () => {
     expect(maxCpc({ clicks: 30, orders: 10, sales: 1_500_000 }, 12)).toBeNull();
     expect(maxCpc({ clicks: 500, orders: 10, sales: 1_500_000 }, null)).toBeNull();
   });
-  it("入札はおすすめ入札（一致の種類ごと）を上限まで。基本の入札は完全一致の真ん中。予算は × 20クリック", () => {
+  it("入札はおすすめ入札（一致の種類ごと）を上限まで。基本の入札は完全一致の真ん中", () => {
     const kws = [
       { keyword: "ゲーミングpc", matchType: "PHRASE" as const, source: "amazon" as const },
       { keyword: "rtx5070 pc", matchType: "EXACT" as const, source: "amazon" as const },
@@ -61,7 +61,6 @@ describe("数字（プログラムで計算する）", () => {
     ];
     expect(planNumbers(kws, input.amazonKeywords, null)).toEqual({
       defaultBid: 80, // 完全一致のおすすめ 80・50・120 の真ん中
-      dailyBudget: 1600,
       keywords: [
         { keyword: "ゲーミングpc", matchType: "PHRASE", bid: 70 },
         { keyword: "rtx5070 pc", matchType: "EXACT", bid: 50 },
@@ -71,9 +70,15 @@ describe("数字（プログラムで計算する）", () => {
     });
     const capped = planNumbers(kws, input.amazonKeywords, 60);
     expect(capped.defaultBid).toBe(60);
-    expect(capped.dailyBudget).toBe(1200);
     expect(capped.keywords.map((k) => k.bid)).toEqual([60, 50, 60, null]);
-    expect(planNumbers([{ keyword: "白いpc", matchType: "BROAD", source: "idea" }], [], null)).toMatchObject({ defaultBid: 50, dailyBudget: 1000 });
+    expect(planNumbers([{ keyword: "白いpc", matchType: "BROAD", source: "idea" }], [], null)).toMatchObject({ defaultBid: 50 });
+  });
+  it("2つ合わせた予算を、マニュアル6割・オート4割に分ける（100円単位。合計は超えない）", () => {
+    expect(splitBudget(1500)).toEqual({ manual: 900, auto: 600 });
+    expect(splitBudget(3000)).toEqual({ manual: 1800, auto: 1200 });
+    expect(splitBudget(250)).toEqual({ manual: 100, auto: 100 });
+    expect(splitBudget(150)).toBeNull();
+    expect(splitBudget(1234.5)).toBeNull();
   });
   it("キャンペーン名", () => {
     expect(planNames("RTX5070 白", "2026-12")).toEqual({ auto: "RTX5070 白 SPオート 2026-12", manual: "RTX5070 白 SPマニュアル 2026-12" });

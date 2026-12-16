@@ -38,6 +38,7 @@ import {
   type DraftKeyword,
   type KeywordRec,
 } from "@/lib/amazon-ads/create-calc";
+import { budgetCapStatus, capCheck } from "@/lib/amazon-ads/cap";
 import { query, withActor, type Actor } from "@/lib/db";
 import { todayJst } from "@/lib/format";
 
@@ -260,6 +261,12 @@ export async function createFromDraft(userId: number, id: number, config: AdsCon
   );
   const listings: AdListing[] = rows.length > 0 ? rows.map((r) => ({ listingId: Number(r.listing_id), sellerSku: r.seller_sku, active: r.active, adId: r.ad_id })) : [];
   if (listings.some((l) => !l.active)) return { ok: false, message: "広告する出品の中に、使われていないものがあります。" };
+  // 広告の1日の上限（ルール4）：まだキャンペーンを作っていなければ、作ると上限を超えないか
+  if (!d.campaign_id) {
+    const cs = await budgetCapStatus();
+    const ok = capCheck(cs.cap, cs.used, d.daily_budget);
+    if (!ok.ok) return ok;
+  }
   if (!config) return { ok: false, message: "この環境では広告 API を使えません（本番だけ）。" };
   const access = await getAdsAccess(config, actor, f);
   if (!access.ok) return { ok: false, message: access.error };
