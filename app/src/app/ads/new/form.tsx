@@ -1,7 +1,8 @@
 "use client";
 
 import { useActionState, useState } from "react";
-import { saveDraftAction } from "../actions";
+import { recommendAction, saveDraftAction } from "../actions";
+import { MATCH_LABEL, type MatchType } from "@/lib/amazon-ads/create-calc";
 
 type Listing = { id: number; skuCode: string; skuName: string; sellerSku: string; asin: string; fulfillment: string };
 
@@ -15,6 +16,18 @@ export function NewCampaignForm({ listings, month }: { listings: Listing[]; mont
   const sku = listings.find((l) => String(l.id) === listingId)?.skuCode ?? "";
   const [name, setName] = useState<string | null>(null);
   const autoName = `${sku} SP${targeting === "auto" ? "オート" : "マニュアル"} ${month}`;
+  const [keywords, setKeywords] = useState("");
+  const [rec, recAction, recPending] = useActionState(recommendAction, null);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [recMatch, setRecMatch] = useState<MatchType>("EXACT");
+  const addPicked = () => {
+    if (!rec?.ok) return;
+    const lines = rec.keywords
+      .filter((k) => picked.has(k.keyword))
+      .map((k) => [k.keyword, MATCH_LABEL[recMatch], k.bids[recMatch] ?? ""].filter((x) => x !== "").join(", "));
+    setKeywords((cur) => [cur.trim(), ...lines].filter(Boolean).join("\n"));
+    setPicked(new Set());
+  };
   return (
     <form action={action} className="flex max-w-2xl flex-col gap-5">
       <fieldset className="flex flex-col gap-2">
@@ -62,6 +75,8 @@ export function NewCampaignForm({ listings, month }: { listings: Listing[]; mont
           <span className="font-bold">キーワード（1行に1つ）</span>
           <textarea
             name="keywords"
+            value={keywords}
+            onChange={(e) => setKeywords(e.target.value)}
             rows={8}
             className={`${input} font-mono`}
             placeholder={"ゲーミングpc, 完全一致, 60\nrtx5070 pc, フレーズ一致\nゲーミングパソコン, 部分一致"}
@@ -70,6 +85,59 @@ export function NewCampaignForm({ listings, month }: { listings: Listing[]; mont
             「キーワード, 一致の種類, 入札」の順にコンマで区切ります。一致の種類（完全一致・フレーズ一致・部分一致）を省くと完全一致、入札を省くと上の入札額です。200件まで。
           </span>
         </label>
+      )}
+
+      {targeting === "manual" && (
+        <section className="flex flex-col gap-2 rounded-lg border border-stone-300 bg-white px-4 py-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <button type="submit" formAction={recAction} disabled={recPending} className="inline-flex min-h-9 items-center rounded-md border border-[#cfcfc8] bg-white px-3.5 text-sm font-medium disabled:opacity-60">
+              {recPending ? "読んでいます…" : "Amazon のおすすめキーワードを見る"}
+            </button>
+            <span className="text-xs text-stone-600">選んだ機種の ASIN から、クリックの多い順に出します（読むだけ）。</span>
+          </div>
+          {rec && !rec.ok && <p className="text-sm text-[#8a1c12]">{rec.message}</p>}
+          {rec?.ok && (
+            <>
+              <div className="flex flex-wrap items-center gap-3 text-sm">
+                <label className="flex items-center gap-2">
+                  入れるときの一致の種類
+                  <select value={recMatch} onChange={(e) => setRecMatch(e.target.value as MatchType)} className={input}>
+                    {(["EXACT", "PHRASE", "BROAD"] as const).map((m) => (
+                      <option key={m} value={m}>
+                        {MATCH_LABEL[m]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button type="button" onClick={addPicked} disabled={picked.size === 0} className="inline-flex min-h-9 items-center rounded-md border border-blue-800 bg-blue-800 px-3.5 text-sm font-medium text-white disabled:opacity-50">
+                  選んだ {picked.size}件をキーワードに入れる
+                </button>
+              </div>
+              <ul className="grid max-h-80 gap-1 overflow-y-auto text-sm sm:grid-cols-2">
+                {rec.keywords.map((k) => (
+                  <li key={k.keyword}>
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={picked.has(k.keyword)}
+                        onChange={(e) =>
+                          setPicked((cur) => {
+                            const next = new Set(cur);
+                            if (e.target.checked) next.add(k.keyword);
+                            else next.delete(k.keyword);
+                            return next;
+                          })
+                        }
+                      />
+                      <span>{k.keyword}</span>
+                      {k.bids[recMatch] !== undefined && <span className="font-mono text-xs text-stone-500">おすすめ入札 {k.bids[recMatch]}円</span>}
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </section>
       )}
 
       <div className="flex flex-col gap-1.5">

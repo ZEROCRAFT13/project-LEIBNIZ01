@@ -105,3 +105,21 @@ describe("新しい広告の作成", () => {
     expect(await saveDraft(owner, { targeting: "auto", name: "x", listingId: 999999, dailyBudget: 500, defaultBid: 30, keywords: [] })).toMatchObject({ ok: false });
   });
 });
+
+describe("おすすめキーワード（読むだけ）", () => {
+  it("機種の ASIN で頼み、一致の種類ごとの入札と一緒に返す", async () => {
+    const { recommendKeywords } = await import("@/lib/amazon-ads/create");
+    let sent: { path: string; headers: Record<string, string>; body: unknown } | null = null;
+    const recFake = (async (input: string | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.hostname === "api.amazon.co.jp") return new Response(JSON.stringify({ access_token: "Atza|test" }));
+      sent = { path: url.pathname, headers: init?.headers as Record<string, string>, body: JSON.parse(String(init?.body)) };
+      return new Response(JSON.stringify({ keywordTargetList: [{ keyword: "ゲーミングpc", bidInfo: [{ matchType: "EXACT", bid: 60 }] }] }));
+    }) as unknown as typeof fetch;
+    expect(await recommendKeywords(owner, listing, config, recFake)).toEqual({ ok: true, keywords: [{ keyword: "ゲーミングpc", bids: { EXACT: 60 } }] });
+    expect(sent!.path).toBe("/sp/targets/keywords/recommendations");
+    expect(sent!.headers["Content-Type"]).toBe("application/vnd.spkeywordsrecommendation.v5+json");
+    expect(sent!.body).toMatchObject({ asins: ["B0ZBDUMMY1"] });
+    expect(await recommendKeywords(owner, 999999, config, recFake)).toMatchObject({ ok: false });
+  });
+});

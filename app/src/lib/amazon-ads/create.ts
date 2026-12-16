@@ -1,6 +1,6 @@
 import "server-only";
 import { adsConfigFromEnv, type AdsConfig } from "@/lib/amazon-ads/calc";
-import { AdsError, createTargets, createV1, type Fetch } from "@/lib/amazon-ads/client";
+import { AdsError, createTargets, createV1, keywordRecommendations, type Fetch } from "@/lib/amazon-ads/client";
 import { getAdsAccess } from "@/lib/amazon-ads/connection";
 import {
   createAdBody,
@@ -9,8 +9,11 @@ import {
   createdId,
   createdTargets,
   createKeywordsBody,
+  keywordRecRequest,
+  parseKeywordRecs,
   type DraftInput,
   type DraftKeyword,
+  type KeywordRec,
 } from "@/lib/amazon-ads/create-calc";
 import { query, withActor, type Actor } from "@/lib/db";
 
@@ -176,4 +179,26 @@ export async function createFromDraft(userId: number, id: number, config: AdsCon
   }
   await set(`UPDATE core.ad_campaign_drafts SET status = 'created', error = NULL, decided_by = $2, decided_at = now() WHERE id = $1`, [id, userId]);
   return { ok: true, message: "広告を作りました。中身は次の読み込み（最大6時間）で、ほかの広告と同じように見えるようになります。" };
+}
+
+/** 機種のおすすめキーワード（Amazon の広告 API から。読むだけ） */
+export async function recommendKeywords(
+  userId: number,
+  listingId: number,
+  config: AdsConfig | null = adsConfigFromEnv(),
+  f: Fetch = fetch,
+): Promise<{ ok: true; keywords: KeywordRec[] } | { ok: false; message: string }> {
+  const [l] = await query<{ asin: string }>(`SELECT asin FROM core.amazon_listings WHERE id = $1 AND active`, [listingId]);
+  if (!l) return { ok: false, message: "その出品は見つからないか、使っていません。" };
+  if (!config) return { ok: false, message: "この環境では広告 API を使えません（本番だけ）。" };
+  const access = await getAdsAccess(config, { kind: "user", userId }, f);
+  if (!access.ok) return { ok: false, message: access.error };
+  if (!access.profileId) return { ok: false, message: "広告のプロフィール（ストア）を選んでいません。" };
+  try {
+    const body = await keywordRecommendations({ accessToken: access.accessToken, clientId: config.clientId, profileId: access.profileId }, keywordRecRequest(l.asin), f);
+    const keywords = parseKeywordRecs(body);
+    return keywords.length > 0 ? { ok: true, keywords } : { ok: false, message: "おすすめのキーワードがありませんでした。" };
+  } catch (e) {
+    return { ok: false, message: e instanceof AdsError ? e.message : "広告 API につながりませんでした。" };
+  }
 }

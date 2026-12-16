@@ -59,6 +59,7 @@ const ALLOWED_PATHS = [
   /^\/reporting\/reports(\/[A-Za-z0-9-]{8,80})?$/,
   /^\/adsApi\/v1\/query\/(campaigns|adGroups|ads|targets)$/,
   /^\/sd\/(campaigns|adGroups|productAds|targets)$/,
+  /^\/sp\/targets\/keywords\/recommendations$/,
 ];
 
 /** 広告を変える呼び先（承認した変更案の反映だけが使う） */
@@ -198,4 +199,16 @@ export async function createTargets(call: Call, body: unknown, f: Fetch = fetch)
 /** 新しいキャンペーン・広告グループ・広告を作る（承認した下書きの作成だけが呼ぶ）。SP の v1 の create */
 export async function createV1(call: Call, resource: "campaigns" | "adGroups" | "ads", body: unknown, f: Fetch = fetch): Promise<unknown> {
   return adsFetch(call, "POST", `/adsApi/v1/create/${resource}`, body, {}, f, { v1: true, write: true });
+}
+
+/** SP のおすすめキーワード（ASIN から。読むだけ）。従来の SP の API（v5） */
+export async function keywordRecommendations(call: Call, body: unknown, f: Fetch = fetch): Promise<unknown> {
+  return adsFetch(
+    call,
+    "POST",
+    "/sp/targets/keywords/recommendations",
+    body,
+    { "Content-Type": "application/vnd.spkeywordsrecommendation.v5+json", Accept: "application/vnd.spkeywordsrecommendation.v5+json" },
+    f,
+  );
 }
