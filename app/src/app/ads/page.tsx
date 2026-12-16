@@ -3,9 +3,11 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { Loading, Tag } from "@/components/ui";
 import { AD_PRODUCT_LABEL } from "@/lib/amazon-ads/calc";
-import { PROPOSAL_KIND_LABEL } from "@/lib/amazon-ads/proposal-calc";
+import { proposalChangeText } from "@/lib/amazon-ads/proposal-calc";
 import { getTargetRatioPct, listOpenProposals, listRecentDecisions, type ProposalRow } from "@/lib/amazon-ads/proposals";
 import { topSearchTerms } from "@/lib/amazon-ads/summary";
+import { getAiOverall } from "@/lib/amazon-ads/ai-notes";
+import { CLAUDE_MODEL } from "@/lib/ai/claude-calc";
 import { requireAds } from "@/lib/auth/session";
 import { ymdHm } from "@/lib/format";
 import { DecideButtons, RatioForm, RegenerateButton } from "./forms";
@@ -28,13 +30,7 @@ export default function AdsPage() {
 const yen = (n: number | null) => (n === null ? "—" : `${n.toLocaleString("ja-JP")}円`);
 
 function change(p: ProposalRow): string {
-  if (p.kind === "budget") return `1日の予算 ${yen(p.currentValue)} → ${yen(p.proposedValue)}`;
-  if (p.kind === "pause") return "キャンペーンを止める";
-  if (p.kind === "resume") return "キャンペーンを再開する";
-  if (p.kind === "bid") return `入札 ${yen(p.currentValue)} → ${yen(p.proposedValue)}（${p.targetText ?? "ターゲット"}${p.targetMatch ? ` ${p.targetMatch}` : ""}）`;
-  if (p.kind === "keyword_add") return `キーワード「${p.keyword}」を完全一致で追加（入札 ${yen(p.proposedValue)}${p.adGroupName ? `・${p.adGroupName}` : ""}）`;
-  if (p.kind === "keyword_negative") return `検索語句「${p.keyword}」を完全一致で除外${p.adGroupName ? `（${p.adGroupName}）` : ""}`;
-  return PROPOSAL_KIND_LABEL[p.kind];
+  return proposalChangeText(p);
 }
 
 const STATUS: Record<ProposalRow["status"], { label: string; tone: "blue" | "gray" | "red" | "amber" }> = {
@@ -47,7 +43,7 @@ const STATUS: Record<ProposalRow["status"], { label: string; tone: "blue" | "gra
 
 async function Ads() {
   await requireAds("/ads");
-  const [open, recent, ratio, terms] = await Promise.all([listOpenProposals(), listRecentDecisions(), getTargetRatioPct(), topSearchTerms()]);
+  const [open, recent, ratio, terms, overall] = await Promise.all([listOpenProposals(), listRecentDecisions(), getTargetRatioPct(), topSearchTerms(), getAiOverall()]);
   return (
     <>
       <header className="flex flex-col gap-2">
@@ -61,6 +57,19 @@ async function Ads() {
         <RatioForm pct={ratio} />
         <RegenerateButton />
       </section>
+
+      {overall && (
+        <section aria-labelledby="ai-h" className="flex flex-col gap-2 rounded-lg border border-dashed border-blue-800 bg-white px-5 py-4">
+          <h2 id="ai-h" className="text-sm font-bold text-[#1a44b8]">
+            Claude の気づき <span className="font-normal text-stone-600">（参考。数字の案はプログラムが出します・{CLAUDE_MODEL}・{ymdHm(new Date(overall.at))}）</span>
+          </h2>
+          <ul className="list-disc pl-5 text-sm leading-7 text-stone-800">
+            {overall.items.map((t, i) => (
+              <li key={i}>{t}</li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section aria-labelledby="open-h" className="flex flex-col gap-3">
         <h2 id="open-h" className="text-lg font-bold">
@@ -81,6 +90,12 @@ async function Ads() {
                 </div>
                 <div className="text-base font-bold">{change(p)}</div>
                 <p className="text-sm leading-7 text-stone-700">{p.reason}</p>
+                {p.aiNote && (
+                  <p className="rounded-md bg-[#eef2fd] px-3 py-2 text-sm leading-7 text-stone-800">
+                    <span className="mr-1 text-xs font-bold text-[#1a44b8]">Claude の補足</span>
+                    {p.aiNote}
+                  </p>
+                )}
                 {p.error && <p className="text-sm text-[#8a1c12]">前回の反映のエラー：{p.error}</p>}
                 <DecideButtons id={p.id} label={`${p.campaignName}：${change(p)}`} />
               </li>

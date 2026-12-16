@@ -6,6 +6,7 @@ import { structureDue } from "@/lib/amazon-ads/structure-calc";
 import { syncAdStructure, type StructureSummary } from "@/lib/amazon-ads/structure";
 import { generateProposalsIfDue, type GenerateSummary } from "@/lib/amazon-ads/proposals";
 import { syncDetailReports, type DetailSummary } from "@/lib/amazon-ads/detail-reports";
+import { addAiNotes, type AiNotesResult } from "@/lib/amazon-ads/ai-notes";
 import { withActor, type Actor } from "@/lib/db";
 
 // 広告の実績を読み込む（仕様書 F14）。レポートは非同期なので、1回の読み込みで次の2つをする。
@@ -32,6 +33,8 @@ export type AdsSyncSummary = {
   details?: DetailSummary;
   /** 広告の変更案を作ったとき（1日1回）の件数。作れなかったら error */
   proposals?: GenerateSummary | { error: string };
+  /** 案に Claude の補足を付けたとき */
+  aiNotes?: AiNotesResult | { error: string };
 };
 export type AdsSyncResult = { ok: true; summary: AdsSyncSummary } | { ok: false; error: string; needsReauth?: boolean };
 
@@ -156,7 +159,15 @@ export async function syncAds(config: AdsConfig, actor: Actor, mode: "manual" | 
     if (!(summary.structure && "error" in summary.structure)) {
       try {
         const g = await generateProposalsIfDue();
-        if (g) summary.proposals = g;
+        if (g) {
+          summary.proposals = g;
+          // 案を作ったら Claude の補足を付ける（鍵がない環境では何もしない。失敗しても案はそのまま）
+          try {
+            summary.aiNotes = await addAiNotes();
+          } catch (e) {
+            summary.aiNotes = { error: (e instanceof Error ? e.message : "不明なエラー").slice(0, 200) };
+          }
+        }
       } catch (e) {
         summary.proposals = { error: (e instanceof Error ? e.message : "不明なエラー").slice(0, 200) };
       }

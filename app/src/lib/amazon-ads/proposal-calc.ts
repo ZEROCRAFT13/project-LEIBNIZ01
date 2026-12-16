@@ -225,3 +225,23 @@ export function createdTargetId(body: unknown): string | null {
   const id = typeof s === "number" ? String(s) : typeof s === "string" ? s : "";
   return /^[0-9]{1,30}$/.test(id) ? id : null;
 }
+
+/** 案の中身を1行で（画面と Claude への入力で同じ書き方） */
+export function proposalChangeText(p: {
+  kind: ProposalKind;
+  currentValue: number | null;
+  proposedValue: number | null;
+  keyword: string | null;
+  targetText: string | null;
+  targetMatch: string | null;
+  adGroupName: string | null;
+}): string {
+  const y = (n: number | null) => (n === null ? "—" : yen(n));
+  if (p.kind === "budget") return `1日の予算 ${y(p.currentValue)} → ${y(p.proposedValue)}`;
+  if (p.kind === "pause") return "キャンペーンを止める";
+  if (p.kind === "resume") return "キャンペーンを再開する";
+  if (p.kind === "bid") return `入札 ${y(p.currentValue)} → ${y(p.proposedValue)}（${p.targetText ?? "ターゲット"}${p.targetMatch ? ` ${p.targetMatch}` : ""}）`;
+  if (p.kind === "keyword_add") return `キーワード「${p.keyword}」を完全一致で追加（入札 ${y(p.proposedValue)}${p.adGroupName ? `・${p.adGroupName}` : ""}）`;
+  if (p.kind === "keyword_negative") return `検索語句「${p.keyword}」を完全一致で除外${p.adGroupName ? `（${p.adGroupName}）` : ""}`;
+  return PROPOSAL_KIND_LABEL[p.kind];
+}
