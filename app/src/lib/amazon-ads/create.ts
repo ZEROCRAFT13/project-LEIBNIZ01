@@ -1,6 +1,6 @@
 import "server-only";
 import { adsConfigFromEnv, type AdsConfig } from "@/lib/amazon-ads/calc";
-import { AdsError, createTargets, createV1, keywordRecommendations, type Fetch } from "@/lib/amazon-ads/client";
+import { AdsError, createSd, createTargets, createV1, keywordRecommendations, type Fetch } from "@/lib/amazon-ads/client";
 import { getAdsAccess } from "@/lib/amazon-ads/connection";
 import {
   createAdBody,
@@ -11,11 +11,21 @@ import {
   createKeywordsBody,
   keywordRecRequest,
   parseKeywordRecs,
+  sdAdGroupBody,
+  sdCampaignBody,
+  sdCreatedIds,
+  sdProductAdBody,
+  sdTargetKey,
+  sdTargetsBody,
+  type SdDraftInput,
+  type SdTactic,
+  type SdTarget,
   type DraftInput,
   type DraftKeyword,
   type KeywordRec,
 } from "@/lib/amazon-ads/create-calc";
 import { query, withActor, type Actor } from "@/lib/db";
+import { todayJst } from "@/lib/format";
 
 // 新しい広告キャンペーンの作成（仕様書 F14）。下書きを作り、代表が「承認して作成」を押したときだけ広告 API で作る（ルール4）。
 //   ・キャンペーン → 広告グループ → 広告 → キーワード の順。作れた ID をそのつど残し、失敗したら続きからやり直せる
@@ -45,6 +55,20 @@ export async function saveDraft(userId: number, d: DraftInput): Promise<{ ok: tr
   });
 }
 
+/** SD の下書きを保存する（まだ何も作らない） */
+export async function saveSdDraft(userId: number, d: SdDraftInput): Promise<{ ok: true; id: number } | { ok: false; message: string }> {
+  return withActor({ kind: "user", userId }, async (c) => {
+    const l = await c.query(`SELECT 1 FROM core.amazon_listings WHERE id = $1 AND active`, [d.listingId]);
+    if (l.rowCount === 0) return { ok: false as const, message: "その出品は見つからないか、使っていません。" };
+    const r = await c.query<{ id: number }>(
+      `INSERT INTO core.ad_campaign_drafts (ad_product, targeting, name, listing_id, daily_budget, default_bid, tactic, sd_targets, created_by)
+       VALUES ('sd', 'manual', $1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+      [d.name, d.listingId, d.dailyBudget, d.defaultBid, d.tactic, JSON.stringify(d.targets), userId],
+    );
+    return { ok: true as const, id: Number(r.rows[0].id) };
+  });
+}
+
 export type DraftRow = {
   id: number;
   adProduct: "sp" | "sb" | "sd";
@@ -57,6 +81,9 @@ export type DraftRow = {
   defaultBid: number;
   keywords: DraftKeyword[];
   keywordsDone: string[];
+  tactic: SdTactic | null;
+  sdTargets: SdTarget[];
+  targetsDone: string[];
   status: "draft" | "created" | "failed" | "discarded";
   campaignId: string | null;
   error: string | null;
@@ -65,7 +92,8 @@ export type DraftRow = {
 };
 
 const DRAFT_SELECT = `SELECT d.id::int AS id, d.ad_product AS "adProduct", d.targeting, d.name, s.code AS "skuCode", l.seller_sku AS "sellerSku", l.asin,
-        d.daily_budget AS "dailyBudget", d.default_bid AS "defaultBid", d.keywords, d.keywords_done AS "keywordsDone", d.status,
+        d.daily_budget AS "dailyBudget", d.default_bid AS "defaultBid", d.keywords, d.keywords_done AS "keywordsDone",
+        d.tactic, d.sd_targets AS "sdTargets", d.targets_done AS "targetsDone", d.status,
         d.campaign_id AS "campaignId", d.error, d.created_at AS "createdAt", d.decided_at AS "decidedAt"
    FROM core.ad_campaign_drafts d JOIN core.amazon_listings l ON l.id = d.listing_id JOIN core.skus s ON s.id = l.sku_id`;
 
@@ -108,8 +136,13 @@ export async function createFromDraft(userId: number, id: number, config: AdsCon
     ad_id: string | null;
     seller_sku: string;
     active: boolean;
+    ad_product: "sp" | "sb" | "sd";
+    tactic: SdTactic | null;
+    sd_targets: SdTarget[];
+    targets_done: string[];
   }>(
-    `SELECT d.targeting, d.name, d.daily_budget, d.default_bid, d.keywords, d.keywords_done, d.status, d.campaign_id, d.ad_group_id, d.ad_id, l.seller_sku, l.active
+    `SELECT d.targeting, d.name, d.daily_budget, d.default_bid, d.keywords, d.keywords_done, d.status, d.campaign_id, d.ad_group_id, d.ad_id, l.seller_sku, l.active,
+            d.ad_product, d.tactic, d.sd_targets, d.targets_done
        FROM core.ad_campaign_drafts d JOIN core.amazon_listings l ON l.id = d.listing_id WHERE d.id = $1`,
     [id],
   );
@@ -133,6 +166,8 @@ export async function createFromDraft(userId: number, id: number, config: AdsCon
       return { error: e instanceof AdsError ? e.message : "広告 API につながりませんでした。" };
     }
   };
+
+  if (d.ad_product === "sd") return createSdSteps(id, d, call, actor, userId, set, fail, step, f, now);
 
   let campaignId = d.campaign_id;
   if (!campaignId) {
@@ -201,4 +236,72 @@ export async function recommendKeywords(
   } catch (e) {
     return { ok: false, message: e instanceof AdsError ? e.message : "広告 API につながりませんでした。" };
   }
+}
+
+type Setter = (sql: string, params: unknown[]) => Promise<unknown>;
+type Stepper = <T>(fn: () => Promise<T>) => Promise<T | { error: string }>;
+const stepError = (r: unknown): string | null =>
+  r && typeof r === "object" && !Array.isArray(r) && "error" in r && typeof (r as { error: unknown }).error === "string" ? (r as { error: string }).error : null;
+
+/** SD：キャンペーン → 広告グループ → 広告 → ターゲット（従来の SD の API） */
+async function createSdSteps(
+  id: number,
+  d: { name: string; daily_budget: number; default_bid: number; tactic: SdTactic | null; sd_targets: SdTarget[]; targets_done: string[]; campaign_id: string | null; ad_group_id: string | null; ad_id: string | null; seller_sku: string },
+  call: { accessToken: string; clientId: string; profileId: string },
+  _actor: Actor,
+  userId: number,
+  set: Setter,
+  fail: (e: string) => Promise<{ ok: boolean; message: string }>,
+  step: Stepper,
+  f: Fetch,
+  now: Date,
+): Promise<{ ok: boolean; message: string }> {
+  if (!d.tactic) return fail("SD の狙い方がありません");
+  let campaignId = d.campaign_id;
+  if (!campaignId) {
+    const r = await step(() => createSd(call, "campaigns", sdCampaignBody({ name: d.name, tactic: d.tactic!, dailyBudget: d.daily_budget }, todayJst(now)), f));
+    const se = stepError(r);
+    if (se) return fail(se);
+    const got = sdCreatedIds(r, "campaignId");
+    if (!got.ids[0]) return fail(`キャンペーン：${got.error ?? "ID が読めませんでした"}`);
+    campaignId = got.ids[0];
+    await set(`UPDATE core.ad_campaign_drafts SET campaign_id = $2 WHERE id = $1`, [id, campaignId]);
+    await set(
+      `INSERT INTO core.ad_campaigns (campaign_id, ad_product, name, state, daily_budget, cost_type) VALUES ($1, 'sd', $2, 'ENABLED', $3, 'cpc') ON CONFLICT (campaign_id) DO NOTHING`,
+      [campaignId, d.name, d.daily_budget],
+    );
+  }
+  let adGroupId = d.ad_group_id;
+  if (!adGroupId) {
+    const r = await step(() => createSd(call, "adGroups", sdAdGroupBody(campaignId!, `${d.name} グループ`, d.default_bid), f));
+    const se = stepError(r);
+    if (se) return fail(se);
+    const got = sdCreatedIds(r, "adGroupId");
+    if (!got.ids[0]) return fail(`広告グループ：${got.error ?? "ID が読めませんでした"}`);
+    adGroupId = got.ids[0];
+    await set(`UPDATE core.ad_campaign_drafts SET ad_group_id = $2 WHERE id = $1`, [id, adGroupId]);
+  }
+  if (!d.ad_id) {
+    const r = await step(() => createSd(call, "productAds", sdProductAdBody(campaignId!, adGroupId!, d.seller_sku), f));
+    const se = stepError(r);
+    if (se) return fail(se);
+    const got = sdCreatedIds(r, "adId");
+    if (!got.ids[0]) return fail(`広告：${got.error ?? "ID が読めませんでした"}`);
+    await set(`UPDATE core.ad_campaign_drafts SET ad_id = $2 WHERE id = $1`, [id, got.ids[0]]);
+  }
+  const done = new Set(d.targets_done);
+  const todo = d.sd_targets.filter((t) => !done.has(sdTargetKey(t)));
+  if (todo.length > 0) {
+    const r = await step(() => createSd(call, "targets", sdTargetsBody(adGroupId!, todo, d.default_bid), f));
+    const se = stepError(r);
+    if (se) return fail(se);
+    const got = sdCreatedIds(r, "targetId");
+    got.ids.forEach((tid, i) => {
+      if (tid && todo[i]) done.add(sdTargetKey(todo[i]));
+    });
+    await set(`UPDATE core.ad_campaign_drafts SET targets_done = $2 WHERE id = $1`, [id, JSON.stringify([...done])]);
+    if (got.error) return fail(`ターゲット：${got.error}`);
+  }
+  await set(`UPDATE core.ad_campaign_drafts SET status = 'created', error = NULL, decided_by = $2, decided_at = now() WHERE id = $1`, [id, userId]);
+  return { ok: true, message: "SD の広告を作りました。中身は次の読み込み（最大6時間）で、ほかの広告と同じように見えるようになります。" };
 }

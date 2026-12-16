@@ -2,7 +2,7 @@
 
 import { useActionState, useState } from "react";
 import { recommendAction, saveDraftAction } from "../actions";
-import { MATCH_LABEL, type MatchType } from "@/lib/amazon-ads/create-calc";
+import { LOOKBACKS, MATCH_LABEL, SD_TARGET_LABEL, type MatchType, type SdTargetKind } from "@/lib/amazon-ads/create-calc";
 
 type Listing = { id: number; skuCode: string; skuName: string; sellerSku: string; asin: string; fulfillment: string };
 
@@ -11,11 +11,15 @@ const input = "rounded-md border border-[#cfcfc8] bg-white px-3 py-2 text-sm";
 /** 新しい SP キャンペーンの下書き。保存しても、承認するまで何も作らない */
 export function NewCampaignForm({ listings, month }: { listings: Listing[]; month: string }) {
   const [state, action, pending] = useActionState(saveDraftAction, null);
-  const [targeting, setTargeting] = useState<"auto" | "manual">("auto");
+  const [kind, setKind] = useState<"auto" | "manual" | "T00020" | "T00030">("auto");
+  const targeting = kind === "auto" ? "auto" : "manual";
+  const isSd = kind === "T00020" || kind === "T00030";
   const [listingId, setListingId] = useState<string>(listings[0] ? String(listings[0].id) : "");
   const sku = listings.find((l) => String(l.id) === listingId)?.skuCode ?? "";
   const [name, setName] = useState<string | null>(null);
-  const autoName = `${sku} SP${targeting === "auto" ? "オート" : "マニュアル"} ${month}`;
+  const autoName = isSd
+    ? `${sku} SD ${kind === "T00020" ? "商品" : "オーディエンス"} ${month}`
+    : `${sku} SP${targeting === "auto" ? "オート" : "マニュアル"} ${month}`;
   const [keywords, setKeywords] = useState("");
   const [rec, recAction, recPending] = useActionState(recommendAction, null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -32,11 +36,18 @@ export function NewCampaignForm({ listings, month }: { listings: Listing[]; mont
     <form action={action} className="flex max-w-2xl flex-col gap-5">
       <fieldset className="flex flex-col gap-2">
         <legend className="mb-1 text-sm font-bold">種類</legend>
-        <div className="flex flex-wrap gap-4 text-sm">
-          {(["auto", "manual"] as const).map((t) => (
-            <label key={t} className="flex items-center gap-2">
-              <input type="radio" name="targeting" value={t} checked={targeting === t} onChange={() => setTargeting(t)} />
-              {t === "auto" ? "SP オート（Amazon が検索語句・商品を選ぶ）" : "SP マニュアル（キーワードを自分で決める）"}
+        <div className="flex flex-col gap-2 text-sm">
+          {(
+            [
+              ["auto", "SP オート（Amazon が検索語句・商品を選ぶ）"],
+              ["manual", "SP マニュアル（キーワードを自分で決める）"],
+              ["T00020", "SD 商品ターゲティング（似ている商品・指定した商品のページに出す）"],
+              ["T00030", "SD オーディエンス（商品を見た人・買った人に出す）"],
+            ] as const
+          ).map(([v, label]) => (
+            <label key={v} className="flex items-center gap-2">
+              <input type="radio" name="kind" value={v} checked={kind === v} onChange={() => setKind(v)} />
+              {label}
             </label>
           ))}
         </div>
@@ -66,11 +77,48 @@ export function NewCampaignForm({ listings, month }: { listings: Listing[]; mont
         <label className="flex flex-col gap-1.5 text-sm">
           <span className="font-bold">入札（円）</span>
           <input name="defaultBid" type="number" min={2} step={1} defaultValue={50} className={`${input} w-28 text-right font-mono`} />
-          <span className="text-xs text-stone-600">{targeting === "auto" ? "オートのターゲットに使う額" : "キーワードで入札を書かなかったときの額"}</span>
+          <span className="text-xs text-stone-600">
+            {isSd ? "ターゲットに使う額（クリック課金）" : targeting === "auto" ? "オートのターゲットに使う額" : "キーワードで入札を書かなかったときの額"}
+          </span>
         </label>
       </div>
 
-      {targeting === "manual" && (
+      {kind === "T00020" && (
+        <fieldset className="flex flex-col gap-2 text-sm">
+          <legend className="mb-1 font-bold">出す場所</legend>
+          {(["similar_product", "asin"] as SdTargetKind[]).map((k) => (
+            <label key={k} className="flex items-center gap-2">
+              <input type="checkbox" name="sdKind" value={k} defaultChecked={k === "similar_product"} />
+              {SD_TARGET_LABEL[k]}
+            </label>
+          ))}
+          <textarea name="asins" rows={3} className={`${input} font-mono`} placeholder="指定した商品のページに出すときの ASIN（空白・改行・コンマで区切る。B0… 99件まで）" />
+        </fieldset>
+      )}
+
+      {kind === "T00030" && (
+        <fieldset className="flex flex-col gap-2 text-sm">
+          <legend className="mb-1 font-bold">出す相手</legend>
+          {(["views_exact", "views_similar", "purchases_exact"] as SdTargetKind[]).map((k) => (
+            <label key={k} className="flex items-center gap-2">
+              <input type="checkbox" name="sdKind" value={k} defaultChecked={k === "views_exact"} />
+              {SD_TARGET_LABEL[k]}
+            </label>
+          ))}
+          <label className="flex items-center gap-2">
+            さかのぼる日数
+            <select name="lookback" defaultValue="30" className={input}>
+              {LOOKBACKS.map((d) => (
+                <option key={d} value={d}>
+                  {d}日
+                </option>
+              ))}
+            </select>
+          </label>
+        </fieldset>
+      )}
+
+      {kind === "manual" && (
         <label className="flex flex-col gap-1.5 text-sm">
           <span className="font-bold">キーワード（1行に1つ）</span>
           <textarea
@@ -87,7 +135,7 @@ export function NewCampaignForm({ listings, month }: { listings: Listing[]; mont
         </label>
       )}
 
-      {targeting === "manual" && (
+      {kind === "manual" && (
         <section className="flex flex-col gap-2 rounded-lg border border-stone-300 bg-white px-4 py-3">
           <div className="flex flex-wrap items-center gap-3">
             <button type="submit" formAction={recAction} disabled={recPending} className="inline-flex min-h-9 items-center rounded-md border border-[#cfcfc8] bg-white px-3.5 text-sm font-medium disabled:opacity-60">

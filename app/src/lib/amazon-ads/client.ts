@@ -68,6 +68,7 @@ const WRITE_PATHS: { method: "POST" | "PUT"; path: RegExp }[] = [
   { method: "PUT", path: /^\/sd\/campaigns$/ },
   { method: "POST", path: /^\/adsApi\/v1\/(update|create)\/targets$/ },
   { method: "POST", path: /^\/adsApi\/v1\/create\/(campaigns|adGroups|ads)$/ },
+  { method: "POST", path: /^\/sd\/(campaigns|adGroups|productAds|targets)$/ },
   { method: "PUT", path: /^\/sd\/targets$/ },
 ];
 
@@ -211,4 +212,9 @@ export async function keywordRecommendations(call: Call, body: unknown, f: Fetch
     { "Content-Type": "application/vnd.spkeywordsrecommendation.v5+json", Accept: "application/vnd.spkeywordsrecommendation.v5+json" },
     f,
   );
+}
+
+/** SD のキャンペーン・広告グループ・広告・ターゲットを作る（承認した下書きの作成だけが呼ぶ）。従来の SD の API */
+export async function createSd(call: Call, resource: "campaigns" | "adGroups" | "productAds" | "targets", body: unknown, f: Fetch = fetch): Promise<unknown> {
+  return adsFetch(call, "POST", `/sd/${resource}`, body, { "Content-Type": "application/json", Accept: "application/json" }, f, { write: true });
 }

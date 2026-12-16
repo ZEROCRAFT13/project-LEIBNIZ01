@@ -185,3 +185,112 @@ export function parseKeywordRecs(body: unknown): KeywordRec[] {
   }
   return out;
 }
+
+// ---------- SD（スポンサーディスプレイ。従来の SD の API） ----------
+//   ・T00020＝商品ターゲティング：似ている商品（similarProduct）、指定した ASIN の商品ページ（asinSameAs）
+//   ・T00030＝オーディエンス：自分の商品を見た人（views + exactProduct）、似た商品を見た人（views + similarProduct）、
+//     自分の商品を買った人（purchases + exactProduct）。さかのぼる日数（lookback）を付ける
+
+export type SdTactic = "T00020" | "T00030";
+export type SdTargetKind = "similar_product" | "asin" | "views_exact" | "views_similar" | "purchases_exact";
+export type SdTarget = { kind: SdTargetKind; value?: string; lookback?: number };
+export const SD_TACTIC_LABEL: Record<SdTactic, string> = { T00020: "商品ターゲティング", T00030: "オーディエンス" };
+export const SD_TARGET_LABEL: Record<SdTargetKind, string> = {
+  similar_product: "似ている商品のページ",
+  asin: "指定した商品のページ",
+  views_exact: "自分の商品を見た人",
+  views_similar: "似た商品を見た人",
+  purchases_exact: "自分の商品を買った人",
+};
+export const LOOKBACKS = [7, 14, 30, 60, 90, 180, 365] as const;
+const TACTIC_OF: Record<SdTargetKind, SdTactic> = {
+  similar_product: "T00020",
+  asin: "T00020",
+  views_exact: "T00030",
+  views_similar: "T00030",
+  purchases_exact: "T00030",
+};
+
+/** SD のターゲットの文字（やり直しで二重に作らないための目印・画面の表示） */
+export function sdTargetKey(t: SdTarget): string {
+  return t.kind === "asin" ? `asin:${t.value}` : t.lookback ? `${t.kind}:${t.lookback}` : t.kind;
+}
+export function sdTargetText(t: SdTarget): string {
+  return t.kind === "asin" ? `${SD_TARGET_LABEL.asin}（${t.value}）` : t.lookback ? `${SD_TARGET_LABEL[t.kind]}（${t.lookback}日）` : SD_TARGET_LABEL[t.kind];
+}
+
+export type SdDraftInput = { name: string; listingId: number; dailyBudget: number; defaultBid: number; tactic: SdTactic; targets: SdTarget[] };
+
+/** SD の下書きの入力を確かめる。狙い方ごとに選べるターゲットだけ */
+export function parseSdForm(f: { tactic: unknown; name: unknown; listingId: unknown; dailyBudget: unknown; defaultBid: unknown; kinds: unknown[]; asins: unknown; lookback: unknown }):
+  | { ok: true; value: SdDraftInput }
+  | { ok: false; message: string } {
+  const tactic = f.tactic === "T00020" || f.tactic === "T00030" ? f.tactic : null;
+  if (!tactic) return { ok: false, message: "SD の狙い方（商品ターゲティングかオーディエンス）を選んでください。" };
+  const base = parseDraftForm({ targeting: "manual", name: f.name, listingId: f.listingId, dailyBudget: f.dailyBudget, defaultBid: f.defaultBid, keywords: "x" });
+  if (!base.ok) return base;
+  const kinds = [...new Set(f.kinds.filter((k): k is SdTargetKind => typeof k === "string" && k in TACTIC_OF && TACTIC_OF[k as SdTargetKind] === tactic))];
+  const targets: SdTarget[] = [];
+  if (tactic === "T00030") {
+    const lookback = intIn(f.lookback, 1, 365);
+    if (lookback === null || !(LOOKBACKS as readonly number[]).includes(lookback)) return { ok: false, message: "さかのぼる日数を選んでください。" };
+    for (const k of kinds) targets.push({ kind: k, lookback });
+  } else {
+    if (kinds.includes("similar_product")) targets.push({ kind: "similar_product" });
+    if (kinds.includes("asin")) {
+      const asins = [...new Set((typeof f.asins === "string" ? f.asins : "").normalize("NFKC").toUpperCase().split(/[\s,]+/).filter(Boolean))];
+      if (asins.length === 0) return { ok: false, message: "指定する商品の ASIN を入れてください。" };
+      const bad = asins.find((a) => !/^B0[0-9A-Z]{8}$/.test(a));
+      if (bad) return { ok: false, message: `ASIN の形がちがいます：${bad}` };
+      if (asins.length > 99) return { ok: false, message: "ASIN は99件までです。" };
+      for (const a of asins) targets.push({ kind: "asin", value: a });
+    }
+  }
+  if (targets.length === 0) return { ok: false, message: "狙う相手を1つ以上選んでください。" };
+  const { name, listingId, dailyBudget, defaultBid } = base.value;
+  return { ok: true, value: { name, listingId, dailyBudget, defaultBid, tactic, targets } };
+}
+
+/** SD のキャンペーン：開始日は今日（日本時間、YYYYMMDD）、毎日の予算、クリック課金 */
+export function sdCampaignBody(d: { name: string; tactic: SdTactic; dailyBudget: number }, todayYmd: string) {
+  return [{ name: d.name, tactic: d.tactic, startDate: todayYmd.replace(/-/g, ""), state: "enabled", budget: d.dailyBudget, budgetType: "daily", costType: "cpc" }];
+}
+export function sdAdGroupBody(campaignId: string, name: string, defaultBid: number) {
+  return [{ campaignId: Number(campaignId), name: name.slice(0, 120), defaultBid, bidOptimization: "clicks", state: "enabled" }];
+}
+export function sdProductAdBody(campaignId: string, adGroupId: string, sellerSku: string) {
+  return [{ campaignId: Number(campaignId), adGroupId: Number(adGroupId), sku: sellerSku, state: "enabled" }];
+}
+
+/** ターゲットの式（SD の API の形） */
+export function sdExpression(t: SdTarget): unknown[] {
+  const lb = { type: "lookback", value: String(t.lookback ?? 30) };
+  switch (t.kind) {
+    case "similar_product":
+      return [{ type: "similarProduct" }];
+    case "asin":
+      return [{ type: "asinSameAs", value: t.value }];
+    case "views_exact":
+      return [{ type: "views", value: [{ type: "exactProduct" }, lb] }];
+    case "views_similar":
+      return [{ type: "views", value: [{ type: "similarProduct" }, lb] }];
+    case "purchases_exact":
+      return [{ type: "purchases", value: [{ type: "exactProduct" }, lb] }];
+  }
+}
+export function sdTargetsBody(adGroupId: string, targets: SdTarget[], bid: number) {
+  return targets.map((t) => ({ adGroupId: Number(adGroupId), state: "enabled", expressionType: "manual", bid, expression: sdExpression(t) }));
+}
+
+/** SD の返事（[{code, campaignId など, description}]）から ID を取り出す */
+export function sdCreatedIds(body: unknown, idKey: "campaignId" | "adGroupId" | "adId" | "targetId"): { ids: (string | null)[]; error: string | null } {
+  const list = Array.isArray(body) ? (body as Record<string, unknown>[]) : [];
+  const ids = list.map((r) => {
+    const v = r?.[idKey];
+    const s = typeof v === "number" ? String(v) : typeof v === "string" ? v : "";
+    return r?.code === "SUCCESS" && /^[0-9]{1,30}$/.test(s) ? s : null;
+  });
+  const bad = list.find((r) => r?.code !== "SUCCESS");
+  const error = list.length === 0 ? "広告 API の返事が読めませんでした" : bad ? String(bad.description ?? bad.code ?? "作れませんでした").slice(0, 200) : null;
+  return { ids, error };
+}
