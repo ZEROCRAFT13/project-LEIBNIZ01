@@ -1,6 +1,6 @@
 import "server-only";
 import { query, withActor } from "@/lib/db";
-import { resolveComposition, type CompCategory, type CompPart, type CompSeries } from "@/lib/listing/composition-calc";
+import { resolveComposition, slotDefName, type CompCategory, type CompPart, type CompSeries } from "@/lib/listing/composition-calc";
 import type { LedgerRule } from "@/lib/listing/ledger-import-calc";
 import {
   childCost,
@@ -106,7 +106,6 @@ export async function getSeriesPricing(seriesId: number): Promise<{ settings: Pr
     ),
   ]);
   const categories: CompCategory[] = cats.map((c) => ({ key: c.key, name: c.name, partCategory: c.part_category, maxQty: c.max_qty, slots: c.slots }));
-  const catName = new Map(cats.map((c) => [c.key, c.name]));
   const partMap = new Map<number, CompPart & { estCost: number | null }>(
     parts.map((p) => [p.id, { id: p.id, key: p.key, name: p.name, categoryKey: p.category_key, estCost: p.est_cost === null ? null : Number(p.est_cost) }]),
   );
@@ -124,8 +123,7 @@ export async function getSeriesPricing(seriesId: number): Promise<{ settings: Pr
     const r = resolveComposition(categories, partMap, comp, { sel: selBy.get(c.id) ?? [], overrides: c.overrides ?? {} });
     const slots = r.slots.map((x) => {
       const p = partMap.get(x.partId)!;
-      const [catKey, n] = x.slotKey.split("~");
-      return { label: axisName.get(x.slotKey) ?? `${catName.get(catKey) ?? catKey}${n ?? ""}`, name: p.name, qty: x.qty, estCost: p.estCost };
+      return { label: axisName.get(x.slotKey) ?? slotDefName(categories, x.slotKey), name: p.name, qty: x.qty, estCost: p.estCost };
     });
     const extras = [...r.extras];
     if (seriesExtra) extras.push({ label: "シリーズの加算", amount: seriesExtra });

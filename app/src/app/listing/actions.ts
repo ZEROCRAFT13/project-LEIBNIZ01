@@ -7,6 +7,7 @@ import { applyLedgerSkus } from "@/lib/listing/ledger-skus";
 import { setListingPartModels } from "@/lib/listing/part-models";
 import { ackChildPrice, fillSuggestedPrices, savePricingSettings, setChildPrice, setPartEstCost } from "@/lib/listing/pricing";
 import { parseSettingsInput } from "@/lib/listing/pricing-calc";
+import { alignSkus, saveSeriesTemplates, setChildFeat } from "@/lib/listing/texts";
 import { parseLedgerBackup } from "@/lib/listing/ledger-import-calc";
 
 // 出品台帳のバックアップ（JSON）を取り込む。代表・管理者だけ。
@@ -119,6 +120,44 @@ export async function setPartCostAction(_prev: SimpleState, formData: FormData):
   const cost = intOrNull(formData.get("cost"));
   if (!id || cost === "bad") return { ok: false, message: "見込みの仕入単価は円の整数で入れてください。" };
   const r = await setPartEstCost(viewer.user.id, id, cost);
+  if (r.ok) refresh();
+  return r;
+}
+
+/** シリーズの型（タイトル・親のタイトル・SKU・説明文）を保存する */
+export async function saveTemplatesAction(_prev: SimpleState, formData: FormData): Promise<SimpleState> {
+  const viewer = await requireManager("/listing");
+  const id = idOf(formData.get("seriesId"));
+  if (!id) return { ok: false, message: "シリーズの指定が正しくありません。" };
+  const str = (k: string) => String(formData.get(k) ?? "");
+  const r = await saveSeriesTemplates(viewer.user.id, id, {
+    titleTpl: str("titleTpl"),
+    parentTitleTpl: str("parentTitleTpl"),
+    skuTpl: str("skuTpl").trim(),
+    bullets: [0, 1, 2, 3, 4].map((i) => str(`bullet${i}`)),
+    highlight: str("highlight"),
+    body: str("body"),
+  });
+  if (r.ok) refresh();
+  return r;
+}
+
+/** 構成ごとの {特長} を保存する */
+export async function setFeatAction(_prev: SimpleState, formData: FormData): Promise<SimpleState> {
+  const viewer = await requireManager("/listing");
+  const id = idOf(formData.get("childId"));
+  if (!id) return { ok: false, message: "構成の指定が正しくありません。" };
+  const r = await setChildFeat(viewer.user.id, id, String(formData.get("feat") ?? ""));
+  if (r.ok) refresh();
+  return r;
+}
+
+/** 型どおりの SKU を保存する */
+export async function alignSkusAction(_prev: SimpleState, formData: FormData): Promise<SimpleState> {
+  const viewer = await requireManager("/listing");
+  const id = idOf(formData.get("seriesId"));
+  if (!id) return { ok: false, message: "シリーズの指定が正しくありません。" };
+  const r = await alignSkus(viewer.user.id, id);
   if (r.ok) refresh();
   return r;
 }

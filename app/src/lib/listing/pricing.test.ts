@@ -37,7 +37,7 @@ describe("見込み原価と売価", () => {
     expect(k1.missing).toEqual(["Windows 11 Home"]);
     expect(k1.suggested).toBeNull();
     expect(k1.issues.map((i) => i.code)).toEqual(["cost"]);
-    expect(k1.lines.map((l) => l.label)).toEqual(["ケース", "グラボ", "CPU", "メモリ", "SSD", "マザーボード", "OS", "ケースファン", "ケースファン2"]);
+    expect(k1.lines.map((l) => l.label)).toEqual(["ケース", "グラボ", "CPU", "メモリ", "SSD", "マザーボード", "OS", "ケースファン1", "ケースファン2"]);
   });
 
   it("単価を入れると、利益と提案の売価が出る。RTX 5070 にはルールの加算が付く", async () => {

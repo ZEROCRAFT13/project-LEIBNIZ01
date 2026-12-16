@@ -158,3 +158,11 @@ export function planSlotChanges(current: CurrentSlot[], desired: SkuSlotPlan[]):
   }
   return { add, remove, update, options, same: add.length + remove.length + update.length + options.length === 0 };
 }
+
+/** 固定の部品の枠の呼び名（台帳と同じ：枠が2つ以上ある種類は「ケースファン1」「ケースファン2」） */
+export function slotDefName(categories: CompCategory[], slotKey: string): string {
+  const [key, n] = slotKey.split("~");
+  const c = categories.find((x) => x.key === key);
+  if (!c) return slotKey;
+  return c.slots > 1 ? `${c.name}${n ?? "1"}` : c.name;
+}
