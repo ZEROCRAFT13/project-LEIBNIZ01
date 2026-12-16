@@ -8,6 +8,7 @@ import { ymdHm } from "@/lib/format";
 import { changePct, type MonthSummary } from "@/lib/sales-summary-calc";
 import { getBusinessSummary, getSalesSummary, latestPostedAt, summaryMonths } from "@/lib/sales-summary";
 import { adRatios, breakevenAcosPct } from "@/lib/amazon-ads/calc";
+import { AD_PRODUCT_LABEL, campaignStateLabel } from "@/lib/amazon-ads/calc";
 import { adCampaignsForMonth, adLatestDate, adMonths } from "@/lib/amazon-ads/summary";
 
 export const metadata: Metadata = { title: "売上サマリー | ZERO-BIT" };
@@ -322,7 +323,7 @@ async function AdsSection({ month, gross, revenue }: { month: string; gross: num
   const [[m], campaigns, latest] = await Promise.all([adMonths([month]), adCampaignsForMonth(month), adLatestDate()]);
   if (!latest) {
     return (
-      <Card title="広告の実績（スポンサープロダクト）">
+      <Card title="広告の実績（SP・SB・SD）">
         <p className="px-5 py-4 text-sm text-stone-600">
           まだ広告 API の実績がありません。設定 →「
           <Link href="/settings/amazon-ads" className="text-blue-800 underline">
@@ -360,6 +361,7 @@ async function AdsSection({ month, gross, revenue }: { month: string; gross: num
               <thead>
                 <tr className="border-b border-stone-300 text-left text-stone-600">
                   <th className="py-1 pr-3 font-medium">キャンペーン</th>
+                  <th className="py-1 pr-3 font-medium">種類</th>
                   <th className="py-1 pr-3 font-medium">状態</th>
                   <th className="py-1 pr-3 text-right font-medium">1日の予算</th>
                   <th className="py-1 pr-3 text-right font-medium">表示</th>
@@ -374,7 +376,8 @@ async function AdsSection({ month, gross, revenue }: { month: string; gross: num
                 {campaigns.map((c) => (
                   <tr key={c.campaignId} className="border-b border-stone-100 last:border-0">
                     <td className="py-1 pr-3">{c.name}</td>
-                    <td className="py-1 pr-3 text-stone-600">{c.state === "ENABLED" ? "配信中" : c.state === "PAUSED" ? "一時停止" : c.state === "ARCHIVED" ? "アーカイブ" : (c.state ?? "—")}</td>
+                    <td className="py-1 pr-3 font-mono text-xs">{AD_PRODUCT_LABEL[c.adProduct]}</td>
+                    <td className="py-1 pr-3 text-stone-600">{campaignStateLabel(c.state)}</td>
                     <td className="py-1 pr-3 text-right">{c.dailyBudget === null ? "—" : money(c.dailyBudget)}</td>
                     <td className="py-1 pr-3 text-right">{c.impressions.toLocaleString("ja-JP")}</td>
                     <td className="py-1 pr-3 text-right">{c.clicks.toLocaleString("ja-JP")}</td>

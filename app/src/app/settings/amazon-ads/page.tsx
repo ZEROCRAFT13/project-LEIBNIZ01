@@ -6,7 +6,8 @@ import { Card, Loading, Tag } from "@/components/ui";
 import { adsConfigFromEnv, adsRedirectUri, jpSellerProfiles } from "@/lib/amazon-ads/calc";
 import { listAdsProfiles } from "@/lib/amazon-ads/client";
 import { getAdsAccess, getAdsConnection } from "@/lib/amazon-ads/connection";
-import { adLatestDate } from "@/lib/amazon-ads/summary";
+import { AD_PRODUCT_LABEL } from "@/lib/amazon-ads/calc";
+import { adLatestDate, adsUnavailable } from "@/lib/amazon-ads/summary";
 import { requireFinance } from "@/lib/auth/session";
 import { ymd, ymdHm } from "@/lib/format";
 
@@ -37,7 +38,7 @@ export default function AdsPage({ searchParams }: PageProps<"/settings/amazon-ad
 async function Ads({ searchParams }: { searchParams: PageProps<"/settings/amazon-ads">["searchParams"] }) {
   const [, q] = await Promise.all([requireFinance("/settings/amazon-ads"), searchParams]);
   const config = adsConfigFromEnv();
-  const [conn, latest] = await Promise.all([getAdsConnection(), adLatestDate()]);
+  const [conn, latest, unavailable] = await Promise.all([getAdsConnection(), adLatestDate(), adsUnavailable()]);
   // プロファイルがまだ決まっていなければ、選べるものを Amazon に聞く
   let profiles: { profileId: string; name: string }[] = [];
   if (config && conn && !conn.profileId && conn.status === "active") {
@@ -49,7 +50,7 @@ async function Ads({ searchParams }: { searchParams: PageProps<"/settings/amazon
   return (
     <>
       <p className="text-sm text-stone-700">
-        スポンサープロダクトのキャンペーンごとの実績（表示・クリック・広告費・広告経由の売上）を数時間おきに読み、売上サマリーに広告費・ACOS・ROAS を出します。
+        スポンサープロダクト（SP）・スポンサーブランド（SB）・スポンサーディスプレイ（SD）のキャンペーンごとの実績（表示・クリック・広告費・広告経由の売上）を数時間おきに読み、売上サマリーに広告費・ACOS・ROAS を出します。
         読むだけで、入札や予算は変えません（変えるときは、変更案を承認してから。あとで足します）。
       </p>
       {error && (
@@ -91,6 +92,18 @@ async function Ads({ searchParams }: { searchParams: PageProps<"/settings/amazon
                 <dd>{conn.lastSyncedAt ? ymdHm(conn.lastSyncedAt) : "まだ"}</dd>
                 <dt className="text-stone-600">実績がある日</dt>
                 <dd>{latest ? `${ymd(latest)} まで` : "まだありません"}</dd>
+                {unavailable.length > 0 && (
+                  <>
+                    <dt className="text-stone-600">読めない種類</dt>
+                    <dd className="text-stone-700">
+                      {unavailable.map((u) => (
+                        <div key={u.product}>
+                          {AD_PRODUCT_LABEL[u.product]}：{u.error}
+                        </div>
+                      ))}
+                    </dd>
+                  </>
+                )}
                 {conn.lastError && (
                   <>
                     <dt className="text-stone-600">最後のエラー</dt>

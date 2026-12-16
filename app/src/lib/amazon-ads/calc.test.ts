@@ -6,6 +6,7 @@ import {
   adsConfigFromEnv,
   breakevenAcosPct,
   campaignReportRequest,
+  campaignStateLabel,
   jpSellerProfiles,
   lookbackRange,
   parseCampaignReport,
@@ -46,6 +47,18 @@ describe("Amazon 広告 API", () => {
       configuration: { adProduct: "SPONSORED_PRODUCTS", reportTypeId: "spCampaigns", timeUnit: "DAILY", format: "GZIP_JSON", groupBy: ["campaign"] },
     });
     expect(lookbackRange("2026-12-11")).toEqual({ start: "2026-11-27", end: "2026-12-10" });
+    expect(campaignReportRequest("2026-11-27", "2026-12-10", "sd").configuration).toMatchObject({ adProduct: "SPONSORED_DISPLAY", reportTypeId: "sdCampaigns" });
+    expect(campaignReportRequest("2026-11-27", "2026-12-10", "sb").configuration.columns).toEqual(expect.arrayContaining(["sales", "purchases", "unitsSold"]));
+  });
+
+  it("SB・SD のレポートの行は sales・purchases・unitsSold で読む。状態は大文字小文字を問わない", () => {
+    const r = parseCampaignReport(
+      [{ date: "2026-12-01", campaignId: 2001, campaignName: "テスト SB", campaignStatus: "paused", impressions: 10, clicks: 1, cost: 50, sales: 9800, purchases: 1, unitsSold: 2, sales14d: 1 }],
+      "sb",
+    );
+    expect(r.rows[0]).toMatchObject({ sales: 9800, orders: 1, units: 2, state: "paused" });
+    expect(campaignStateLabel("paused")).toBe("一時停止");
+    expect(campaignStateLabel(null)).toBe("—");
   });
 
   it("レポートの行：金額は円の整数に四捨五入。形のおかしい行は数えて捨てる", () => {

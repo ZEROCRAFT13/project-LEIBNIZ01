@@ -1,5 +1,5 @@
 // Amazon 広告 API の読み取りの決め方（DB・通信を使わない）。
-//   ・極東（日本）の窓口だけを使う。読むのはスポンサープロダクトのキャンペーンの実績（日ごと）
+//   ・極東（日本）の窓口だけを使う。読むのは SP・SB・SD のキャンペーンの実績（日ごと）
 //   ・金額は円の整数にする（API の小数は四捨五入）。ACOS・ROAS はプログラムで計算する（ルール5）
 
 export const ADS_API = "https://advertising-api-fe.amazon.com";
@@ -56,31 +56,47 @@ export function jpSellerProfiles(body: unknown): AdsProfile[] {
   return out;
 }
 
-export const REPORT_COLUMNS = [
-  "date",
-  "campaignId",
-  "campaignName",
-  "campaignStatus",
-  "campaignBudgetAmount",
-  "impressions",
-  "clicks",
-  "cost",
-  "sales14d",
-  "purchases14d",
-  "unitsSoldClicks14d",
-] as const;
+/** 広告の種類：スポンサープロダクト（SP）・スポンサーブランド（SB）・スポンサーディスプレイ（SD） */
+export type AdProduct = "sp" | "sb" | "sd";
+export const AD_PRODUCTS: AdProduct[] = ["sp", "sb", "sd"];
+export const AD_PRODUCT_LABEL: Record<AdProduct, string> = { sp: "SP", sb: "SB", sd: "SD" };
 
-/** スポンサープロダクトのキャンペーンの実績（日ごと）のレポートを頼む中身 */
-export function campaignReportRequest(startDate: string, endDate: string) {
+/**
+ * 種類ごとのキャンペーンのレポート（レポート v3）。広告経由の売上・注文・個数の列の名前が種類で違う：
+ *   SP はクリックから14日（sales14d など）、SB・SD はその広告の決まりの期間（sales など）
+ */
+const REPORT_DEF: Record<AdProduct, { adProduct: string; reportTypeId: string; sales: string; purchases: string; units: string }> = {
+  sp: { adProduct: "SPONSORED_PRODUCTS", reportTypeId: "spCampaigns", sales: "sales14d", purchases: "purchases14d", units: "unitsSoldClicks14d" },
+  sb: { adProduct: "SPONSORED_BRANDS", reportTypeId: "sbCampaigns", sales: "sales", purchases: "purchases", units: "unitsSold" },
+  sd: { adProduct: "SPONSORED_DISPLAY", reportTypeId: "sdCampaigns", sales: "sales", purchases: "purchases", units: "unitsSold" },
+};
+
+/** キャンペーンの状態の出し方（SB・SD のレポートは小文字のことがある） */
+export function campaignStateLabel(state: string | null): string {
+  const s = state?.toUpperCase() ?? "";
+  return s === "ENABLED" ? "配信中" : s === "PAUSED" ? "一時停止" : s === "ARCHIVED" ? "アーカイブ" : (state ?? "—");
+}
+
+export function reportColumns(product: AdProduct): string[] {
+  const d = REPORT_DEF[product];
+  return ["date", "campaignId", "campaignName", "campaignStatus", "campaignBudgetAmount", "impressions", "clicks", "cost", d.sales, d.purchases, d.units];
+}
+
+/** SP の列（前からの名前。テストで使う） */
+export const REPORT_COLUMNS = reportColumns("sp");
+
+/** キャンペーンの実績（日ごと）のレポートを頼む中身 */
+export function campaignReportRequest(startDate: string, endDate: string, product: AdProduct = "sp") {
+  const d = REPORT_DEF[product];
   return {
-    name: `ZERO-BIT SP campaigns ${startDate}..${endDate}`,
+    name: `ZERO-BIT ${product.toUpperCase()} campaigns ${startDate}..${endDate}`,
     startDate,
     endDate,
     configuration: {
-      adProduct: "SPONSORED_PRODUCTS",
+      adProduct: d.adProduct,
       groupBy: ["campaign"],
-      columns: [...REPORT_COLUMNS],
-      reportTypeId: "spCampaigns",
+      columns: reportColumns(product),
+      reportTypeId: d.reportTypeId,
       timeUnit: "DAILY",
       format: "GZIP_JSON",
     },
@@ -115,7 +131,8 @@ const count = (v: unknown): number | null => {
 };
 
 /** レポートの行を確かめて取り出す。形のおかしい行は数えて捨てる */
-export function parseCampaignReport(body: unknown): { rows: CampaignDay[]; skipped: number } {
+export function parseCampaignReport(body: unknown, product: AdProduct = "sp"): { rows: CampaignDay[]; skipped: number } {
+  const d = REPORT_DEF[product];
   const list = Array.isArray(body) ? body : [];
   const rows: CampaignDay[] = [];
   let skipped = 0;
@@ -127,9 +144,9 @@ export function parseCampaignReport(body: unknown): { rows: CampaignDay[]; skipp
     const impressions = count(o.impressions);
     const clicks = count(o.clicks);
     const cost = yenInt(o.cost);
-    const sales = yenInt(o.sales14d ?? 0);
-    const orders = count(o.purchases14d ?? 0);
-    const units = count(o.unitsSoldClicks14d ?? 0);
+    const sales = yenInt(o[d.sales] ?? 0);
+    const orders = count(o[d.purchases] ?? 0);
+    const units = count(o[d.units] ?? 0);
     if (!date || !/^[0-9]{1,30}$/.test(campaignId) || !name || impressions === null || clicks === null || cost === null || sales === null || orders === null || units === null) {
       skipped += 1;
       continue;

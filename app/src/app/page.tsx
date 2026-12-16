@@ -4,7 +4,7 @@ import { AmazonSyncAlert } from "@/components/amazon-sync-status";
 import { BackupAlert } from "@/components/backup-alert";
 import { LocalLlmAlert } from "@/components/local-llm-alert";
 import { Loading, Tag } from "@/components/ui";
-import { adRatios, breakevenAcosPct } from "@/lib/amazon-ads/calc";
+import { AD_PRODUCT_LABEL, adRatios, breakevenAcosPct, campaignStateLabel } from "@/lib/amazon-ads/calc";
 import { adCampaignsForMonth, adLatestDate, adMonths } from "@/lib/amazon-ads/summary";
 import { canFinance, canInbox, canManage, requireUser } from "@/lib/auth/session";
 import { getRestockRows } from "@/lib/fba-restock";
@@ -187,7 +187,7 @@ async function SalesAndAds() {
         <div className="flex min-w-0 flex-[1.5_1_520px] flex-col gap-3.5 border-t border-stone-200 bg-stone-50 p-5 lg:border-t-0 lg:border-l">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h3 className="text-sm font-bold">広告サマリー</h3>
-            <span className="text-xs text-stone-600">スポンサープロダクト{breakeven !== null ? ` · 損益分岐 ACOS ${breakeven}%` : ""}</span>
+            <span className="text-xs text-stone-600">SP・SB・SD{breakeven !== null ? ` · 損益分岐 ACOS ${breakeven}%` : ""}</span>
           </div>
           {!adLatest ? (
             <p className="text-sm text-stone-600">
@@ -244,8 +244,8 @@ async function SalesAndAds() {
                             <Tag tone={breakeven !== null && c.acosPct !== null && c.acosPct > breakeven ? "amber" : "gray"}>{pct(c.acosPct)}</Tag>
                           </td>
                           <td className="border-b border-stone-200 px-3 py-2">
-                            <Tag tone={c.state === "ENABLED" ? "blue" : "gray"}>
-                              {c.state === "ENABLED" ? "配信中" : c.state === "PAUSED" ? "一時停止" : c.state === "ARCHIVED" ? "アーカイブ" : (c.state ?? "—")}
+                            <Tag tone={c.state?.toUpperCase() === "ENABLED" ? "blue" : "gray"}>
+                              {AD_PRODUCT_LABEL[c.adProduct]} · {campaignStateLabel(c.state)}
                             </Tag>
                           </td>
                         </tr>
