@@ -311,6 +311,17 @@ ZERO-BIT から freee の明細を読み、仕訳を登録するための接続�
 
 > **検証には `GMAIL_INBOX_TO` を入れない。** 入れると本物のお客様のメールが検証のデータベースに入ります（CLAUDE.md ルール1）。検証で試すときは、ダミーしか届かない試し用の別名（例：`inbox-test@`）を作ってそれだけを入れ、自分で作った文面のメールを送って確かめます。
 
+## 手順20　Claude API をつなぐ（本番だけ）
+
+個人情報を含まない分析・改善案に Claude API を使います（いまは広告の変更案への補足）。送る前に必ず伏せ字の確認を通し、呼び出しは `core.ai_calls` に記録します（CLAUDE.md ルール3）。
+
+1. [Claude Console](https://platform.claude.com/) にログインし、支払い方法を登録する。「Limits」で月の使用上限（例：3,000円ぶん）を決めておくと安心
+2. 「API keys」→「Create key」。名前は `zerobit-prod` など。表示されたキー（`sk-ant-…`）をコピーする（**チャットには貼らない**）
+3. Cloud Shell で新しい `setup.sh` を本番で動かし直す（「`setup.sh` を動かし直すとき」の手順）。「Claude API の API キー」と聞かれたら貼って Enter（画面には出ません）
+4. GitHub の Environment `production` の Variables に `CLAUDE_ENABLED` = `true` を足して、本番に反映する
+
+> 使うモデルは `claude-sonnet-5-5`（版まで固定）。広告の補足は1日1回で、費用は1回数円ほどです。
+
 ## 困ったとき
 
 ### 「Error: Forbidden … does not have permission to get URL」と出る

@@ -340,6 +340,7 @@ export type ProposalRow = {
   status: "proposed" | "applied" | "failed" | "rejected" | "expired";
   keyword: string | null;
   matchType: string | null;
+  aiNote: string | null;
   targetId: string | null;
   targetText: string | null;
   targetMatch: string | null;
@@ -352,7 +353,7 @@ export type ProposalRow = {
 
 const SELECT_ROWS = `SELECT p.id, p.kind, p.ad_product AS "adProduct", p.campaign_id AS "campaignId", c.name AS "campaignName",
         p.current_value AS "currentValue", p.proposed_value AS "proposedValue", p.reason, p.status, p.created_at AS "createdAt",
-        p.keyword, p.match_type AS "matchType", p.target_id AS "targetId", t.expression AS "targetText", t.match_type AS "targetMatch", g.name AS "adGroupName",
+        p.keyword, p.match_type AS "matchType", p.ai_note AS "aiNote", p.target_id AS "targetId", t.expression AS "targetText", t.match_type AS "targetMatch", g.name AS "adGroupName",
         p.decided_at AS "decidedAt", u.display_name AS "decidedBy", p.error
    FROM core.ad_change_proposals p JOIN core.ad_campaigns c ON c.campaign_id = p.campaign_id
    LEFT JOIN core.ad_targets t ON t.target_id = p.target_id

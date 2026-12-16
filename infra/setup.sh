@@ -171,6 +171,25 @@ if [[ "$ENV_NAME" == prod ]]; then
     ok "ads-token-key（広告 API のトークンを暗号化する鍵。自動で作った）"
   fi
 fi
+# Claude API（本番だけ。個人情報を含まない分析・改善案。いまは広告の変更案の補足）。Claude Console で作った API キーを入れる。空のまま Enter で飛ばせる
+CLAUDE_READY=false
+if [[ "$ENV_NAME" == prod ]]; then
+  if secret_exists anthropic-api-key; then
+    ok "anthropic-api-key（もうある。変えるときは gcloud secrets versions add）"
+    CLAUDE_READY=true
+  else
+    read -r -s -p "  Claude API の API キー（sk-ant-… 画面には出ません。まだなら空のまま Enter）： " CLAUDE_KEY; echo
+    if [[ -n "$CLAUDE_KEY" ]]; then
+      [[ "$CLAUDE_KEY" == sk-ant-* ]] || { echo "  sk-ant- で始まるキーを入れてください"; exit 1; }
+      put_secret anthropic-api-key "$CLAUDE_KEY"
+      unset CLAUDE_KEY
+      ok "anthropic-api-key"
+      CLAUDE_READY=true
+    else
+      ok "Claude API は飛ばしました（あとで setup.sh をもう一度動かせば聞かれます）"
+    fi
+  fi
+fi
 # Gmail（仕入れ用のアドレスの注文確認メールを読む）のトークンを暗号化する鍵。いつも作っておく（使うのは GMAIL_ENABLED のとき）
 secret_exists gmail-token-key || put_secret gmail-token-key "$(openssl rand -base64 32)"
 ok "gmail-token-key（Gmail のトークンを暗号化する鍵。自動で作った）"
@@ -296,6 +315,7 @@ RUN_SECRETS=(database-url database-url-pii pii-enc-key pii-hash-key google-clien
 [[ "$ENV_NAME" == prod ]] && RUN_SECRETS+=(sp-api-client-id sp-api-client-secret sp-api-refresh-token)
 [[ "$FREEE_READY" == true ]] && RUN_SECRETS+=(freee-client-id freee-client-secret freee-token-key)
 [[ "$ADS_READY" == true ]] && RUN_SECRETS+=(ads-client-id ads-client-secret ads-token-key)
+[[ "$CLAUDE_READY" == true ]] && RUN_SECRETS+=(anthropic-api-key)
 for s in "${RUN_SECRETS[@]}"; do
   gcloud secrets add-iam-policy-binding "$s" --member="serviceAccount:$RUN_SA" --role=roles/secretmanager.secretAccessor >/dev/null
 done

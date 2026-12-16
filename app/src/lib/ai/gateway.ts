@@ -36,7 +36,7 @@ export async function authenticateWorker(token: string): Promise<Worker | null> 
 }
 
 /** プロンプトを core.prompts に残して ID を返す。同じ名前・版で中身がちがえば止める（版を上げずに変えない） */
-async function promptId(c: PoolClient, p: Prompt): Promise<number> {
+export async function promptId(c: PoolClient, p: Prompt): Promise<number> {
   await c.query(`INSERT INTO core.prompts (name, version, body) VALUES ($1, $2, $3) ON CONFLICT (name, version) DO NOTHING`, [p.name, p.version, p.body]);
   const r = await c.query<{ id: number; body: string }>(`SELECT id, body FROM core.prompts WHERE name = $1 AND version = $2`, [p.name, p.version]);
   if (r.rows[0].body !== p.body) throw new Error(`プロンプト ${p.name} v${p.version} の中身が、記録とちがいます。版を上げてください。`);
