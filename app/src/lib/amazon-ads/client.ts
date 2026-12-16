@@ -61,16 +61,24 @@ const ALLOWED_PATHS = [
   /^\/sd\/(campaigns|adGroups|productAds|targets)$/,
 ];
 
+/** 広告を変える呼び先（承認した変更案の反映だけが使う） */
+const WRITE_PATHS: { method: "POST" | "PUT"; path: RegExp }[] = [
+  { method: "POST", path: /^\/adsApi\/v1\/update\/campaigns$/ },
+  { method: "PUT", path: /^\/sd\/campaigns$/ },
+];
+
 async function adsFetch(
   call: Call,
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "PUT",
   path: string,
   body: unknown,
   headers: Record<string, string>,
   f: Fetch,
-  opts: { v1?: boolean; query?: Record<string, string> } = {},
+  opts: { v1?: boolean; query?: Record<string, string>; write?: boolean } = {},
 ): Promise<unknown> {
-  if (!ALLOWED_PATHS.some((re) => re.test(path))) throw new AdsError("広告 API の呼び先の形がちがいます。", null);
+  // 書き込み（広告の変更）は、承認した変更案の反映（apply.ts）からだけ。呼び先も変更用の許可リストで分ける
+  const allowed = opts.write ? WRITE_PATHS.some((w) => w.method === method && w.path.test(path)) : method !== "PUT" && ALLOWED_PATHS.some((re) => re.test(path));
+  if (!allowed) throw new AdsError("広告 API の呼び先の形がちがいます。", null);
   const qs = opts.query ? `?${new URLSearchParams(opts.query)}` : "";
   let res: Response;
   try {
@@ -157,4 +165,13 @@ export async function listSd(call: Call, resource: "campaigns" | "adGroups" | "p
     query: { startIndex: String(startIndex), count: String(count), stateFilter: "enabled,paused" },
   });
   return Array.isArray(r) ? r : [];
+}
+
+/**
+ * キャンペーンの予算・状態を変える（承認した変更案の反映だけが呼ぶ）。SP・SB は Ads API v1 の update、SD は従来の PUT。
+ * 返事（成功・失敗の中身）をそのまま返す。読み方は proposal-calc.ts の updateResult
+ */
+export async function updateCampaign(call: Call, product: "sp" | "sb" | "sd", body: unknown, f: Fetch = fetch): Promise<unknown> {
+  if (product === "sd") return adsFetch(call, "PUT", "/sd/campaigns", body, { "Content-Type": "application/json", Accept: "application/json" }, f, { write: true });
+  return adsFetch(call, "POST", "/adsApi/v1/update/campaigns", body, {}, f, { v1: true, write: true });
 }

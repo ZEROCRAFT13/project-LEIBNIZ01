@@ -1,0 +1,130 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { Suspense } from "react";
+import { Loading, Tag } from "@/components/ui";
+import { AD_PRODUCT_LABEL } from "@/lib/amazon-ads/calc";
+import { PROPOSAL_KIND_LABEL } from "@/lib/amazon-ads/proposal-calc";
+import { getTargetRatioPct, listOpenProposals, listRecentDecisions, type ProposalRow } from "@/lib/amazon-ads/proposals";
+import { requireAds } from "@/lib/auth/session";
+import { ymdHm } from "@/lib/format";
+import { DecideButtons, RatioForm, RegenerateButton } from "./forms";
+
+export const metadata: Metadata = { title: "広告の変更案 | ZERO-BIT" };
+
+// 広告の変更案（仕様書 F14）。プログラムが決まりで作った案を、代表が1件ずつ承認して反映・見送りする。
+// 承認するまで広告は何も変わらない（ルール4）。
+
+export default function AdsPage() {
+  return (
+    <main className="flex w-full flex-1 flex-col gap-5 px-4 py-7 sm:px-8">
+      <Suspense fallback={<Loading />}>
+        <Ads />
+      </Suspense>
+    </main>
+  );
+}
+
+const yen = (n: number | null) => (n === null ? "—" : `${n.toLocaleString("ja-JP")}円`);
+
+function change(p: ProposalRow): string {
+  if (p.kind === "budget") return `1日の予算 ${yen(p.currentValue)} → ${yen(p.proposedValue)}`;
+  if (p.kind === "pause") return "キャンペーンを止める";
+  if (p.kind === "resume") return "キャンペーンを再開する";
+  return PROPOSAL_KIND_LABEL[p.kind];
+}
+
+const STATUS: Record<ProposalRow["status"], { label: string; tone: "blue" | "gray" | "red" | "amber" }> = {
+  proposed: { label: "承認待ち", tone: "amber" },
+  failed: { label: "反映に失敗", tone: "red" },
+  applied: { label: "反映済み", tone: "blue" },
+  rejected: { label: "見送り", tone: "gray" },
+  expired: { label: "古くなった", tone: "gray" },
+};
+
+async function Ads() {
+  await requireAds("/ads");
+  const [open, recent, ratio] = await Promise.all([listOpenProposals(), listRecentDecisions(), getTargetRatioPct()]);
+  return (
+    <>
+      <header className="flex flex-col gap-2">
+        <h1 className="text-2xl font-bold">広告の変更案</h1>
+        <p className="text-sm leading-7 text-stone-700">
+          実績と在庫から、プログラムが決まりで案を作ります（1日1回、広告の実績を読んだあと）。「承認して反映」を押すまで、広告は何も変わりません。入札とキーワードの案は、キーワードごとの実績を読むようになってから出します。
+        </p>
+      </header>
+
+      <section className="flex flex-wrap items-start justify-between gap-4 rounded-lg border border-stone-300 bg-white px-5 py-4">
+        <RatioForm pct={ratio} />
+        <RegenerateButton />
+      </section>
+
+      <section aria-labelledby="open-h" className="flex flex-col gap-3">
+        <h2 id="open-h" className="text-lg font-bold">
+          承認待ち {open.filter((p) => p.status === "proposed").length}件
+        </h2>
+        {open.length === 0 ? (
+          <p role="status" className="rounded-md bg-green-100 px-4 py-3 text-green-950">
+            いま出ている案はありません。
+          </p>
+        ) : (
+          <ul className="flex flex-col gap-3">
+            {open.map((p) => (
+              <li key={p.id} className="flex flex-col gap-2.5 rounded-lg border border-stone-300 bg-white px-5 py-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Tag tone={STATUS[p.status].tone}>{STATUS[p.status].label}</Tag>
+                  <span className="font-mono text-xs text-stone-600">{AD_PRODUCT_LABEL[p.adProduct]}</span>
+                  <span className="font-medium">{p.campaignName}</span>
+                </div>
+                <div className="text-base font-bold">{change(p)}</div>
+                <p className="text-sm leading-7 text-stone-700">{p.reason}</p>
+                {p.error && <p className="text-sm text-[#8a1c12]">前回の反映のエラー：{p.error}</p>}
+                <DecideButtons id={p.id} label={`${p.campaignName}：${change(p)}`} />
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section aria-labelledby="recent-h" className="flex flex-col gap-3">
+        <h2 id="recent-h" className="text-lg font-bold">
+          最近決まった案
+        </h2>
+        {recent.length === 0 ? (
+          <p className="text-sm text-stone-600">まだありません。</p>
+        ) : (
+          <div className="overflow-x-auto rounded-lg border border-stone-300 bg-white">
+            <table className="w-full min-w-[44rem] text-sm">
+              <thead className="text-left text-stone-600">
+                <tr className="border-b border-stone-300">
+                  <th className="px-4 py-2 font-medium">決めた日時</th>
+                  <th className="px-4 py-2 font-medium">キャンペーン</th>
+                  <th className="px-4 py-2 font-medium">変更</th>
+                  <th className="px-4 py-2 font-medium">結果</th>
+                </tr>
+              </thead>
+              <tbody>
+                {recent.map((p) => (
+                  <tr key={p.id} className="border-b border-stone-200 last:border-b-0">
+                    <td className="px-4 py-2 font-mono text-xs">{ymdHm(p.decidedAt ?? p.createdAt)}</td>
+                    <td className="px-4 py-2">
+                      <span className="font-mono text-xs text-stone-600">{AD_PRODUCT_LABEL[p.adProduct]}</span> {p.campaignName}
+                    </td>
+                    <td className="px-4 py-2">{change(p)}</td>
+                    <td className="px-4 py-2">
+                      <Tag tone={STATUS[p.status].tone}>{STATUS[p.status].label}</Tag>
+                      {p.decidedBy && <span className="ml-2 text-xs text-stone-600">{p.decidedBy}</span>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <p className="text-sm">
+        <Link href="/sales">売上・広告の実績を見る</Link>
+      </p>
+    </>
+  );
+}
