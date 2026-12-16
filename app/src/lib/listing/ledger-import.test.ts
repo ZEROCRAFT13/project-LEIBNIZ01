@@ -22,17 +22,17 @@ afterAll(async () => {
 
 describe("台帳の取り込み", () => {
   it("初めての取り込み：すべて入り、取り込みの記録が残る", async () => {
-    const r = await importLedger(owner, "backup.json", parse(ledgerBackup()));
+    const r = await importLedger(owner, "backup.json", parse(ledgerBackup({ seriesName: "ダミーシリーズT" })));
     expect(r.counts).toMatchObject({ series: 1, children: 3, parts: 9, categories: 9, removed: 0 });
     const [st] = await query<{ fee_rate: number; round_ending: number; cost_lines: unknown[]; brand: string }>(`SELECT fee_rate, round_ending, cost_lines, brand FROM core.listing_settings`);
     expect(st).toMatchObject({ fee_rate: 8, round_ending: 800, brand: "DUMMY PC" });
     expect(st.cost_lines).toHaveLength(2);
     const sum = await getLedgerSummary();
-    const s = sum.series.find((x) => x.name === "ダミーシリーズ")!;
+    const s = sum.series.find((x) => x.name === "ダミーシリーズT")!;
     expect(s).toMatchObject({ children: 3, enabled: 2, live: 1, priced: 2, linked: 0, axes: ["ケース", "グラボ", "CPU", "メモリ", "SSD"] });
     const d = (await getSeriesDetail(s.id))!;
     expect(d.fixed.map((f) => `${f.slotKey}:${f.part}:${f.qty}`)).toEqual(["mb:B550:1", "os:Windows 11 Home:1", "fan:120mm ファン:3", "fan~2:120mm ファン:1"]);
-    const k1 = d.children.find((c) => c.sku === "DUMMY-K1")!;
+    const k1 = d.children.find((c) => c.sku === "DMT-K1")!;
     const ram = d.axes.find((a) => a.name === "メモリ")!;
     expect(k1.parts[ram.id]).toEqual({ name: "DDR4 16GB", qty: 2, estCost: 6500 });
     const [imp] = await query<{ file_name: string; n: number }>(`SELECT file_name, jsonb_array_length(notes) AS n FROM core.listing_imports ORDER BY id DESC LIMIT 1`);

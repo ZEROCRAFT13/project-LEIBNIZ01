@@ -4,7 +4,8 @@ import { Suspense } from "react";
 import { Card, Loading, Tag } from "@/components/ui";
 import { requireManager } from "@/lib/auth/session";
 import { getLedgerSummary } from "@/lib/listing/ledger";
-import { ImportLedgerForm } from "./forms";
+import { planLedgerSkus, type PlanRow } from "@/lib/listing/ledger-skus";
+import { ApplySkusButton, ImportLedgerForm } from "./forms";
 
 export const metadata: Metadata = { title: "出品台帳 | ZERO-BIT" };
 
@@ -26,7 +27,9 @@ const yen = (n: number | null) => (n === null ? "—" : `${n.toLocaleString("ja-
 
 async function Ledger() {
   await requireManager("/listing");
-  const { lastImport, series, categories } = await getLedgerSummary();
+  const [{ lastImport, series, categories }, plan] = await Promise.all([getLedgerSummary(), planLedgerSkus()]);
+  const todo = plan.counts.create + plan.counts.link + plan.counts.update;
+  const shown = plan.rows.filter((r) => r.action !== "same").slice(0, 200);
   const partCount = categories.reduce((t, k) => t + k.parts.length, 0);
   return (
     <>
@@ -89,6 +92,46 @@ async function Ledger() {
         )}
       </Card>
 
+      <Card title="機種と構成表" aside={`作る ${plan.counts.create}・つなぐ ${plan.counts.link}・直す ${plan.counts.update}・そのまま ${plan.counts.same}・できない ${plan.counts.skip}`}>
+        <div className="flex flex-col gap-3 px-5 py-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <p className="max-w-3xl text-sm leading-6 text-stone-700">
+              出品する子の構成1つにつき、機種を1つ作ります。構成表は、バリエーション項目の値・固定の部品・ルールから全部の枠を作り、使ってよい型番は下の「出品用の部品」でひもづけた型番を入れます。
+              同じセラー SKU の出品がもう機種にあれば（出品レポートから作った機種など）、その機種につないで構成表をそろえます。組立中の個体がある機種の枠は変えられません。
+              台帳を取り込み直したり、型番をひもづけたりしたら、もう一度押してください。
+            </p>
+            <ApplySkusButton count={todo} />
+          </div>
+          {shown.length > 0 && (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[52rem] text-sm">
+                <thead className="text-left text-stone-600">
+                  <tr className="border-b border-stone-300">
+                    <th className="py-1.5 pr-3 font-medium">すること</th>
+                    <th className="py-1.5 pr-3 font-medium">SKU・機種</th>
+                    <th className="py-1.5 pr-3 font-medium">中身</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {shown.map((r) => (
+                    <tr key={r.childId} className="border-b border-stone-100 align-top last:border-0">
+                      <td className="whitespace-nowrap py-1.5 pr-3">{actionTag(r)}</td>
+                      <td className="py-1.5 pr-3">
+                        <span className="font-mono text-xs">{r.sku || "（SKU なし）"}</span>
+                        {r.code && r.code !== r.sku && <span className="block font-mono text-xs text-stone-500">機種 {r.code}</span>}
+                        <span className="block text-xs text-stone-500">{r.seriesName}</span>
+                      </td>
+                      <td className="py-1.5 pr-3 text-xs leading-5">{planDetail(r)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {plan.rows.filter((r) => r.action !== "same").length > shown.length && <p className="pt-2 text-xs text-stone-500">ほかにもあります（先頭の {shown.length} 件を出しています）。</p>}
+            </div>
+          )}
+        </div>
+      </Card>
+
       <Card title="出品用の部品（見込みの仕入単価）" aside={`${partCount}件`}>
         {partCount === 0 ? (
           <p className="px-5 py-4 text-sm text-stone-600">まだありません。</p>
@@ -106,8 +149,11 @@ async function Ledger() {
                       {k.parts.map((p) => (
                         <tr key={p.id} className={`border-b border-stone-100 last:border-0 ${p.active ? "" : "text-stone-400"}`}>
                           <td className="py-1 pr-2">
-                            {p.name}
+                            <Link href={`/listing/parts/${p.id}`} className="text-blue-800 hover:underline">
+                              {p.name}
+                            </Link>
                             {!p.active && <span className="ml-1 text-xs">（台帳にない）</span>}
+                            <span className={`ml-2 text-xs ${p.models === 0 ? "text-[#7a2e05]" : "text-stone-500"}`}>{p.models === 0 ? "型番なし" : `型番 ${p.models}`}</span>
                           </td>
                           <td className="py-1 pr-2 font-mono text-xs text-stone-500">{p.code}</td>
                           <td className={`py-1 text-right font-mono text-xs ${p.estCost === null ? "text-[#8a1c12]" : ""}`}>{p.estCost === null ? "単価なし" : yen(p.estCost)}</td>
@@ -120,6 +166,45 @@ async function Ledger() {
           </div>
         )}
       </Card>
+    </>
+  );
+}
+
+function actionTag(r: PlanRow) {
+  switch (r.action) {
+    case "create":
+      return <Tag tone="blue">機種を作る</Tag>;
+    case "link":
+      return <Tag tone="green">今ある機種につなぐ</Tag>;
+    case "update":
+      return <Tag tone="amber">構成表を直す</Tag>;
+    case "skip":
+      return <Tag>できない</Tag>;
+    default:
+      return <Tag>そのまま</Tag>;
+  }
+}
+
+function planDetail(r: PlanRow) {
+  if (r.action === "skip") return <span className="text-stone-600">{r.reason}</span>;
+  const parts: string[] = [];
+  if (r.action === "create") parts.push(`${r.name}（枠 ${r.slots.length}）`);
+  if (r.changes && !r.changes.same) {
+    const c = r.changes;
+    if (c.add.length) parts.push(`枠を足す：${c.add.map((x) => x.slot).join("・")}`);
+    if (c.remove.length) parts.push(`枠を外す：${c.remove.map((x) => x.slot).join("・")}`);
+    if (c.update.length) parts.push(`数を直す：${c.update.map((x) => `${x.slot}→${x.qty}`).join("・")}`);
+    if (c.options.length) parts.push(`型番を直す：${c.options.map((x) => x.slot).join("・")}`);
+  }
+  if (r.listing) parts.push(`出品をひもづける：${r.listing.fulfillment.toUpperCase()} ${r.listing.asin}`);
+  return (
+    <>
+      {parts.map((t) => (
+        <span key={t} className="block">
+          {t}
+        </span>
+      ))}
+      {r.emptySlots.length > 0 && <span className="block text-[#7a2e05]">型番がまだない枠：{r.emptySlots.join("・")}</span>}
     </>
   );
 }

@@ -34,7 +34,7 @@ describe("台帳のバックアップを読む", () => {
     // なくなった部品だけのルールは外す
     expect(s.rules).toEqual([{ key: "tr1", conds: [{ axis: "taG", parts: ["tg70"] }], type: "cost", slot: null, part: null, qty: null, label: "大型クーラー", amount: 2500 }]);
     const [k1, k2, k3] = s.children;
-    expect(k1).toMatchObject({ key: "tk1", sku: "DUMMY-K1", live: true, asin: "B0DUMMY001", skuAuto: false, price: 199800 });
+    expect(k1).toMatchObject({ key: "tk1", sku: "DMT-K1", live: true, asin: "B0DUMMY001", skuAuto: false, price: 199800 });
     expect(k1.sel).toContainEqual({ axisKey: "taR", partKey: "tr16", qty: 2 });
     expect(k1.sel).toHaveLength(5);
     expect(k2.price).toBe(249801);

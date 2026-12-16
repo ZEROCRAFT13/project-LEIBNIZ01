@@ -1,7 +1,7 @@
 "use client";
 
 import { startTransition, useActionState, useState } from "react";
-import { importLedgerAction } from "./actions";
+import { applyLedgerSkusAction, importLedgerAction, savePartModelsAction } from "./actions";
 
 /**
  * 台帳のバックアップを選んで取り込む。
@@ -60,5 +60,102 @@ export function ImportLedgerForm({ hasData }: { hasData: boolean }) {
         </div>
       )}
     </div>
+  );
+}
+
+/** 機種と構成表をそろえる（ボタンは件数が0でも同じ場所に置く。結果のメッセージを消さないため） */
+export function ApplySkusButton({ count }: { count: number }) {
+  const [s, act, pending] = useActionState(applyLedgerSkusAction, null);
+  return (
+    <div className="flex flex-col items-end gap-1.5">
+      <button
+        type="button"
+        disabled={pending || count === 0}
+        onClick={() => {
+          if (window.confirm(`${count} 件の機種を作る・つなぐ・構成表を直します。機種の構成表は組立の照合に使われます。よろしいですか？`)) startTransition(() => act());
+        }}
+        className="inline-flex min-h-9 items-center rounded-md border border-blue-800 bg-blue-800 px-3.5 text-sm font-medium text-white disabled:opacity-60"
+      >
+        {pending ? "そろえています…" : `機種と構成表をそろえる（${count}件）`}
+      </button>
+      {s && (
+        <div role={s.ok ? "status" : "alert"} className={`max-w-xl text-right text-sm ${s.ok ? "text-green-900" : "text-[#8a1c12]"}`}>
+          {s.message}
+          {s.failed && s.failed.length > 0 && <span className="block text-xs">{s.failed.slice(0, 5).join("／")}</span>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 出品用の部品にひもづける型番を選ぶ */
+export function PartModelsForm({
+  partId,
+  candidates,
+}: {
+  partId: number;
+  candidates: { id: number; maker: string; modelNo: string; name: string; linked: boolean; suggested: boolean }[];
+}) {
+  const [s, act, pending] = useActionState(savePartModelsAction, null);
+  const [picked, setPicked] = useState(() => new Set(candidates.filter((c) => c.linked).map((c) => c.id)));
+  const toggle = (id: number) =>
+    setPicked((cur) => {
+      const n = new Set(cur);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  const suggested = candidates.filter((c) => c.suggested && !picked.has(c.id));
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        const fd = new FormData();
+        fd.set("partId", String(partId));
+        for (const id of picked) fd.append("model", String(id));
+        startTransition(() => act(fd));
+      }}
+      className="flex flex-col gap-3"
+    >
+      {candidates.length === 0 ? (
+        <p className="text-sm text-stone-600">この種類の型番が部品マスタにありません。先に「設定 → 部品の型番」で登録してください。</p>
+      ) : (
+        <>
+          {suggested.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setPicked((cur) => new Set([...cur, ...suggested.map((c) => c.id)]))}
+              className="self-start rounded-md border border-[#cfcfc8] bg-white px-3 py-1.5 text-sm"
+            >
+              候補 {suggested.length} 件をまとめて選ぶ
+            </button>
+          )}
+          <ul className="flex max-h-[28rem] flex-col overflow-y-auto rounded-md border border-stone-200">
+            {candidates.map((c) => (
+              <li key={c.id} className="border-b border-stone-100 last:border-0">
+                <label className="flex cursor-pointer items-center gap-3 px-3 py-2 text-sm hover:bg-stone-50">
+                  <input type="checkbox" checked={picked.has(c.id)} onChange={() => toggle(c.id)} className="h-4 w-4" />
+                  <span className="min-w-0 flex-1">
+                    {c.maker} <span className="font-mono text-xs">{c.modelNo}</span>
+                    <span className="block text-xs text-stone-600">{c.name}</span>
+                  </span>
+                  {c.suggested && <span className="rounded bg-blue-100 px-2 py-0.5 text-xs text-blue-950">候補</span>}
+                </label>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <div className="flex items-center gap-3">
+        <button type="submit" disabled={pending} className="inline-flex min-h-9 items-center rounded-md border border-blue-800 bg-blue-800 px-3.5 text-sm font-medium text-white disabled:opacity-60">
+          {pending ? "保存しています…" : `${picked.size} 件をひもづける`}
+        </button>
+        {s && (
+          <span role={s.ok ? "status" : "alert"} className={`text-sm ${s.ok ? "text-green-900" : "text-[#8a1c12]"}`}>
+            {s.message}
+          </span>
+        )}
+      </div>
+    </form>
   );
 }
