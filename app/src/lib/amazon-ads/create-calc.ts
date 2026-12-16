@@ -150,3 +150,38 @@ export function createdTargets(body: unknown): { done: number[]; error: string |
   const msg = b.error?.[0]?.errors?.[0]?.message;
   return { done, error: (b.error?.length ?? 0) > 0 ? (typeof msg === "string" ? msg : "作れなかったキーワードがあります").slice(0, 200) : null };
 }
+
+// ---------- おすすめキーワード（SP、従来の API の v5） ----------
+
+export type KeywordRec = { keyword: string; bids: Partial<Record<MatchType, number>> };
+
+/** 機種の ASIN から、クリックの多い順に最大100件 */
+export function keywordRecRequest(asin: string) {
+  return { recommendationType: "KEYWORDS_FOR_ASINS", asins: [asin], maxRecommendations: 100, sortDimension: "CLICKS", locale: "ja_JP", bidsEnabled: true };
+}
+
+/** 返事を読む。おすすめの入札は一致の種類ごと（あれば中央値、なければ bid）。円の整数・2円以上に */
+export function parseKeywordRecs(body: unknown): KeywordRec[] {
+  const list = (body as { keywordTargetList?: unknown } | null)?.keywordTargetList;
+  const out: KeywordRec[] = [];
+  for (const x of Array.isArray(list) ? list : []) {
+    const o = (x ?? {}) as { keyword?: unknown; bidInfo?: unknown; matchType?: unknown; bid?: unknown };
+    const keyword = typeof o.keyword === "string" ? o.keyword.normalize("NFKC").replace(/\s+/g, " ").trim() : "";
+    if (!keyword || keyword.length > LIMITS.keywordMax) continue;
+    let rec = out.find((r) => r.keyword.toLowerCase() === keyword.toLowerCase());
+    if (!rec) {
+      if (out.length >= 100) continue;
+      rec = { keyword, bids: {} };
+      out.push(rec);
+    }
+    const infos = Array.isArray(o.bidInfo) ? o.bidInfo : [{ matchType: o.matchType, bid: o.bid }];
+    for (const b of infos) {
+      const i = (b ?? {}) as { matchType?: unknown; bid?: unknown; suggestedBid?: { rangeMedian?: unknown } };
+      const m = typeof i.matchType === "string" ? (i.matchType.toUpperCase() as MatchType) : null;
+      const v = typeof i.suggestedBid?.rangeMedian === "number" ? i.suggestedBid.rangeMedian : typeof i.bid === "number" ? i.bid : null;
+      if (m && (m === "EXACT" || m === "PHRASE" || m === "BROAD") && v !== null && Number.isFinite(v) && v > 0)
+        rec.bids[m] = Math.min(LIMITS.bidMax, Math.max(LIMITS.bidMin, Math.round(v)));
+    }
+  }
+  return out;
+}

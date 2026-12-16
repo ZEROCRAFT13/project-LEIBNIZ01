@@ -4,7 +4,8 @@ import { refresh } from "next/cache";
 import { requireAds } from "@/lib/auth/session";
 import { addAiNotes } from "@/lib/amazon-ads/ai-notes";
 import { approveProposal, generateProposals, rejectProposal, setTargetRatioPct } from "@/lib/amazon-ads/proposals";
-import { createFromDraft, discardDraft, saveDraft } from "@/lib/amazon-ads/create";
+import { createFromDraft, discardDraft, recommendKeywords, saveDraft } from "@/lib/amazon-ads/create";
+import type { KeywordRec } from "@/lib/amazon-ads/create-calc";
 import { parseDraftForm } from "@/lib/amazon-ads/create-calc";
 import { redirect } from "next/navigation";
 
@@ -87,4 +88,14 @@ export async function discardDraftAction(_prev: AdsActionState, formData: FormDa
   const r = await discardDraft(viewer.user.id, id);
   refresh();
   return r;
+}
+
+export type RecState = { ok: true; keywords: KeywordRec[] } | { ok: false; message: string } | null;
+
+/** おすすめキーワードを見る（読むだけ。何も作らない） */
+export async function recommendAction(_prev: RecState, formData: FormData): Promise<RecState> {
+  const viewer = await requireAds("/ads/new");
+  const listingId = Number(formData.get("listingId"));
+  if (!Number.isSafeInteger(listingId) || listingId <= 0) return { ok: false, message: "広告する機種（出品）を選んでください。" };
+  return recommendKeywords(viewer.user.id, listingId);
 }

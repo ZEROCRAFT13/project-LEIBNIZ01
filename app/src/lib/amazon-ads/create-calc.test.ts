@@ -81,3 +81,27 @@ describe("Ads API v1 に送る中身と返事", () => {
     expect(createdTargets({ success: [{ index: 0 }, { index: 2 }], error: [{ index: 1, errors: [{ message: "invalid keyword" }] }] })).toEqual({ done: [0, 2], error: "invalid keyword" });
   });
 });
+
+import { keywordRecRequest, parseKeywordRecs } from "@/lib/amazon-ads/create-calc";
+
+describe("おすすめキーワード", () => {
+  it("ASIN から、クリックの多い順に100件まで（日本語）", () => {
+    expect(keywordRecRequest("B0ZBDUMMY1")).toEqual({ recommendationType: "KEYWORDS_FOR_ASINS", asins: ["B0ZBDUMMY1"], maxRecommendations: 100, sortDimension: "CLICKS", locale: "ja_JP", bidsEnabled: true });
+  });
+  it("一致の種類ごとのおすすめ入札（中央値、なければ bid）を円の整数に。同じ語はまとめる", () => {
+    expect(
+      parseKeywordRecs({
+        keywordTargetList: [
+          { keyword: "ゲーミングｐｃ", bidInfo: [{ matchType: "EXACT", bid: 61.4, suggestedBid: { rangeMedian: 58.6 } }, { matchType: "BROAD", bid: 45 }] },
+          { keyword: "ゲーミングPC", matchType: "PHRASE", bid: 50 },
+          { keyword: "", bidInfo: [] },
+          { keyword: "rtx5070", bidInfo: [{ matchType: "EXACT", bid: 0.5 }, { matchType: "AUTO", bid: 30 }] },
+        ],
+      }),
+    ).toEqual([
+      { keyword: "ゲーミングpc", bids: { EXACT: 59, BROAD: 45, PHRASE: 50 } },
+      { keyword: "rtx5070", bids: { EXACT: 2 } },
+    ]);
+    expect(parseKeywordRecs(null)).toEqual([]);
+  });
+});
