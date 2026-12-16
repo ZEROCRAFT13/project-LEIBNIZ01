@@ -75,17 +75,30 @@ async function insertDraftListings(c: Client, draftId: number, ids: number[]): P
 const idsOf = (d: { listingId: number; listingIds?: number[] }) => (d.listingIds && d.listingIds.length > 0 ? d.listingIds : [d.listingId]);
 
 export async function saveDraft(userId: number, d: WithListings<DraftInput>): Promise<{ ok: true; id: number } | { ok: false; message: string }> {
-  const ids = idsOf(d);
+  const r = await saveSpDrafts(userId, [d]);
+  return r.ok ? { ok: true, id: r.ids[0] } : r;
+}
+
+/** SP の下書きをまとめて保存する（Claude が考えたものは、考えの説明と呼び出しの記録も残す）。全部保存するか、何もしない */
+export async function saveSpDrafts(
+  userId: number,
+  drafts: (WithListings<DraftInput> & { aiNote?: string | null; aiCallId?: number | null })[],
+): Promise<{ ok: true; ids: number[] } | { ok: false; message: string }> {
   return withActor({ kind: "user", userId }, async (c) => {
-    if (!(await listingsActive(c, ids))) return { ok: false as const, message: "見つからないか、使っていない出品があります。" };
-    const r = await c.query<{ id: number }>(
-      `INSERT INTO core.ad_campaign_drafts (ad_product, targeting, name, listing_id, daily_budget, default_bid, keywords, created_by)
-       VALUES ('sp', $1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-      [d.targeting, d.name, ids[0], d.dailyBudget, d.defaultBid, JSON.stringify(d.keywords), userId],
-    );
-    const id = Number(r.rows[0].id);
-    await insertDraftListings(c, id, ids);
-    return { ok: true as const, id };
+    const out: number[] = [];
+    for (const d of drafts) {
+      const ids = idsOf(d);
+      if (!(await listingsActive(c, ids))) return { ok: false as const, message: "見つからないか、使っていない出品があります。" };
+      const r = await c.query<{ id: number }>(
+        `INSERT INTO core.ad_campaign_drafts (ad_product, targeting, name, listing_id, daily_budget, default_bid, keywords, ai_note, ai_call_id, created_by)
+         VALUES ('sp', $1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+        [d.targeting, d.name, ids[0], d.dailyBudget, d.defaultBid, JSON.stringify(d.keywords), d.aiCallId ? (d.aiNote ?? "") || null : null, d.aiCallId ?? null, userId],
+      );
+      const id = Number(r.rows[0].id);
+      await insertDraftListings(c, id, ids);
+      out.push(id);
+    }
+    return { ok: true as const, ids: out };
   });
 }
 
@@ -145,6 +158,9 @@ export type DraftRow = {
   sdTargets: SdTarget[];
   targetsDone: string[];
   sbFormat: SbFormat | null;
+  /** Claude が考えた下書きなら、その考えの説明（ないこともある）と true */
+  aiNote: string | null;
+  byAi: boolean;
   brandName: string | null;
   headline: string | null;
   videoAssetId: string | null;
@@ -166,6 +182,7 @@ const DRAFT_SELECT = `SELECT d.id::int AS id, d.ad_product AS "adProduct", d.tar
         d.tactic, d.sd_targets AS "sdTargets", d.targets_done AS "targetsDone", d.status,
         d.sb_format AS "sbFormat", d.brand_name AS "brandName", d.headline, d.video_asset_id AS "videoAssetId",
         d.sb_asins AS "sbAsins", d.sb_cards AS "sbCards", d.landing_type AS "landingType",
+        d.ai_note AS "aiNote", (d.ai_call_id IS NOT NULL) AS "byAi",
         d.campaign_id AS "campaignId", d.error, d.created_at AS "createdAt", d.decided_at AS "decidedAt"
    FROM core.ad_campaign_drafts d JOIN core.amazon_listings l ON l.id = d.listing_id JOIN core.skus s ON s.id = l.sku_id`;
 

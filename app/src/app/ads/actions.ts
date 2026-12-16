@@ -8,6 +8,7 @@ import { createFromDraft, discardDraft, loadSbAssets, recommendKeywords, saveDra
 import type { KeywordRec, SbFormat } from "@/lib/amazon-ads/create-calc";
 import { parseDraftForm, parseListingIds, parseSbForm, parseSdForm } from "@/lib/amazon-ads/create-calc";
 import { redirect } from "next/navigation";
+import { planWithClaude } from "@/lib/amazon-ads/plan";
 
 // 広告の変更案の操作。代表だけ（ルール4：広告の変更は人の承認を通す）。
 // 「承認して反映」を押したときだけ広告 API で変える。
@@ -160,4 +161,16 @@ export type SbAssetsState = ({ ok: true } & SbAssets) | { ok: false; message: st
 export async function sbAssetsAction(): Promise<SbAssetsState> {
   const viewer = await requireAds("/ads/new");
   return loadSbAssets(viewer.user.id);
+}
+
+export type PlanState = { ok: false; message: string } | null;
+
+/** Claude に新しい広告（SP のオート・マニュアル）の設定を考えてもらい、下書きを2つ作る（まだ Amazon には作らない） */
+export async function planAction(_prev: PlanState, formData: FormData): Promise<PlanState> {
+  const viewer = await requireAds("/ads/new");
+  const ids = parseListingIds(formData.getAll("listingId"));
+  if (!ids) return { ok: false, message: "広告する出品を選んでください。" };
+  const r = await planWithClaude(viewer.user.id, ids);
+  if (!r.ok) return r;
+  redirect("/ads#drafts");
 }

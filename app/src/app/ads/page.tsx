@@ -131,7 +131,16 @@ async function Ads() {
                         : `SP ${d.targeting === "auto" ? "オート" : "マニュアル"}`}
                   </span>
                   <span className="font-medium">{d.name}</span>
+                  {d.byAi && <Tag tone="blue">Claude の案</Tag>}
                 </div>
+                {d.byAi && (
+                  <div className="flex flex-col gap-1 rounded-md bg-[#f3f6fd] px-3 py-2 text-sm leading-6 text-stone-800">
+                    {d.aiNote && <p>Claude の考え：{d.aiNote}</p>}
+                    <p className="text-xs text-stone-600">
+                      名前・キーワード・一致の種類は Claude の案です。入札と1日の予算は、Amazon のおすすめ入札と目標の ACOS からプログラムで計算しました。合わなければ破棄して、自分で作り直せます。
+                    </p>
+                  </div>
+                )}
                 <div className="text-sm text-stone-700">
                   {d.listings.length > 1 ? (
                     <>

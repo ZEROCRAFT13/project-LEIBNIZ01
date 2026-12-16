@@ -71,6 +71,14 @@ async function breakevens(today: string): Promise<{ bySku: Map<number, number | 
   return { bySku, overall: breakevenAcosPct(gross, revenue) };
 }
 
+/** 機種（core.skus）の目標の ACOS：損益分岐のいちばん低いもの（分からなければ全体）× 目標の割合。新しい広告の設定にも使う */
+export async function targetAcosForSkus(skuIds: number[], now: Date = new Date()): Promise<{ targetPct: number | null; breakevenPct: number | null }> {
+  const [ratio, be] = await Promise.all([getTargetRatioPct(), breakevens(todayJst(now))]);
+  const known = skuIds.map((id) => be.bySku.get(id)).filter((x): x is number => typeof x === "number");
+  const breakevenPct = known.length > 0 ? Math.min(...known) : be.overall;
+  return { targetPct: targetAcosPct(breakevenPct, ratio), breakevenPct };
+}
+
 type Candidate = {
   kind: ProposalKind;
   adProduct: AdProduct;
