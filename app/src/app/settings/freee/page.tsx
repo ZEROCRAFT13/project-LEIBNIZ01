@@ -7,8 +7,9 @@ import { requireFinance } from "@/lib/auth/session";
 import { ymdHm } from "@/lib/format";
 import { freeeConfigFromEnv, freeeRedirectUri } from "@/lib/freee/client";
 import { getFreeeConnection } from "@/lib/freee/connection";
+import { brandName } from "@/lib/brand";
 
-export const metadata: Metadata = { title: "freee との接続 | ZERO-BIT" };
+export const metadata: Metadata = { title: "freee との接続" };
 
 const ERRORS: Record<string, string> = {
   not_configured: "freee の鍵（クライアント ID・シークレット）がこの環境に設定されていません。",
@@ -78,7 +79,7 @@ async function Connection({ searchParams }: { searchParams: PageProps<"/settings
           </dl>
         ) : (
           <p className="text-sm text-stone-600">
-            まだ freee につないでいません。つなぐと、ZERO-BIT が freee の勘定科目・口座の明細を読み、確かめた取引を登録できるようになります。
+            まだ freee につないでいません。つなぐと、{brandName()} が freee の勘定科目・口座の明細を読み、確かめた取引を登録できるようになります。
           </p>
         )}
 

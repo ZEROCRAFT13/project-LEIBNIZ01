@@ -18,7 +18,7 @@ import { getFbaShipment, listReadyForFba } from "@/lib/fba";
 import { ymdHm } from "@/lib/format";
 import { label, unitStatusLabel } from "@/lib/labels";
 
-export const metadata: Metadata = { title: "FBA 納品 | ZERO-BIT" };
+export const metadata: Metadata = { title: "FBA 納品" };
 
 export default function FbaShipmentPage({ params }: PageProps<"/fba/[id]">) {
   return (

@@ -9,7 +9,7 @@ import { todayJst, yen, ymd } from "@/lib/format";
 import { businessMonth } from "@/lib/sales-summary-calc";
 import { summaryMonths } from "@/lib/sales-summary";
 
-export const metadata: Metadata = { title: "経費 | ZERO-BIT" };
+export const metadata: Metadata = { title: "経費" };
 
 export default function ExpensesPage({ searchParams }: PageProps<"/finance/expenses">) {
   return (

@@ -8,7 +8,7 @@ import { todayJst, yen, ymd } from "@/lib/format";
 import { agentBalances, listAgents, listImports, listPrepayments } from "@/lib/imports";
 import { label, purchaseStatusLabel } from "@/lib/labels";
 
-export const metadata: Metadata = { title: "輸入 | ZERO-BIT" };
+export const metadata: Metadata = { title: "輸入" };
 
 export default function ImportsPage() {
   return (

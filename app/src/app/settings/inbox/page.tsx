@@ -5,8 +5,9 @@ import { Card, Loading } from "@/components/ui";
 import { requireInbox } from "@/lib/auth/session";
 import { getSignatures } from "@/lib/inbox-settings";
 import { SignatureForm } from "./form";
+import { brandName } from "@/lib/brand";
 
-export const metadata: Metadata = { title: "受信箱の設定 | ZERO-BIT" };
+export const metadata: Metadata = { title: "受信箱の設定" };
 
 // 受信箱の設定（仕様書 F2）：返信の署名。送るときに本文の最後に付ける（もう付いていれば付けない）。
 
@@ -33,7 +34,7 @@ async function InboxSettings() {
         <p className="text-sm leading-7 text-stone-700">
           「承認して送る」を押したときに、本文の最後に付けます。本文の最後にもう同じ署名があれば、二重には付けません。空にすると付けません。
         </p>
-        <SignatureForm gmail={s.gmail} amazon={s.amazon} />
+        <SignatureForm gmail={s.gmail} amazon={s.amazon} brand={brandName()} />
       </div>
     </Card>
   );

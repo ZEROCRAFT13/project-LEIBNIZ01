@@ -8,7 +8,7 @@ import { freeeConfigFromEnv } from "@/lib/freee/client";
 import { AMAZON_KEYS, listAmazonDeals, listRegisteredAmazonDeals, loadSettingOptions, type AmazonDealRow } from "@/lib/freee/purchase-deals";
 import { yen, ymd, ymdHm } from "@/lib/format";
 
-export const metadata: Metadata = { title: "freee への記帳（Amazon の入金） | ZERO-BIT" };
+export const metadata: Metadata = { title: "freee への記帳（Amazon の入金）" };
 
 export default function AmazonDealsPage() {
   return (

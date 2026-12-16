@@ -4,6 +4,7 @@ import { refresh } from "next/cache";
 import { requireFinance } from "@/lib/auth/session";
 import { freeeConfigFromEnv } from "@/lib/freee/client";
 import { checkFreeeConnection, disconnectFreee } from "@/lib/freee/connection";
+import { brandName } from "@/lib/brand";
 
 // freee との接続の操作。最初に requireFinance で「代表・管理がログインしているか」を確かめる。
 
@@ -28,7 +29,7 @@ export async function disconnectFreeeAction(): Promise<FreeeState> {
   return {
     ok: true,
     message: done
-      ? "解除しました。freee の「連携中のアプリ」からも ZERO-BIT を外してください。"
+      ? `解除しました。freee の「連携中のアプリ」からも ${brandName()} のアプリを外してください。`
       : "つないでいませんでした。",
     at: Date.now(),
   };

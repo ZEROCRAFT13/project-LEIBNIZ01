@@ -10,7 +10,7 @@ import { getDocument, recentPurchaseOptions } from "@/lib/documents";
 import { ymdHm } from "@/lib/format";
 import { documentKindLabel, documentSourceLabel, label } from "@/lib/labels";
 
-export const metadata: Metadata = { title: "書類 | ZERO-BIT" };
+export const metadata: Metadata = { title: "書類" };
 
 export default function DocumentPage({ params }: PageProps<"/documents/[id]">) {
   return (

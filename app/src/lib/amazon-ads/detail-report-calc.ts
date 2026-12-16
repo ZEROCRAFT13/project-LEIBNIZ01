@@ -4,6 +4,7 @@
 //   ・SD には検索語句のレポートがない
 //   ・ターゲットの ID は、SP・SB は keywordId（キーワードも商品ターゲットも）、SD は targetingId
 import type { AdProduct } from "@/lib/amazon-ads/calc";
+import { brandAscii } from "@/lib/brand";
 
 export type DetailKind = "targeting" | "search_terms";
 export const DETAIL_KINDS: { product: AdProduct; kind: DetailKind }[] = [
@@ -55,7 +56,7 @@ function def(product: AdProduct, kind: DetailKind): Def {
 export function detailReportRequest(product: AdProduct, kind: DetailKind, startDate: string, endDate: string) {
   const d = def(product, kind);
   return {
-    name: `ZERO-BIT ${product.toUpperCase()} ${kind} ${startDate}..${endDate}`,
+    name: `${brandAscii()} ${product.toUpperCase()} ${kind} ${startDate}..${endDate}`,
     startDate,
     endDate,
     configuration: {

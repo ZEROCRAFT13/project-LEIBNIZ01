@@ -1,5 +1,6 @@
 import "server-only";
 import { JP_MARKETPLACE_ID, type ApiOrder } from "@/lib/amazon/orders-map";
+import { brandAscii } from "@/lib/brand";
 
 // SP-API への接続（Login with Amazon でアクセストークンを取り、日本＝極東の窓口に問い合わせる）。
 // キーは環境変数（ローカルは app/.env.local、本番は Secret Manager）から読む。コードやログには書かない（ルール9）。
@@ -8,7 +9,7 @@ import { JP_MARKETPLACE_ID, type ApiOrder } from "@/lib/amazon/orders-map";
 
 const LWA_TOKEN_URL = "https://api.amazon.com/auth/o2/token";
 const FE_ENDPOINT = "https://sellingpartnerapi-fe.amazon.com";
-const USER_AGENT = "ZERO-BIT/0.1 (Language=TypeScript)";
+const USER_AGENT = `${brandAscii()}/0.1 (Language=TypeScript)`;
 
 export class SpApiError extends Error {
   constructor(

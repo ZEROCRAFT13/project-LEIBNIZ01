@@ -20,7 +20,7 @@ import {
 } from "@/lib/labels";
 import { getUnitTrace, type TracePart, type UnitTrace } from "@/lib/trace";
 
-export const metadata: Metadata = { title: "個体トレース | ZERO-BIT" };
+export const metadata: Metadata = { title: "個体トレース" };
 
 export default function UnitTracePage({ params }: PageProps<"/trace/[mgmtNo]">) {
   return (

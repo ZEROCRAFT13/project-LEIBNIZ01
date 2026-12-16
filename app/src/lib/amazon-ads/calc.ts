@@ -2,6 +2,8 @@
 //   ・極東（日本）の窓口だけを使う。読むのは SP・SB・SD のキャンペーンの実績（日ごと）
 //   ・金額は円の整数にする（API の小数は四捨五入）。ACOS・ROAS はプログラムで計算する（ルール5）
 
+import { brandAscii } from "@/lib/brand";
+
 export const ADS_API = "https://advertising-api-fe.amazon.com";
 export const ADS_AUTHORIZE_URL = "https://apac.account.amazon.com/ap/oa";
 export const ADS_TOKEN_URL = "https://api.amazon.co.jp/auth/o2/token";
@@ -89,7 +91,7 @@ export const REPORT_COLUMNS = reportColumns("sp");
 export function campaignReportRequest(startDate: string, endDate: string, product: AdProduct = "sp") {
   const d = REPORT_DEF[product];
   return {
-    name: `ZERO-BIT ${product.toUpperCase()} campaigns ${startDate}..${endDate}`,
+    name: `${brandAscii()} ${product.toUpperCase()} campaigns ${startDate}..${endDate}`,
     startDate,
     endDate,
     configuration: {

@@ -7,7 +7,7 @@ import { requireManager } from "@/lib/auth/session";
 import { getSeriesTexts } from "@/lib/listing/texts";
 import { AlignSkusButton, FeatForm, TemplatesForm } from "../../../text-forms";
 
-export const metadata: Metadata = { title: "タイトル・SKU・説明文 | 出品台帳 | ZERO-BIT" };
+export const metadata: Metadata = { title: "タイトル・SKU・説明文 | 出品台帳" };
 
 export default function TextsPage({ params }: PageProps<"/listing/series/[id]/texts">) {
   return (

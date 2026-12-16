@@ -7,7 +7,7 @@ import { getLedgerSummary } from "@/lib/listing/ledger";
 import { planLedgerSkus, type PlanRow } from "@/lib/listing/ledger-skus";
 import { ApplySkusButton, ImportLedgerForm } from "./forms";
 
-export const metadata: Metadata = { title: "出品台帳 | ZERO-BIT" };
+export const metadata: Metadata = { title: "出品台帳" };
 
 // 出品台帳（仕様書 F15）。いまは台帳のバックアップの取り込みと、中身の確認まで。
 // 売価・タイトル・説明文・画像・在庫ファイルの書き出しは、このあと順に足す。

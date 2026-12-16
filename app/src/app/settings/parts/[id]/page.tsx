@@ -9,7 +9,7 @@ import { requirePurchaser } from "@/lib/auth/session";
 import { getPartModel } from "@/lib/masters";
 import { slotsForPartModel } from "@/lib/skus";
 
-export const metadata: Metadata = { title: "部品の型番 | ZERO-BIT" };
+export const metadata: Metadata = { title: "部品の型番" };
 
 export default function PartPage({ params, searchParams }: PageProps<"/settings/parts/[id]">) {
   return (

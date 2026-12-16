@@ -7,7 +7,7 @@ import { getPricingSettings } from "@/lib/listing/pricing";
 import { suggestPrice } from "@/lib/listing/pricing-calc";
 import { SettingsForm } from "../price-forms";
 
-export const metadata: Metadata = { title: "売価の設定 | 出品台帳 | ZERO-BIT" };
+export const metadata: Metadata = { title: "売価の設定 | 出品台帳" };
 
 export default function ListingSettingsPage() {
   return (

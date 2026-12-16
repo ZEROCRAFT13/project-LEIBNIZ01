@@ -8,7 +8,7 @@ import { requireUser } from "@/lib/auth/session";
 import { label, unitStatusLabel } from "@/lib/labels";
 import { searchUnits, type SearchHit } from "@/lib/trace";
 
-export const metadata: Metadata = { title: "個体トレース | ZERO-BIT" };
+export const metadata: Metadata = { title: "個体トレース" };
 
 const matchedByLabel: Record<SearchHit["matchedBy"], string> = {
   mgmt_no: "管理番号",

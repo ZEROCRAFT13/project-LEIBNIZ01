@@ -6,7 +6,7 @@ import { Card, Loading } from "@/components/ui";
 import { requireManager } from "@/lib/auth/session";
 import { listSkusWithSummary } from "@/lib/skus";
 
-export const metadata: Metadata = { title: "機種を作る | ZERO-BIT" };
+export const metadata: Metadata = { title: "機種を作る" };
 
 export default function NewSkuPage() {
   return (

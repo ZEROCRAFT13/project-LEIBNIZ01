@@ -9,7 +9,7 @@ import { inboxDir, listDocuments, type DocumentRow } from "@/lib/documents";
 import { yen, ymd, ymdHm } from "@/lib/format";
 import { documentKindLabel, documentSourceLabel, label } from "@/lib/labels";
 
-export const metadata: Metadata = { title: "書類 | ZERO-BIT" };
+export const metadata: Metadata = { title: "書類" };
 
 export default function DocumentsPage({ searchParams }: PageProps<"/documents">) {
   return (

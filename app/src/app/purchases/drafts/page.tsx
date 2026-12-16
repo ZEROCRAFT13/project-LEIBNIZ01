@@ -8,7 +8,7 @@ import { yen, ymd, ymdHm } from "@/lib/format";
 import { SUPPORTED_SHOPS } from "@/lib/order-mail";
 import { listOpenDrafts } from "@/lib/purchase-drafts";
 
-export const metadata: Metadata = { title: "仕入れの下書き | ZERO-BIT" };
+export const metadata: Metadata = { title: "仕入れの下書き" };
 
 export default function DraftsPage() {
   return (

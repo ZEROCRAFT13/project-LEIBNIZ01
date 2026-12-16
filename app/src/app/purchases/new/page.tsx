@@ -7,7 +7,7 @@ import { requirePurchaser } from "@/lib/auth/session";
 import { todayJst } from "@/lib/format";
 import { listPartModels, listSuppliers } from "@/lib/purchasing";
 
-export const metadata: Metadata = { title: "仕入れを登録 | ZERO-BIT" };
+export const metadata: Metadata = { title: "仕入れを登録" };
 
 export default function NewPurchasePage() {
   return (

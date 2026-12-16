@@ -8,7 +8,7 @@ import { requireManager } from "@/lib/auth/session";
 import { listPartModels } from "@/lib/purchasing";
 import { getSkuDetail } from "@/lib/skus";
 
-export const metadata: Metadata = { title: "機種の構成表 | ZERO-BIT" };
+export const metadata: Metadata = { title: "機種の構成表" };
 
 export default function SkuPage({ params, searchParams }: PageProps<"/settings/skus/[id]">) {
   return (

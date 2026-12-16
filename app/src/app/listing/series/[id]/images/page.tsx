@@ -4,12 +4,13 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { Card, Loading } from "@/components/ui";
 import { requireManager } from "@/lib/auth/session";
+import { brandHasDefaultLogo } from "@/lib/brand";
 import { SLOTS } from "@/lib/listing/imagegen-calc";
 import { getSeriesImages } from "@/lib/listing/images";
 import { GenDefaultsButton, ImageMaker, ManualUpload } from "../../../images/maker";
 import { SeriesGenForm } from "../../../images/text-forms";
 
-export const metadata: Metadata = { title: "商品画像 | 出品台帳 | ZERO-BIT" };
+export const metadata: Metadata = { title: "商品画像 | 出品台帳" };
 
 export default function SeriesImagesPage({ params }: PageProps<"/listing/series/[id]/images">) {
   return (
@@ -64,7 +65,7 @@ async function Images({ params }: { params: PageProps<"/listing/series/[id]/imag
                   <p className="mt-1 text-xs text-stone-600">写真は「素材」に上げてから、出品用の部品の画面で選んでください。</p>
                 </div>
               )}
-              <ImageMaker items={s.items} />
+              <ImageMaker items={s.items} defaultLogo={brandHasDefaultLogo()} />
             </>
           )}
         </div>

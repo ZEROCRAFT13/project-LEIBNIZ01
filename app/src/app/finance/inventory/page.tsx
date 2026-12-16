@@ -8,7 +8,7 @@ import { todayJst, yen, ymdHm } from "@/lib/format";
 import { getValuation, listCloses } from "@/lib/inventory";
 import { INVENTORY_CATEGORIES, inventoryCategoryLabel, previousMonth } from "@/lib/inventory-calc";
 
-export const metadata: Metadata = { title: "在庫の評価 | ZERO-BIT" };
+export const metadata: Metadata = { title: "在庫の評価" };
 
 export default function InventoryPage() {
   return (

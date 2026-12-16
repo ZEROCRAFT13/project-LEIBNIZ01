@@ -8,7 +8,7 @@ import { freeeConfigFromEnv } from "@/lib/freee/client";
 import { listPurchaseDeals, listRegisteredDeals, loadSettingOptions, type DealRow } from "@/lib/freee/purchase-deals";
 import { todayJst, yen, ymd, ymdHm } from "@/lib/format";
 
-export const metadata: Metadata = { title: "freee への記帳 | ZERO-BIT" };
+export const metadata: Metadata = { title: "freee への記帳" };
 
 export default function FreeeDealsPage() {
   return (

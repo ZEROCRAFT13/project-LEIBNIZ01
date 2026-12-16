@@ -21,7 +21,7 @@ import { getPurchase, type PurchaseLineView } from "@/lib/purchasing";
 import { listExpenseCategories } from "@/lib/expenses";
 import { lineInternalMarks, listInternalAssets, type LineInternalMark } from "@/lib/internal-parts";
 
-export const metadata: Metadata = { title: "入荷 | ZERO-BIT" };
+export const metadata: Metadata = { title: "入荷" };
 
 export default function PurchasePage({ params, searchParams }: PageProps<"/purchases/[id]">) {
   return (

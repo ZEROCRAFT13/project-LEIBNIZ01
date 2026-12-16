@@ -9,7 +9,7 @@ import { requirePurchaser } from "@/lib/auth/session";
 import { getSupplier } from "@/lib/masters";
 import { listStatementNames } from "@/lib/statement-matching";
 
-export const metadata: Metadata = { title: "仕入先 | ZERO-BIT" };
+export const metadata: Metadata = { title: "仕入先" };
 
 export default function SupplierPage({ params, searchParams }: PageProps<"/settings/suppliers/[id]">) {
   return (

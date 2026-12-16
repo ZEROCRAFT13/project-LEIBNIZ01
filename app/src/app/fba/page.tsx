@@ -13,7 +13,7 @@ import { listFbaShipments, listReadyForFba } from "@/lib/fba";
 import { ymd, ymdHm } from "@/lib/format";
 import { createShipmentAction } from "./actions";
 
-export const metadata: Metadata = { title: "FBA | ZERO-BIT" };
+export const metadata: Metadata = { title: "FBA" };
 
 export default function FbaPage() {
   return (

@@ -6,7 +6,7 @@ import { requireManager } from "@/lib/auth/session";
 import { getVariance, getVarianceTrend } from "@/lib/listing/variance";
 import { previousMonth } from "@/lib/listing/variance-calc";
 
-export const metadata: Metadata = { title: "見込みと実績の差 | 出品台帳 | ZERO-BIT" };
+export const metadata: Metadata = { title: "見込みと実績の差 | 出品台帳" };
 
 // 見込みと実績の差（仕様書 F15 ⑥）。見込みは意図して高めに置いているので、差は警告にせず推移として見る
 

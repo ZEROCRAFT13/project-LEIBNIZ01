@@ -8,7 +8,7 @@ import { getTemplate, listExports, planExport, PRESET_LIST, type Preset } from "
 import { colName } from "@/lib/listing/xlsx-core";
 import { ConfirmPriceButton, RuleRow, RunExport, TemplateUpload, UndoButton } from "./forms";
 
-export const metadata: Metadata = { title: "在庫ファイルの書き出し | 出品台帳 | ZERO-BIT" };
+export const metadata: Metadata = { title: "在庫ファイルの書き出し | 出品台帳" };
 
 // 在庫ファイル（Amazon のテンプレートの Excel）を書き出す。人がセラーセントラルでアップロードする（SP-API では送らない）
 

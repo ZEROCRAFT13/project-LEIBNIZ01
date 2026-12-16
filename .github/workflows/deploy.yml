@@ -88,9 +88,13 @@ jobs:
       - uses: google-github-actions/setup-gcloud@v2
 
       - name: コンテナを作って置く
+        env:
+          # ブランドの表示（別の会社のブランドの環境だけ入れる。空なら ZERO-BIT・同梱のロゴ。docs/deploy.md）
+          ZB_BRAND_NAME: ${{ vars.ZB_BRAND_NAME }}
+          ZB_BRAND_LOGO: ${{ vars.ZB_BRAND_LOGO }}
         run: |
           gcloud auth configure-docker asia-northeast1-docker.pkg.dev --quiet
-          docker build --build-arg ZB_VERSION="${GITHUB_SHA::7}" -t "$IMAGE" .
+          docker build --build-arg ZB_VERSION="${GITHUB_SHA::7}" --build-arg ZB_BRAND_NAME="$ZB_BRAND_NAME" --build-arg ZB_BRAND_LOGO="$ZB_BRAND_LOGO" -t "$IMAGE" .
           docker push "$IMAGE"
           if [ "$BACKUP_ON" = true ]; then
             docker build --build-arg ZB_VERSION="${GITHUB_SHA::7}" --target backup -t "$BACKUP_IMAGE" .

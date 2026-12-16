@@ -5,7 +5,7 @@ import { Card, Loading, Tag } from "@/components/ui";
 import { requirePurchaser } from "@/lib/auth/session";
 import { listAllSuppliers } from "@/lib/masters";
 
-export const metadata: Metadata = { title: "仕入先 | ZERO-BIT" };
+export const metadata: Metadata = { title: "仕入先" };
 
 const kindLabel: Record<string, string> = { shop: "ショップ", distributor: "代理店", import_agent: "輸入代行", partner: "他社（取引先）", other: "その他" };
 

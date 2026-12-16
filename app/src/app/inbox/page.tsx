@@ -22,7 +22,7 @@ import { getSignatures, type Signatures } from "@/lib/inbox-settings";
 import { setStatusAction } from "./actions";
 import { ReplyBox } from "./reply";
 
-export const metadata: Metadata = { title: "受信箱 | ZERO-BIT" };
+export const metadata: Metadata = { title: "受信箱" };
 
 // 受信箱（仕様書 F2）。LINE・Amazon の購入者メッセージ・Gmail（問い合わせ用のアドレス）をまとめて見る。
 // 件名・相手・本文は個人情報の窓口から読む。返信は「承認して送る」を押したときだけ Gmail で送る（ルール4）。

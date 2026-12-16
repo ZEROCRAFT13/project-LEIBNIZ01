@@ -11,7 +11,7 @@ import { getInspection, getInspectionSettings, type InspectionRecord } from "@/l
 import { REQUIRED_PHOTO, STAGES, photoKindLabel, stageLabel } from "@/lib/inspection-calc";
 import { label, unitStatusLabel } from "@/lib/labels";
 
-export const metadata: Metadata = { title: "検品 | ZERO-BIT" };
+export const metadata: Metadata = { title: "検品" };
 
 export default function InspectionUnitPage({ params }: PageProps<"/inspection/[mgmtNo]">) {
   return (

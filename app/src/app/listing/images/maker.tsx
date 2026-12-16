@@ -13,15 +13,16 @@ type Item = { kind: string; slot: string; name: string; who: string; data: Recor
 const fileUrl = (ref: unknown) => (!ref || String(ref).startsWith("builtin:") ? "" : `/listing/files/${encodeURIComponent(String(ref))}`);
 const logoUrl = (ref: unknown, dflt: string) => (ref === "none" ? "" : !ref ? dflt : fileUrl(ref));
 
-async function draw(item: Item): Promise<{ blob: Blob; over: string[] }> {
+// defaultLogo ＝ 同梱のロゴ（Zero-Craft）を既定にするか（ブランドの設定 ZB_BRAND_LOGO）
+async function draw(item: Item, defaultLogo: boolean): Promise<{ blob: Blob; over: string[] }> {
   const d: Record<string, unknown> = { ...item.data };
   if (item.kind === "main" || item.kind === "hero") d.product = fileUrl(d.product);
   if (item.kind === "hero" && d.cut && d.product) d.product = await cutUrl(String(d.product));
   if (item.kind === "cpu" || item.kind === "gpu") {
     d.photo = fileUrl(d.photo);
-    d.logoDark = logoUrl(d.logoDark, "/listing-assets/logo-ondark.png");
+    d.logoDark = logoUrl(d.logoDark, defaultLogo ? "/listing-assets/logo-ondark.png" : "");
   }
-  if (item.kind === "hero") d.logo = logoUrl(d.logo, "/listing-assets/logo-onlight.png");
+  if (item.kind === "hero") d.logo = logoUrl(d.logo, defaultLogo ? "/listing-assets/logo-onlight.png" : "");
   const r = await IMG.render(item.kind, d);
   try {
     return { blob: await IMG.toBlob(r.canvas, "image/jpeg", 0.93), over: r.over };
@@ -30,7 +31,7 @@ async function draw(item: Item): Promise<{ blob: Blob; over: string[] }> {
   }
 }
 
-export function ImageMaker({ items }: { items: Item[] }) {
+export function ImageMaker({ items, defaultLogo }: { items: Item[]; defaultLogo: boolean }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<Record<string, { url: string; over: string[] }>>({});
@@ -44,7 +45,7 @@ export function ImageMaker({ items }: { items: Item[] }) {
       n += 1;
       setProgress(`${n} / ${list.length}：${it.label}（${it.who}）`);
       try {
-        const { blob, over } = await draw(it);
+        const { blob, over } = await draw(it, defaultLogo);
         const fd = new FormData();
         fd.set("name", it.name);
         fd.set("kind", it.kind);
@@ -215,11 +216,13 @@ export function MaterialSelect({
   id,
   current,
   options,
+  defaultLogo = true,
 }: {
   mode: { type: "part" } | { type: "logo"; which: "light" | "dark" };
   id?: number;
   current: string;
   options: { name: string; label: string }[];
+  defaultLogo?: boolean;
 }) {
   const [s, act, pending] = useActionState(mode.type === "part" ? setPartPhotoAction : setLogoAction, null);
   const [v, setV] = useState(current);
@@ -247,8 +250,8 @@ export function MaterialSelect({
         }}
         className="max-w-80 rounded-md border border-[#cfcfc8] bg-white px-2 py-1.5 text-sm"
       >
-        <option value="">{mode.type === "part" ? "（写真なし）" : "既定のロゴ（Zero-Craft）"}</option>
-        {mode.type === "logo" && <option value="none">ロゴを入れない</option>}
+        <option value="">{mode.type === "part" ? "（写真なし）" : defaultLogo ? "既定のロゴ（Zero-Craft）" : "ロゴを入れない（既定）"}</option>
+        {mode.type === "logo" && (defaultLogo || v === "none") && <option value="none">ロゴを入れない</option>}
         {v && v !== "none" && !options.some((o) => o.name === v) && <option value={v}>（台帳の写真：選び直してください）</option>}
         {options.map((o) => (
           <option key={o.name} value={o.name}>

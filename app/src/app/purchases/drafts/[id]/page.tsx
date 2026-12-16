@@ -10,7 +10,7 @@ import { getDraft } from "@/lib/purchase-drafts";
 import { listPartModels, listSuppliers } from "@/lib/purchasing";
 import { discardDraftAction } from "../actions";
 
-export const metadata: Metadata = { title: "仕入れの下書き | ZERO-BIT" };
+export const metadata: Metadata = { title: "仕入れの下書き" };
 
 export default function DraftPage({ params }: PageProps<"/purchases/drafts/[id]">) {
   return (

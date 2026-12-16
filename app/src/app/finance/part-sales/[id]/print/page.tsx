@@ -12,7 +12,7 @@ import { getPartSaleDocument } from "@/lib/part-sales";
 // 部品の販売の納品書・請求書（A4 縦）。ブラウザの印刷で紙に刷るか、「PDF に保存」で PDF にする。
 // 金額は確定したときに DB に入った値をそのまま使う（ここでは計算しない。明細のまとめの合計は小計と同じになる）。
 
-export const metadata: Metadata = { title: "納品書・請求書 | ZERO-BIT" };
+export const metadata: Metadata = { title: "納品書・請求書" };
 
 const pageCss = `
 @page { size: A4 portrait; margin: 14mm 14mm; }

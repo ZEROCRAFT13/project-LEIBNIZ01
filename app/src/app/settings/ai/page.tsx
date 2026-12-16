@@ -7,6 +7,7 @@ import { GPU_SHARE_OK, modelMatches } from "@/lib/ai/gateway-calc";
 import { getLocalModel, listRecentJobs, listWorkers, localHealth } from "@/lib/ai/gateway";
 import { requireManager } from "@/lib/auth/session";
 import { ymdHm } from "@/lib/format";
+import { brandName } from "@/lib/brand";
 
 const FIELD_LABEL: Record<string, string> = { kind: "種類", issued_on: "日付", counterparty: "取引先", amount: "金額", invoice_reg_no: "登録番号" };
 
@@ -29,7 +30,7 @@ function orderMailLabel(result: Record<string, unknown>): string {
   return `下書き #${String(result.draftId)} を作った（${String(result.lines)}行${Number(result.dropped) > 0 ? `・${String(result.dropped)}行は入れなかった` : ""}）`;
 }
 
-export const metadata: Metadata = { title: "ローカルLLM | ZERO-BIT" };
+export const metadata: Metadata = { title: "ローカルLLM" };
 
 export default function AiSettingsPage() {
   return (
@@ -58,7 +59,7 @@ async function Settings() {
   return (
     <>
       <p className="text-sm text-stone-700">
-        個人情報を含む AI の仕事は、事務所の GPU サーバー（worker）が ZERO-BIT に取りに来て、サーバーの中の Ollama で動かします。サーバーに外から入る口は作りません。
+        個人情報を含む AI の仕事は、事務所の GPU サーバー（worker）が {brandName()} に取りに来て、サーバーの中の Ollama で動かします。サーバーに外から入る口は作りません。
         呼び出しはすべて、モデルとその ID・プロンプトの版と一緒に記録します。
       </p>
 
