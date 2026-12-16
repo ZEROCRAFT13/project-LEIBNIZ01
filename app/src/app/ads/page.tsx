@@ -12,7 +12,7 @@ import { requireAds } from "@/lib/auth/session";
 import { ymdHm } from "@/lib/format";
 import { DecideButtons, DraftButtons, RatioForm, RegenerateButton } from "./forms";
 import { listDrafts } from "@/lib/amazon-ads/create";
-import { MATCH_LABEL, SD_TACTIC_LABEL, sdTargetKey, sdTargetText } from "@/lib/amazon-ads/create-calc";
+import { MATCH_LABEL, SB_FORMAT_LABEL, SD_TACTIC_LABEL, sdTargetKey, sdTargetText } from "@/lib/amazon-ads/create-calc";
 
 export const metadata: Metadata = { title: "広告の運用 | ZERO-BIT" };
 
@@ -124,13 +124,23 @@ async function Ads() {
                 <div className="flex flex-wrap items-center gap-2">
                   <Tag tone={d.status === "failed" ? "red" : "amber"}>{d.status === "failed" ? "作るのに失敗" : "承認待ち"}</Tag>
                   <span className="font-mono text-xs text-stone-600">
-                    {d.adProduct === "sd" && d.tactic ? `SD ${SD_TACTIC_LABEL[d.tactic]}` : `SP ${d.targeting === "auto" ? "オート" : "マニュアル"}`}
+                    {d.adProduct === "sb" && d.sbFormat
+                      ? SB_FORMAT_LABEL[d.sbFormat]
+                      : d.adProduct === "sd" && d.tactic
+                        ? `SD ${SD_TACTIC_LABEL[d.tactic]}`
+                        : `SP ${d.targeting === "auto" ? "オート" : "マニュアル"}`}
                   </span>
                   <span className="font-medium">{d.name}</span>
                 </div>
                 <div className="text-sm text-stone-700">
                   機種 <span className="font-mono">{d.skuCode}</span>（{d.sellerSku}・{d.asin}）・1日の予算 {yen(d.dailyBudget)}・入札 {yen(d.defaultBid)}
                 </div>
+                {d.adProduct === "sb" && (
+                  <div className="text-sm text-stone-700">
+                    ブランド {d.brandName}・動画 <span className="font-mono text-xs" title={d.videoAssetId ?? ""}>…{d.videoAssetId?.slice(-8)}</span>
+                    {d.headline && <>・見出し「{d.headline}」</>}
+                  </div>
+                )}
                 {d.keywords.length > 0 && (
                   <details className="text-sm">
                     <summary className="cursor-pointer text-stone-700">キーワード {d.keywords.length}件</summary>

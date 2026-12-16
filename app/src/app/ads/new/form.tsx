@@ -1,25 +1,30 @@
 "use client";
 
-import { useActionState, useState } from "react";
-import { recommendAction, saveDraftAction } from "../actions";
-import { LOOKBACKS, MATCH_LABEL, SD_TARGET_LABEL, type MatchType, type SdTargetKind } from "@/lib/amazon-ads/create-calc";
+import { startTransition, useActionState, useState } from "react";
+import { recommendAction, saveDraftAction, sbAssetsAction } from "../actions";
+import { LOOKBACKS, MATCH_LABEL, SB_LIMITS, SD_TARGET_LABEL, assetValue, type MatchType, type SdTargetKind } from "@/lib/amazon-ads/create-calc";
 
 type Listing = { id: number; skuCode: string; skuName: string; sellerSku: string; asin: string; fulfillment: string };
 
 const input = "rounded-md border border-[#cfcfc8] bg-white px-3 py-2 text-sm";
 
-/** 新しい SP キャンペーンの下書き。保存しても、承認するまで何も作らない */
+/** 新しい広告（SP・SD・SB）の下書き。保存しても、承認するまで何も作らない */
 export function NewCampaignForm({ listings, month }: { listings: Listing[]; month: string }) {
   const [state, action, pending] = useActionState(saveDraftAction, null);
-  const [kind, setKind] = useState<"auto" | "manual" | "T00020" | "T00030">("auto");
+  const [kind, setKind] = useState<"auto" | "manual" | "T00020" | "T00030" | "sb_video" | "sb_brand_video">("auto");
   const targeting = kind === "auto" ? "auto" : "manual";
   const isSd = kind === "T00020" || kind === "T00030";
+  const isSb = kind === "sb_video" || kind === "sb_brand_video";
+  const usesKeywords = kind === "manual" || isSb;
+  const [sb, sbAction, sbPending] = useActionState(sbAssetsAction, null);
   const [listingId, setListingId] = useState<string>(listings[0] ? String(listings[0].id) : "");
   const sku = listings.find((l) => String(l.id) === listingId)?.skuCode ?? "";
   const [name, setName] = useState<string | null>(null);
-  const autoName = isSd
-    ? `${sku} SD ${kind === "T00020" ? "商品" : "オーディエンス"} ${month}`
-    : `${sku} SP${targeting === "auto" ? "オート" : "マニュアル"} ${month}`;
+  const autoName = isSb
+    ? `${sku} SB${kind === "sb_video" ? "動画" : "ブランド動画"} ${month}`
+    : isSd
+      ? `${sku} SD ${kind === "T00020" ? "商品" : "オーディエンス"} ${month}`
+      : `${sku} SP${targeting === "auto" ? "オート" : "マニュアル"} ${month}`;
   const [keywords, setKeywords] = useState("");
   const [rec, recAction, recPending] = useActionState(recommendAction, null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -43,6 +48,8 @@ export function NewCampaignForm({ listings, month }: { listings: Listing[]; mont
               ["manual", "SP マニュアル（キーワードを自分で決める）"],
               ["T00020", "SD 商品ターゲティング（似ている商品・指定した商品のページに出す）"],
               ["T00030", "SD オーディエンス（商品を見た人・買った人に出す）"],
+              ["sb_video", "SB 動画（検索結果に動画を出す。見た人は商品ページへ）"],
+              ["sb_brand_video", "SB ブランド動画（ロゴ・見出しつきの動画。見た人はストアへ）"],
             ] as const
           ).map(([v, label]) => (
             <label key={v} className="flex items-center gap-2">
@@ -118,7 +125,94 @@ export function NewCampaignForm({ listings, month }: { listings: Listing[]; mont
         </fieldset>
       )}
 
-      {kind === "manual" && (
+      {isSb && (
+        <section className="flex flex-col gap-3 rounded-lg border border-stone-300 bg-white px-4 py-3 text-sm">
+          <div className="flex flex-wrap items-center gap-3">
+            <button type="button" onClick={() => startTransition(() => sbAction())} disabled={sbPending} className="inline-flex min-h-9 items-center rounded-md border border-[#cfcfc8] bg-white px-3.5 text-sm font-medium disabled:opacity-60">
+              {sbPending ? "読んでいます…" : sb?.ok ? "素材とブランドを読み直す" : "素材とブランドを読み込む"}
+            </button>
+            <span className="text-xs leading-5 text-stone-600">
+              動画・ロゴは、広告の管理画面の「クリエイティブアセット」に先に登録しておきます。ここでは選ぶだけです（読むだけ）。
+            </span>
+          </div>
+          {sb && !sb.ok && <p className="text-[#8a1c12]">{sb.message}</p>}
+          {sb?.ok && (
+            <>
+              <label className="flex flex-col gap-1.5">
+                <span className="font-bold">ブランド</span>
+                <select name="brand" className={input} defaultValue={`${sb.brands[0].entityId}|${sb.brands[0].name}`}>
+                  {sb.brands.map((b) => (
+                    <option key={b.entityId} value={`${b.entityId}|${b.name}`}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <fieldset className="flex flex-col gap-1.5">
+                <legend className="mb-1 font-bold">動画</legend>
+                {sb.videos.length === 0 ? (
+                  <p className="text-[#7a2e05]">使える動画がありません。クリエイティブアセットに動画を登録し、審査が済んでから読み直してください。</p>
+                ) : (
+                  <ul className="flex max-h-72 flex-col gap-1 overflow-y-auto">
+                    {sb.videos.map((v, i) => (
+                      <li key={assetValue(v)}>
+                        <label className="flex flex-wrap items-center gap-2">
+                          <input type="radio" name="video" value={assetValue(v)} defaultChecked={i === 0} />
+                          <span>{v.name}</span>
+                          <span className="font-mono text-xs text-stone-500">
+                            {[v.durationSec !== null ? `${v.durationSec}秒` : null, v.width && v.height ? `${v.width}×${v.height}` : null].filter(Boolean).join("・")}
+                          </span>
+                          {v.url && (
+                            <a href={v.url} target="_blank" rel="noreferrer" className="text-xs">
+                              見る
+                            </a>
+                          )}
+                        </label>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </fieldset>
+              {kind === "sb_brand_video" && (
+                <>
+                  <fieldset className="flex flex-col gap-1.5">
+                    <legend className="mb-1 font-bold">ロゴ</legend>
+                    {sb.logos.length === 0 ? (
+                      <p className="text-[#7a2e05]">使えるロゴがありません。クリエイティブアセットにロゴを登録してから読み直してください。</p>
+                    ) : (
+                      <ul className="flex flex-wrap gap-3">
+                        {sb.logos.map((l, i) => (
+                          <li key={assetValue(l)}>
+                            <label className="flex items-center gap-2 rounded-md border border-stone-200 px-2 py-1.5">
+                              <input type="radio" name="logo" value={assetValue(l)} defaultChecked={i === 0} />
+                              {l.url ? (
+                                // eslint-disable-next-line @next/next/no-img-element -- Amazon の素材置き場の画像（期限付きの URL）をそのまま見せる
+                                <img src={l.url} alt={l.name} className="h-10 w-auto max-w-32 object-contain" />
+                              ) : (
+                                <span>{l.name}</span>
+                              )}
+                            </label>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </fieldset>
+                  <label className="flex flex-col gap-1.5">
+                    <span className="font-bold">見出し（{SB_LIMITS.headlineMax}文字まで）</span>
+                    <input name="headline" maxLength={SB_LIMITS.headlineMax} className={input} placeholder="例：組み立てたばかりのゲーミングPCを、すぐに" />
+                  </label>
+                  <label className="flex flex-col gap-1.5">
+                    <span className="font-bold">ストアの URL</span>
+                    <input name="landingUrl" type="url" className={`${input} font-mono`} placeholder="https://www.amazon.co.jp/stores/…" />
+                  </label>
+                </>
+              )}
+            </>
+          )}
+        </section>
+      )}
+
+      {usesKeywords && (
         <label className="flex flex-col gap-1.5 text-sm">
           <span className="font-bold">キーワード（1行に1つ）</span>
           <textarea
@@ -135,10 +229,18 @@ export function NewCampaignForm({ listings, month }: { listings: Listing[]; mont
         </label>
       )}
 
-      {kind === "manual" && (
+      {usesKeywords && (
         <section className="flex flex-col gap-2 rounded-lg border border-stone-300 bg-white px-4 py-3">
           <div className="flex flex-wrap items-center gap-3">
-            <button type="submit" formAction={recAction} disabled={recPending} className="inline-flex min-h-9 items-center rounded-md border border-[#cfcfc8] bg-white px-3.5 text-sm font-medium disabled:opacity-60">
+            <button
+              type="button"
+              onClick={() => {
+                // フォームごと送ると、送ったあとに入力が初期値に戻るので、機種だけを渡す
+                const fd = new FormData();
+                fd.set("listingId", listingId);
+                startTransition(() => recAction(fd));
+              }}
+              disabled={recPending} className="inline-flex min-h-9 items-center rounded-md border border-[#cfcfc8] bg-white px-3.5 text-sm font-medium disabled:opacity-60">
               {recPending ? "読んでいます…" : "Amazon のおすすめキーワードを見る"}
             </button>
             <span className="text-xs text-stone-600">選んだ機種の ASIN から、クリックの多い順に出します（読むだけ）。</span>

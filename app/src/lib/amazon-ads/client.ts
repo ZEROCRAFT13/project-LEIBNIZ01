@@ -60,6 +60,8 @@ const ALLOWED_PATHS = [
   /^\/adsApi\/v1\/query\/(campaigns|adGroups|ads|targets)$/,
   /^\/sd\/(campaigns|adGroups|productAds|targets)$/,
   /^\/sp\/targets\/keywords\/recommendations$/,
+  /^\/brands$/,
+  /^\/assets\/search$/,
 ];
 
 /** 広告を変える呼び先（承認した変更案の反映だけが使う） */
@@ -197,7 +199,7 @@ export async function createTargets(call: Call, body: unknown, f: Fetch = fetch)
   return adsFetch(call, "POST", "/adsApi/v1/create/targets", body, {}, f, { v1: true, write: true });
 }
 
-/** 新しいキャンペーン・広告グループ・広告を作る（承認した下書きの作成だけが呼ぶ）。SP の v1 の create */
+/** 新しいキャンペーン・広告グループ・広告を作る（承認した下書きの作成だけが呼ぶ）。SP・SB の v1 の create */
 export async function createV1(call: Call, resource: "campaigns" | "adGroups" | "ads", body: unknown, f: Fetch = fetch): Promise<unknown> {
   return adsFetch(call, "POST", `/adsApi/v1/create/${resource}`, body, {}, f, { v1: true, write: true });
 }
@@ -217,4 +219,21 @@ export async function keywordRecommendations(call: Call, body: unknown, f: Fetch
 /** SD のキャンペーン・広告グループ・広告・ターゲットを作る（承認した下書きの作成だけが呼ぶ）。従来の SD の API */
 export async function createSd(call: Call, resource: "campaigns" | "adGroups" | "productAds" | "targets", body: unknown, f: Fetch = fetch): Promise<unknown> {
   return adsFetch(call, "POST", `/sd/${resource}`, body, { "Content-Type": "application/json", Accept: "application/json" }, f, { write: true });
+}
+
+/** 登録してあるブランドの一覧（SB のキャンペーンに使う。読むだけ）。従来の SB の API */
+export async function listBrands(call: Call, f: Fetch = fetch): Promise<unknown> {
+  return adsFetch(call, "GET", "/brands", undefined, { Accept: "application/json" }, f);
+}
+
+/** クリエイティブアセット（動画・ロゴ）を探す（読むだけ。このシステムからは上げない） */
+export async function searchAssets(call: Call, body: unknown, f: Fetch = fetch): Promise<unknown> {
+  return adsFetch(
+    call,
+    "POST",
+    "/assets/search",
+    body,
+    { "Content-Type": "application/json", Accept: "application/vnd.creativeassetssearchassetsresponse.v3+json" },
+    f,
+  );
 }

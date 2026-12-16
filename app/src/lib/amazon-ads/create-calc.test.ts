@@ -143,3 +143,110 @@ describe("SD の下書き", () => {
     expect(sdCreatedIds([], "campaignId")).toMatchObject({ ids: [], error: expect.any(String) });
   });
 });
+
+describe("SB（動画）の下書きと送る中身", () => {
+  const sbBase = {
+    name: "テスト SB動画",
+    listingId: "3",
+    dailyBudget: "2000",
+    defaultBid: "60",
+    keywords: "ゲーミングpc, 完全一致\nrtx pc, フレーズ一致, 80",
+    brandEntityId: "ENTITY1TEST",
+    brandName: "テストブランド",
+    video: "amzn1.assetlibrary.asset1.v111|version_v1",
+    logo: "",
+    headline: "",
+    landingUrl: "",
+  };
+  it("動画：ブランド・動画・キーワードが要る（ロゴ・見出しは要らない）", async () => {
+    const { parseSbForm } = await import("./create-calc");
+    expect(parseSbForm({ ...sbBase, format: "video" })).toMatchObject({
+      ok: true,
+      value: {
+        format: "video", listingId: 3, dailyBudget: 2000, defaultBid: 60, brandEntityId: "ENTITY1TEST", brandName: "テストブランド",
+        video: { assetId: "amzn1.assetlibrary.asset1.v111", version: "version_v1" }, logo: null, headline: null, landingUrl: null,
+        keywords: [{ keyword: "ゲーミングpc", matchType: "EXACT", bid: null }, { keyword: "rtx pc", matchType: "PHRASE", bid: 80 }],
+      },
+    });
+    expect(parseSbForm({ ...sbBase, format: "video", keywords: "" })).toEqual({ ok: false, message: "SB にはキーワードを1つ以上入れてください。" });
+    expect(parseSbForm({ ...sbBase, format: "video", video: "" })).toMatchObject({ ok: false, message: expect.stringContaining("動画") });
+    expect(parseSbForm({ ...sbBase, format: "video", video: "a|b|c" })).toMatchObject({ ok: false });
+    expect(parseSbForm({ ...sbBase, format: "video", brandEntityId: "" })).toMatchObject({ ok: false, message: expect.stringContaining("ブランド") });
+    expect(parseSbForm({ ...sbBase, format: "carousel" })).toMatchObject({ ok: false });
+  });
+  it("ブランド動画：ロゴ・見出し（50文字まで）・Amazon のストアの URL も要る", async () => {
+    const { parseSbForm } = await import("./create-calc");
+    const bv = { ...sbBase, format: "brand_video", logo: "amzn1.assetlibrary.asset1.l222|version_v2", headline: "組みたてたばかりの PC", landingUrl: "https://www.amazon.co.jp/stores/page/ABCDEF" };
+    expect(parseSbForm(bv)).toMatchObject({ ok: true, value: { logo: { assetId: "amzn1.assetlibrary.asset1.l222", version: "version_v2" }, headline: "組みたてたばかりの PC" } });
+    expect(parseSbForm({ ...bv, logo: "" })).toMatchObject({ ok: false, message: expect.stringContaining("ロゴ") });
+    expect(parseSbForm({ ...bv, headline: "あ".repeat(51) })).toMatchObject({ ok: false, message: expect.stringContaining("見出し") });
+    expect(parseSbForm({ ...bv, landingUrl: "https://example.com/stores/x" })).toMatchObject({ ok: false, message: expect.stringContaining("ストア") });
+    expect(parseSbForm({ ...bv, landingUrl: "http://www.amazon.co.jp/stores/x" })).toMatchObject({ ok: false });
+  });
+  it("キャンペーン（ブランド・クリック課金）・広告グループ・動画の広告・キーワード", async () => {
+    const { sbCampaignBody, sbAdGroupBody, sbVideoAdBody, sbKeywordsBody } = await import("./create-calc");
+    expect(sbCampaignBody({ name: "x", dailyBudget: 2000, brandEntityId: "ENTITY1TEST" }, new Date("2026-12-16T03:04:05.678Z"))).toEqual({
+      campaigns: [
+        {
+          adProduct: "SPONSORED_BRANDS", name: "x", state: "ENABLED", costType: "CPC", marketplaceScope: "SINGLE_MARKETPLACE",
+          startDateTime: "2026-12-16T03:04:05Z", brandId: "ENTITY1TEST",
+          budgets: [{ budgetType: "MONETARY", recurrenceTimePeriod: "DAILY", budgetValue: { monetaryBudgetValue: { monetaryBudget: { value: 2000 } } } }],
+        },
+      ],
+    });
+    expect(sbAdGroupBody("11", "g")).toEqual({ adGroups: [{ adProduct: "SPONSORED_BRANDS", campaignId: "11", name: "g", state: "ENABLED" }] });
+    const v = { assetId: "amzn1.assetlibrary.asset1.v111", version: "version_v1" };
+    expect(sbVideoAdBody("22", { name: "x", format: "video", brandName: "B", video: v, logo: null, headline: null, landingUrl: null }, "B0ZBDUMMY1")).toEqual({
+      ads: [
+        {
+          adGroupId: "22", adProduct: "SPONSORED_BRANDS", adType: "COMPONENT", name: "x", state: "ENABLED",
+          creative: {
+            componentCreative: {
+              productVideoSettings: {
+                videos: [{ assetId: "amzn1.assetlibrary.asset1.v111", assetVersion: "version_v1" }],
+                products: [{ productId: "B0ZBDUMMY1", productIdType: "ASIN" }],
+                landingPage: { landingPageType: "DETAIL_PAGE" },
+              },
+            },
+          },
+        },
+      ],
+    });
+    const bv = sbVideoAdBody(
+      "22",
+      { name: "x", format: "brand_video", brandName: "B", video: v, logo: { assetId: "l", version: "v2" }, headline: "見出し", landingUrl: "https://www.amazon.co.jp/stores/page/A" },
+      "B0ZBDUMMY1",
+    );
+    expect(bv.ads[0].creative.componentCreative.productVideoSettings).toMatchObject({
+      brand: "B", brandLogos: [{ assetId: "l", assetVersion: "v2" }], headlines: ["見出し"],
+      landingPage: { landingPageType: "STORE", landingPageUrl: "https://www.amazon.co.jp/stores/page/A" },
+    });
+    expect(sbKeywordsBody("22", [{ keyword: "pc", matchType: "EXACT", bid: null }], 60)).toEqual({
+      targets: [{ adGroupId: "22", adProduct: "SPONSORED_BRANDS", negative: false, state: "ENABLED", targetType: "KEYWORD", bid: { bid: 60 }, targetDetails: { keywordTarget: { keyword: "pc", matchType: "EXACT" } } }],
+    });
+  });
+  it("ブランドと素材の一覧を読む（使えるものだけ・形のちがうものは捨てる）", async () => {
+    const { parseBrands, parseAssets, assetSearchBody } = await import("./create-calc");
+    expect(parseBrands([{ brandId: "1", brandEntityId: "ENTITY1TEST", brandRegistryName: "テストブランド" }, { brandEntityId: "ENTITY1TEST", brandRegistryName: "重なり" }, { brandRegistryName: "IDなし" }])).toEqual([
+      { entityId: "ENTITY1TEST", name: "テストブランド" },
+    ]);
+    expect(parseBrands({})).toEqual([]);
+    expect(
+      parseAssets({
+        assetList: [
+          { assetId: "amzn1.assetlibrary.asset1.v111", version: "version_v1", name: "新作PC 15秒", status: "ACTIVE", fileMetadata: { duration: 15, resolutionWidth: 1920, resolutionHeight: 1080 }, storageLocationUrls: { defaultUrl: "https://example.com/v.mp4" } },
+          { assetId: "amzn1.assetlibrary.asset1.v222", version: "version_v1", name: "審査中", status: "PROCESSING" },
+          { assetId: "bad id with space", version: "v1" },
+          { assetId: "amzn1.assetlibrary.asset1.v333", version: "version_v3", fileMetadata: { duration: 30000 }, storageLocationUrls: { defaultUrl: "javascript:alert(1)" } },
+        ],
+      }),
+    ).toEqual([
+      { assetId: "amzn1.assetlibrary.asset1.v111", version: "version_v1", name: "新作PC 15秒", durationSec: 15, width: 1920, height: 1080, url: "https://example.com/v.mp4" },
+      { assetId: "amzn1.assetlibrary.asset1.v333", version: "version_v3", name: "amzn1.assetlibrary.asset1.v333", durationSec: 30, width: null, height: null, url: null },
+    ]);
+    expect(assetSearchBody("logo").filterCriteria.valueFilters).toEqual([
+      { valueField: "ASSET_TYPE", values: ["IMAGE"] },
+      { valueField: "ASSET_SUB_TYPE", values: ["LOGO"] },
+    ]);
+  });
+});
