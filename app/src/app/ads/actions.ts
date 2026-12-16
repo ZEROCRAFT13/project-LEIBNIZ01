@@ -5,7 +5,7 @@ import { requireAds } from "@/lib/auth/session";
 import { addAiNotes } from "@/lib/amazon-ads/ai-notes";
 import { approveProposal, generateProposals, rejectProposal, setTargetRatioPct } from "@/lib/amazon-ads/proposals";
 import { createFromDraft, discardDraft, loadSbAssets, recommendKeywords, saveDraft, saveSbDraft, saveSdDraft, type SbAssets } from "@/lib/amazon-ads/create";
-import type { KeywordRec } from "@/lib/amazon-ads/create-calc";
+import type { KeywordRec, SbFormat } from "@/lib/amazon-ads/create-calc";
 import { parseDraftForm, parseSbForm, parseSdForm } from "@/lib/amazon-ads/create-calc";
 import { redirect } from "next/navigation";
 
@@ -74,11 +74,21 @@ export async function saveDraftAction(_prev: AdsActionState, formData: FormData)
     if (!r.ok) return r;
     redirect("/ads#drafts");
   }
-  if (kind === "sb_video" || kind === "sb_brand_video") {
+  const SB_KINDS: Record<string, SbFormat> = {
+    sb_video: "video",
+    sb_brand_video: "brand_video",
+    sb_collection_manual: "collection_manual",
+    sb_collection_auto: "collection_auto",
+    sb_spotlight: "spotlight",
+  };
+  if (typeof kind === "string" && Object.hasOwn(SB_KINDS, kind)) {
     const brand = String(formData.get("brand") ?? "");
     const cut = brand.indexOf("|");
+    const cardAsins = formData.getAll("cardAsin");
+    const cardHeadlines = formData.getAll("cardHeadline");
+    const cardUrls = formData.getAll("cardUrl");
     const sb = parseSbForm({
-      format: kind === "sb_video" ? "video" : "brand_video",
+      format: SB_KINDS[kind],
       name: formData.get("name"),
       listingId: formData.get("listingId"),
       dailyBudget: formData.get("dailyBudget"),
@@ -90,6 +100,9 @@ export async function saveDraftAction(_prev: AdsActionState, formData: FormData)
       logo: formData.get("logo"),
       headline: formData.get("headline"),
       landingUrl: formData.get("landingUrl"),
+      landingType: formData.get("landingType"),
+      asins: formData.get("asins"),
+      cards: cardAsins.map((asin, i) => ({ asin, headline: cardHeadlines[i], url: cardUrls[i] })),
     });
     if (!sb.ok) return sb;
     const r = await saveSbDraft(viewer.user.id, sb.value);

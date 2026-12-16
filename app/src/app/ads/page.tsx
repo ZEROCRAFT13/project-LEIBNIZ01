@@ -137,8 +137,19 @@ async function Ads() {
                 </div>
                 {d.adProduct === "sb" && (
                   <div className="text-sm text-stone-700">
-                    ブランド {d.brandName}・動画 <span className="font-mono text-xs" title={d.videoAssetId ?? ""}>…{d.videoAssetId?.slice(-8)}</span>
+                    ブランド {d.brandName}
+                    {d.videoAssetId && (
+                      <>
+                        ・動画 <span className="font-mono text-xs" title={d.videoAssetId}>…{d.videoAssetId.slice(-8)}</span>
+                      </>
+                    )}
                     {d.headline && <>・見出し「{d.headline}」</>}
+                    {d.sbAsins.length > 0 && (
+                      <>
+                        ・商品 <span className="font-mono text-xs">{d.sbAsins.join(" ")}</span>（行き先：{d.landingType === "STORE" ? "ストア" : "Amazon が作るページ"}）
+                      </>
+                    )}
+                    {d.sbCards.length > 0 && <>・カード {d.sbCards.map((c) => c.headline).join("／")}</>}
                   </div>
                 )}
                 {d.keywords.length > 0 && (

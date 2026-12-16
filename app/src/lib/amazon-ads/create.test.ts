@@ -163,7 +163,7 @@ describe("SB（動画）の作成", () => {
       format: "video", name: "テスト SB動画", listingId: listing, dailyBudget: 2000, defaultBid: 60,
       keywords: [{ keyword: "ゲーミングpc", matchType: "EXACT", bid: null }, { keyword: "だめな語", matchType: "BROAD", bid: 70 }],
       brandEntityId: "ENTITY1TEST", brandName: "テストブランド", video: { assetId: "amzn1.assetlibrary.asset1.v111", version: "version_v1" },
-      logo: null, headline: null, landingUrl: null,
+      logo: null, headline: null, landingUrl: null, landingType: null, asins: [], cards: [],
     })) as { id: number };
     expect(calls).toHaveLength(0); // 保存しただけでは何も作らない
     const r = await createFromDraft(owner, d.id, config, fake, new Date("2026-12-16T03:00:00Z"));
@@ -205,5 +205,25 @@ describe("SB（動画）の作成", () => {
     });
     expect(seen.sort()).toEqual(["GET /brands", "POST /assets/search", "POST /assets/search"]);
     expect(await loadSbAssets(owner, null, f)).toMatchObject({ ok: false });
+  });
+});
+
+describe("SB コレクションの作成", () => {
+  it("動画なしで、コレクションの広告（選んだ ASIN）を作る", async () => {
+    const { saveSbDraft } = await import("@/lib/amazon-ads/create");
+    calls.length = 0;
+    const d = (await saveSbDraft(owner, {
+      format: "collection_manual", name: "テスト SBコレクション", listingId: listing, dailyBudget: 2000, defaultBid: 60,
+      keywords: [{ keyword: "ゲーミングpc", matchType: "EXACT", bid: null }],
+      brandEntityId: "ENTITY1TEST", brandName: "テストブランド", video: null, logo: null, headline: null,
+      landingUrl: null, landingType: "ASIN_LIST", asins: ["B0TEST0001", "B0TEST0002", "B0TEST0003"], cards: [],
+    })) as { id: number };
+    const r = await createFromDraft(owner, d.id, config, fake, new Date("2026-12-16T03:00:00Z"));
+    expect(r).toMatchObject({ ok: true });
+    expect(calls[2].body.ads[0]).toMatchObject({
+      creative: { componentCreative: { manualCollectionSettings: { sharedSettings: { brand: "テストブランド" }, landingPage: { landingPageType: "ASIN_LIST" } } } },
+    });
+    const done = (await listDrafts()).recent.find((x) => x.id === d.id)!;
+    expect(done).toMatchObject({ status: "created", sbFormat: "collection_manual", sbAsins: ["B0TEST0001", "B0TEST0002", "B0TEST0003"], landingType: "ASIN_LIST" });
   });
 });

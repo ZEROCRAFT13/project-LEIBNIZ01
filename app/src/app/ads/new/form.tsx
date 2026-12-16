@@ -6,22 +6,35 @@ import { LOOKBACKS, MATCH_LABEL, SB_LIMITS, SD_TARGET_LABEL, assetValue, type Ma
 
 type Listing = { id: number; skuCode: string; skuName: string; sellerSku: string; asin: string; fulfillment: string };
 
+type Kind = "auto" | "manual" | "T00020" | "T00030" | "sb_video" | "sb_brand_video" | "sb_collection_manual" | "sb_collection_auto" | "sb_spotlight";
+const SB_NAME: Partial<Record<Kind, string>> = {
+  sb_video: "SB動画",
+  sb_brand_video: "SBブランド動画",
+  sb_collection_manual: "SBコレクション",
+  sb_collection_auto: "SBコレクション自動",
+  sb_spotlight: "SBスポットライト",
+};
+
 const input = "rounded-md border border-[#cfcfc8] bg-white px-3 py-2 text-sm";
 
 /** 新しい広告（SP・SD・SB）の下書き。保存しても、承認するまで何も作らない */
 export function NewCampaignForm({ listings, month }: { listings: Listing[]; month: string }) {
   const [state, action, pending] = useActionState(saveDraftAction, null);
-  const [kind, setKind] = useState<"auto" | "manual" | "T00020" | "T00030" | "sb_video" | "sb_brand_video">("auto");
+  const [kind, setKind] = useState<Kind>("auto");
   const targeting = kind === "auto" ? "auto" : "manual";
   const isSd = kind === "T00020" || kind === "T00030";
-  const isSb = kind === "sb_video" || kind === "sb_brand_video";
+  const isSb = kind.startsWith("sb_");
+  const isSbVideo = kind === "sb_video" || kind === "sb_brand_video";
+  const isCollection = kind === "sb_collection_manual" || kind === "sb_collection_auto";
+  const listingAsins = [...new Set(listings.map((l) => l.asin))];
+  const [landingType, setLandingType] = useState<"ASIN_LIST" | "STORE">("ASIN_LIST");
   const usesKeywords = kind === "manual" || isSb;
   const [sb, sbAction, sbPending] = useActionState(sbAssetsAction, null);
   const [listingId, setListingId] = useState<string>(listings[0] ? String(listings[0].id) : "");
   const sku = listings.find((l) => String(l.id) === listingId)?.skuCode ?? "";
   const [name, setName] = useState<string | null>(null);
   const autoName = isSb
-    ? `${sku} SB${kind === "sb_video" ? "動画" : "ブランド動画"} ${month}`
+    ? `${sku} ${SB_NAME[kind]} ${month}`
     : isSd
       ? `${sku} SD ${kind === "T00020" ? "商品" : "オーディエンス"} ${month}`
       : `${sku} SP${targeting === "auto" ? "オート" : "マニュアル"} ${month}`;
@@ -38,7 +51,16 @@ export function NewCampaignForm({ listings, month }: { listings: Listing[]; mont
     setPicked(new Set());
   };
   return (
-    <form action={action} className="flex max-w-2xl flex-col gap-5">
+    <form
+      // action={…} で送ると、送ったあとに React が入力を初期値に戻す（種類が SP オートに戻り、ちがう種類で保存される）。
+      // 戻さないように、自分で中身を集めて送る
+      onSubmit={(e) => {
+        e.preventDefault();
+        const fd = new FormData(e.currentTarget);
+        startTransition(() => action(fd));
+      }}
+      className="flex max-w-2xl flex-col gap-5"
+    >
       <fieldset className="flex flex-col gap-2">
         <legend className="mb-1 text-sm font-bold">種類</legend>
         <div className="flex flex-col gap-2 text-sm">
@@ -50,6 +72,9 @@ export function NewCampaignForm({ listings, month }: { listings: Listing[]; mont
               ["T00030", "SD オーディエンス（商品を見た人・買った人に出す）"],
               ["sb_video", "SB 動画（検索結果に動画を出す。見た人は商品ページへ）"],
               ["sb_brand_video", "SB ブランド動画（ロゴ・見出しつきの動画。見た人はストアへ）"],
+              ["sb_collection_manual", "SB コレクション（自社の商品を3〜10件選んで並べる。見出しは Amazon が作る）"],
+              ["sb_collection_auto", "SB コレクション・自動（並べる商品を Amazon が選ぶ）"],
+              ["sb_spotlight", "SB ストアスポットライト（ストアのページを3つ並べる。見た人はストアへ）"],
             ] as const
           ).map(([v, label]) => (
             <label key={v} className="flex items-center gap-2">
@@ -148,64 +173,116 @@ export function NewCampaignForm({ listings, month }: { listings: Listing[]; mont
                   ))}
                 </select>
               </label>
-              <fieldset className="flex flex-col gap-1.5">
-                <legend className="mb-1 font-bold">動画</legend>
-                {sb.videos.length === 0 ? (
-                  <p className="text-[#7a2e05]">使える動画がありません。クリエイティブアセットに動画を登録し、審査が済んでから読み直してください。</p>
-                ) : (
-                  <ul className="flex max-h-72 flex-col gap-1 overflow-y-auto">
-                    {sb.videos.map((v, i) => (
-                      <li key={assetValue(v)}>
-                        <label className="flex flex-wrap items-center gap-2">
-                          <input type="radio" name="video" value={assetValue(v)} defaultChecked={i === 0} />
-                          <span>{v.name}</span>
-                          <span className="font-mono text-xs text-stone-500">
-                            {[v.durationSec !== null ? `${v.durationSec}秒` : null, v.width && v.height ? `${v.width}×${v.height}` : null].filter(Boolean).join("・")}
-                          </span>
-                          {v.url && (
-                            <a href={v.url} target="_blank" rel="noreferrer" className="text-xs">
-                              見る
-                            </a>
-                          )}
-                        </label>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </fieldset>
-              {kind === "sb_brand_video" && (
+
+              {isSbVideo && (
+                <fieldset className="flex flex-col gap-1.5">
+                  <legend className="mb-1 font-bold">動画</legend>
+                  {sb.videos.length === 0 ? (
+                    <p className="text-[#7a2e05]">使える動画がありません。クリエイティブアセットに動画を登録し、審査が済んでから読み直してください。</p>
+                  ) : (
+                    <ul className="flex max-h-72 flex-col gap-1 overflow-y-auto">
+                      {sb.videos.map((v, i) => (
+                        <li key={assetValue(v)}>
+                          <label className="flex flex-wrap items-center gap-2">
+                            <input type="radio" name="video" value={assetValue(v)} defaultChecked={i === 0} />
+                            <span>{v.name}</span>
+                            <span className="font-mono text-xs text-stone-500">
+                              {[v.durationSec !== null ? `${v.durationSec}秒` : null, v.width && v.height ? `${v.width}×${v.height}` : null].filter(Boolean).join("・")}
+                            </span>
+                            {v.url && (
+                              <a href={v.url} target="_blank" rel="noreferrer" className="text-xs">
+                                見る
+                              </a>
+                            )}
+                          </label>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </fieldset>
+              )}
+
+              {kind !== "sb_video" && (
+                <fieldset className="flex flex-col gap-1.5">
+                  <legend className="mb-1 font-bold">ロゴ{isCollection ? "（なくてもよい）" : ""}</legend>
+                  {sb.logos.length === 0 && !isCollection ? (
+                    <p className="text-[#7a2e05]">使えるロゴがありません。クリエイティブアセットにロゴを登録してから読み直してください。</p>
+                  ) : (
+                    <ul className="flex flex-wrap gap-3">
+                      {isCollection && (
+                        <li>
+                          <label className="flex min-h-[3.25rem] items-center gap-2 rounded-md border border-stone-200 px-2 py-1.5">
+                            <input type="radio" name="logo" value="" defaultChecked={sb.logos.length === 0} />
+                            付けない
+                          </label>
+                        </li>
+                      )}
+                      {sb.logos.map((l, i) => (
+                        <li key={assetValue(l)}>
+                          <label className="flex min-h-[3.25rem] items-center gap-2 rounded-md border border-stone-200 px-2 py-1.5">
+                            <input type="radio" name="logo" value={assetValue(l)} defaultChecked={i === 0} />
+                            {l.url ? (
+                              // eslint-disable-next-line @next/next/no-img-element -- Amazon の素材置き場の画像（期限付きの URL）をそのまま見せる
+                              <img src={l.url} alt={l.name} className="h-10 w-auto max-w-32 object-contain" />
+                            ) : (
+                              <span>{l.name}</span>
+                            )}
+                          </label>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </fieldset>
+              )}
+
+              {(kind === "sb_brand_video" || kind === "sb_spotlight") && (
+                <label className="flex flex-col gap-1.5">
+                  <span className="font-bold">見出し（{SB_LIMITS.headlineMax}文字まで）</span>
+                  <input name="headline" maxLength={SB_LIMITS.headlineMax} className={input} placeholder="例：組み立てたばかりのゲーミングPCを、すぐに" />
+                </label>
+              )}
+
+              {kind === "sb_collection_manual" && (
                 <>
+                  <label className="flex flex-col gap-1.5">
+                    <span className="font-bold">並べる商品の ASIN（3〜10件）</span>
+                    <textarea name="asins" rows={4} defaultValue={listingAsins.slice(0, SB_LIMITS.collectionMax).join("\n")} className={`${input} font-mono`} />
+                    <span className="text-xs text-stone-600">自社ブランドの商品だけです。空白・改行・コンマで区切ります。初めは、登録してある出品の ASIN を入れてあります。</span>
+                  </label>
                   <fieldset className="flex flex-col gap-1.5">
-                    <legend className="mb-1 font-bold">ロゴ</legend>
-                    {sb.logos.length === 0 ? (
-                      <p className="text-[#7a2e05]">使えるロゴがありません。クリエイティブアセットにロゴを登録してから読み直してください。</p>
-                    ) : (
-                      <ul className="flex flex-wrap gap-3">
-                        {sb.logos.map((l, i) => (
-                          <li key={assetValue(l)}>
-                            <label className="flex items-center gap-2 rounded-md border border-stone-200 px-2 py-1.5">
-                              <input type="radio" name="logo" value={assetValue(l)} defaultChecked={i === 0} />
-                              {l.url ? (
-                                // eslint-disable-next-line @next/next/no-img-element -- Amazon の素材置き場の画像（期限付きの URL）をそのまま見せる
-                                <img src={l.url} alt={l.name} className="h-10 w-auto max-w-32 object-contain" />
-                              ) : (
-                                <span>{l.name}</span>
-                              )}
-                            </label>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
+                    <legend className="mb-1 font-bold">見た人の行き先</legend>
+                    <label className="flex items-center gap-2">
+                      <input type="radio" name="landingType" value="ASIN_LIST" checked={landingType === "ASIN_LIST"} onChange={() => setLandingType("ASIN_LIST")} />
+                      並べた商品のページ（Amazon が作る）
+                    </label>
+                    <label className="flex items-center gap-2">
+                      <input type="radio" name="landingType" value="STORE" checked={landingType === "STORE"} onChange={() => setLandingType("STORE")} />
+                      ストア
+                    </label>
                   </fieldset>
-                  <label className="flex flex-col gap-1.5">
-                    <span className="font-bold">見出し（{SB_LIMITS.headlineMax}文字まで）</span>
-                    <input name="headline" maxLength={SB_LIMITS.headlineMax} className={input} placeholder="例：組み立てたばかりのゲーミングPCを、すぐに" />
-                  </label>
-                  <label className="flex flex-col gap-1.5">
-                    <span className="font-bold">ストアの URL</span>
-                    <input name="landingUrl" type="url" className={`${input} font-mono`} placeholder="https://www.amazon.co.jp/stores/…" />
-                  </label>
                 </>
+              )}
+
+              {(kind === "sb_brand_video" || kind === "sb_spotlight" || (kind === "sb_collection_manual" && landingType === "STORE")) && (
+                <label className="flex flex-col gap-1.5">
+                  <span className="font-bold">{kind === "sb_spotlight" ? "ストアのトップページの URL" : "ストアの URL"}</span>
+                  <input name="landingUrl" type="url" className={`${input} font-mono`} placeholder="https://www.amazon.co.jp/stores/…" />
+                </label>
+              )}
+
+              {kind === "sb_spotlight" && (
+                <fieldset className="flex flex-col gap-2">
+                  <legend className="mb-1 font-bold">並べるストアのページ（3つ）</legend>
+                  {[0, 1, 2].map((i) => (
+                    <div key={i} className="grid gap-2 rounded-md border border-stone-200 px-3 py-2 sm:grid-cols-[8rem_1fr]">
+                      <span className="text-xs font-bold text-stone-600 sm:col-span-2">カード{i + 1}</span>
+                      <input name="cardAsin" aria-label={`カード${i + 1}の ASIN`} defaultValue={listingAsins[i] ?? ""} placeholder="B0…" className={`${input} font-mono`} />
+                      <input name="cardHeadline" aria-label={`カード${i + 1}の見出し`} maxLength={SB_LIMITS.headlineMax} placeholder="見出し（例：RTX 5070 モデル）" className={input} />
+                      <input name="cardUrl" aria-label={`カード${i + 1}のページの URL`} type="url" placeholder="https://www.amazon.co.jp/stores/…（ストアの中のページ）" className={`${input} font-mono sm:col-span-2`} />
+                    </div>
+                  ))}
+                  <span className="text-xs text-stone-600">ASIN は、そのページで見せる代表の商品です。3つともちがうページにします。</span>
+                </fieldset>
               )}
             </>
           )}
