@@ -5,8 +5,11 @@ import { Suspense } from "react";
 import { Card, Loading } from "@/components/ui";
 import { requireManager } from "@/lib/auth/session";
 import { listMaterials } from "@/lib/listing/files";
+import { autoCpuText, autoGpuText } from "@/lib/listing/imagegen-calc";
+import { getPartImage } from "@/lib/listing/images";
 import { getListingPartForEdit } from "@/lib/listing/part-models";
 import { MaterialSelect } from "../../images/maker";
+import { PartImageForm } from "../../images/text-forms";
 import { PartModelsForm } from "../../forms";
 import { PartCostForm } from "../../price-forms";
 
@@ -29,7 +32,7 @@ async function Part({ params }: { params: PageProps<"/listing/parts/[id]">["para
   const [, { id }] = await Promise.all([requireManager("/listing"), params]);
   const n = Number(id);
   if (!Number.isSafeInteger(n) || n <= 0) notFound();
-  const [p, materials] = await Promise.all([getListingPartForEdit(n), listMaterials()]);
+  const [p, materials, img] = await Promise.all([getListingPartForEdit(n), listMaterials(), getPartImage(n)]);
   if (!p) notFound();
   const withPhoto = ["case", "cpu", "gpu"].includes(p.partCategory);
   return (
@@ -51,6 +54,27 @@ async function Part({ params }: { params: PageProps<"/listing/parts/[id]">["para
               <Link href="/listing/media" className="text-blue-800 hover:underline">素材</Link>に上げた写真から選びます。
             </p>
             <MaterialSelect mode={{ type: "part" }} id={p.id} current={p.photo} options={materials.filter((m) => m.kind !== "logo").map((m) => ({ name: m.name, label: m.label }))} />
+          </div>
+        </Card>
+      )}
+      {img?.input && (
+        <Card title="商品画像の文言">
+          <div className="flex flex-col gap-3 px-5 py-4">
+            <p className="text-sm text-stone-700">
+              {p.partCategory === "case"
+                ? "メイン画像（白背景）でのケースの大きさです。"
+                : p.partCategory === "cpu"
+                  ? "CPU 紹介の画像に入る文言です。空の欄は部品の名前から自動で入れます。"
+                  : "グラボ紹介の画像に入る文言と fps です。空の欄は部品の名前から自動で入れます。"}
+              この部品を使うシリーズの画像は、保存すると作り直す画像になります。
+            </p>
+            <PartImageForm
+              partId={p.id}
+              initial={img.input}
+              games={img.games}
+              cpuSpecs={img.cpuSpecs}
+              auto={p.partCategory === "cpu" ? autoCpuText(p.name) : p.partCategory === "gpu" ? autoGpuText(p.name) : {}}
+            />
           </div>
         </Card>
       )}
