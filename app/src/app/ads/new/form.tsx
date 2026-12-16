@@ -31,7 +31,10 @@ export function NewCampaignForm({ listings, month }: { listings: Listing[]; mont
   const usesKeywords = kind === "manual" || isSb;
   const [sb, sbAction, sbPending] = useActionState(sbAssetsAction, null);
   const [listingId, setListingId] = useState<string>(listings[0] ? String(listings[0].id) : "");
-  const sku = listings.find((l) => String(l.id) === listingId)?.skuCode ?? "";
+  const [picks, setPicks] = useState<string[]>(listings[0] ? [String(listings[0].id)] : []);
+  const chosen = isSb ? [listingId] : picks;
+  const firstSku = listings.find((l) => String(l.id) === chosen[0])?.skuCode ?? "";
+  const sku = chosen.length > 1 ? `${firstSku} 他${chosen.length - 1}` : firstSku;
   const [name, setName] = useState<string | null>(null);
   const autoName = isSb
     ? `${sku} ${SB_NAME[kind]} ${month}`
@@ -85,16 +88,45 @@ export function NewCampaignForm({ listings, month }: { listings: Listing[]; mont
         </div>
       </fieldset>
 
-      <label className="flex flex-col gap-1.5 text-sm">
-        <span className="font-bold">広告する機種（出品）</span>
-        <select name="listingId" value={listingId} onChange={(e) => setListingId(e.target.value)} className={input}>
-          {listings.map((l) => (
-            <option key={l.id} value={l.id}>
-              {l.skuCode}（{l.fulfillment.toUpperCase()}・{l.sellerSku}・{l.asin}）{l.skuName}
-            </option>
-          ))}
-        </select>
-      </label>
+      {isSb ? (
+        <label className="flex flex-col gap-1.5 text-sm">
+          <span className="font-bold">広告する機種（出品）</span>
+          <select name="listingId" value={listingId} onChange={(e) => setListingId(e.target.value)} className={input}>
+            {listings.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.skuCode}（{l.fulfillment.toUpperCase()}・{l.sellerSku}・{l.asin}）{l.skuName}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : (
+        <fieldset className="flex flex-col gap-1.5 text-sm">
+          <legend className="mb-1 font-bold">広告する機種（出品）・複数選べます</legend>
+          <ul className="flex max-h-64 flex-col gap-1 overflow-y-auto rounded-md border border-[#cfcfc8] bg-white px-3 py-2">
+            {listings.map((l) => (
+              <li key={l.id}>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    name="listingId"
+                    value={l.id}
+                    checked={picks.includes(String(l.id))}
+                    onChange={(e) => setPicks((cur) => (e.target.checked ? [...cur, String(l.id)] : cur.filter((x) => x !== String(l.id))))}
+                  />
+                  <span className="font-mono text-xs">{l.skuCode}</span>
+                  <span className="text-xs text-stone-600">
+                    {l.fulfillment.toUpperCase()}・{l.sellerSku}・{l.asin}
+                  </span>
+                  <span className="truncate">{l.skuName}</span>
+                </label>
+              </li>
+            ))}
+          </ul>
+          <span className="text-xs text-stone-600">
+            親 ASIN には広告を出せないので、バリエーション（子）の出品を選びます。選んだ出品はすべて同じキャンペーン・広告グループに入ります。
+          </span>
+        </fieldset>
+      )}
 
       <label className="flex flex-col gap-1.5 text-sm">
         <span className="font-bold">キャンペーン名</span>
@@ -314,13 +346,13 @@ export function NewCampaignForm({ listings, month }: { listings: Listing[]; mont
               onClick={() => {
                 // フォームごと送ると、送ったあとに入力が初期値に戻るので、機種だけを渡す
                 const fd = new FormData();
-                fd.set("listingId", listingId);
+                for (const id of chosen) fd.append("listingId", id);
                 startTransition(() => recAction(fd));
               }}
               disabled={recPending} className="inline-flex min-h-9 items-center rounded-md border border-[#cfcfc8] bg-white px-3.5 text-sm font-medium disabled:opacity-60">
               {recPending ? "読んでいます…" : "Amazon のおすすめキーワードを見る"}
             </button>
-            <span className="text-xs text-stone-600">選んだ機種の ASIN から、クリックの多い順に出します（読むだけ）。</span>
+            <span className="text-xs text-stone-600">選んだ出品の ASIN から、クリックの多い順に出します（読むだけ）。</span>
           </div>
           {rec && !rec.ok && <p className="text-sm text-[#8a1c12]">{rec.message}</p>}
           {rec?.ok && (
@@ -368,7 +400,7 @@ export function NewCampaignForm({ listings, month }: { listings: Listing[]; mont
       )}
 
       <div className="flex flex-col gap-1.5">
-        <button type="submit" disabled={pending || listings.length === 0} className="inline-flex min-h-10 items-center self-start rounded-md border border-blue-800 bg-blue-800 px-4 text-sm font-medium text-white disabled:opacity-60">
+        <button type="submit" disabled={pending || listings.length === 0 || chosen.length === 0} className="inline-flex min-h-10 items-center self-start rounded-md border border-blue-800 bg-blue-800 px-4 text-sm font-medium text-white disabled:opacity-60">
           {pending ? "保存しています…" : "下書きを保存（まだ作りません）"}
         </button>
         {state && !state.ok && (

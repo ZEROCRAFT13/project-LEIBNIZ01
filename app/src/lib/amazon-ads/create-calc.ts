@@ -7,7 +7,7 @@ export type MatchType = "EXACT" | "PHRASE" | "BROAD";
 export const MATCH_LABEL: Record<MatchType, string> = { EXACT: "完全一致", PHRASE: "フレーズ一致", BROAD: "部分一致" };
 export type DraftKeyword = { keyword: string; matchType: MatchType; bid: number | null };
 
-export const LIMITS = { nameMax: 128, budgetMin: 100, budgetMax: 1_000_000, bidMin: 2, bidMax: 10_000, keywordsMax: 200, keywordMax: 80 } as const;
+export const LIMITS = { nameMax: 128, budgetMin: 100, budgetMax: 1_000_000, bidMin: 2, bidMax: 10_000, keywordsMax: 200, keywordMax: 80, listingsMax: 20 } as const;
 
 const MATCH_WORDS: Record<string, MatchType> = {
   exact: "EXACT", 完全一致: "EXACT", 完全: "EXACT",
@@ -45,18 +45,39 @@ export function parseKeywordLines(text: string): { ok: true; keywords: DraftKeyw
   return { ok: true, keywords: out };
 }
 
-export type DraftInput = { targeting: "auto" | "manual"; name: string; listingId: number; dailyBudget: number; defaultBid: number; keywords: DraftKeyword[] };
+/** listingIds：広告する出品（SKU）。1つのキャンペーンに複数入れられる（バリエーションの子など）。listingId は最初のもの */
+export type DraftInput = { targeting: "auto" | "manual"; name: string; listingId: number; listingIds: number[]; dailyBudget: number; defaultBid: number; keywords: DraftKeyword[] };
+
+/** 広告する出品の並び（重なりは1つに）。空・多すぎる・形のちがうものは null */
+export function parseListingIds(v: unknown[]): number[] | null {
+  const ids: number[] = [];
+  for (const x of v) {
+    const n = intIn(x, 1, Number.MAX_SAFE_INTEGER);
+    if (n === null) return null;
+    if (!ids.includes(n)) ids.push(n);
+  }
+  return ids.length >= 1 && ids.length <= LIMITS.listingsMax ? ids : null;
+}
 
 /** 画面から来た値を確かめる */
-export function parseDraftForm(f: { targeting: unknown; name: unknown; listingId: unknown; dailyBudget: unknown; defaultBid: unknown; keywords: unknown }):
+export function parseDraftForm(f: {
+  targeting: unknown;
+  name: unknown;
+  listingId: unknown;
+  listingIds?: unknown[];
+  dailyBudget: unknown;
+  defaultBid: unknown;
+  keywords: unknown;
+}):
   | { ok: true; value: DraftInput }
   | { ok: false; message: string } {
   const targeting = f.targeting === "auto" || f.targeting === "manual" ? f.targeting : null;
   if (!targeting) return { ok: false, message: "オートかマニュアルを選んでください。" };
   const name = typeof f.name === "string" ? f.name.normalize("NFKC").replace(/\s+/g, " ").trim() : "";
   if (!name || name.length > LIMITS.nameMax) return { ok: false, message: `キャンペーン名は1〜${LIMITS.nameMax}文字にしてください。` };
-  const listingId = intIn(f.listingId, 1, Number.MAX_SAFE_INTEGER);
-  if (!listingId) return { ok: false, message: "広告する機種（出品）を選んでください。" };
+  const listingIds = parseListingIds(f.listingIds && f.listingIds.length > 0 ? f.listingIds : [f.listingId]);
+  if (!listingIds) return { ok: false, message: `広告する機種（出品）を1〜${LIMITS.listingsMax}個選んでください。` };
+  const listingId = listingIds[0];
   const dailyBudget = intIn(f.dailyBudget, LIMITS.budgetMin, LIMITS.budgetMax);
   if (dailyBudget === null) return { ok: false, message: `1日の予算は ${LIMITS.budgetMin}〜${LIMITS.budgetMax.toLocaleString("ja-JP")}円の整数にしてください。` };
   const defaultBid = intIn(f.defaultBid, LIMITS.bidMin, LIMITS.bidMax);
@@ -68,7 +89,7 @@ export function parseDraftForm(f: { targeting: unknown; name: unknown; listingId
     if (k.keywords.length === 0) return { ok: false, message: "マニュアルにはキーワードを1つ以上入れてください。" };
     keywords = k.keywords;
   }
-  return { ok: true, value: { targeting, name, listingId, dailyBudget, defaultBid, keywords } };
+  return { ok: true, value: { targeting, name, listingId, listingIds, dailyBudget, defaultBid, keywords } };
 }
 
 /** 名前の決まった形（初期値）：機種 SPオート 2026-12 */
@@ -101,19 +122,30 @@ export function createAdGroupBody(campaignId: string, name: string, defaultBid: 
   return { adGroups: [{ adProduct: SP, campaignId, name: name.slice(0, 120), state: "ENABLED", bid: { defaultBid } }] };
 }
 
-/** 広告：出品者は出品 SKU で広告する */
-export function createAdBody(adGroupId: string, sellerSku: string) {
+/** 広告：出品者は出品 SKU で広告する。SKU ごとに1つ（まとめて作る） */
+export function createAdBody(adGroupId: string, sellerSkus: string | string[]) {
   return {
-    ads: [
-      {
-        adGroupId,
-        adProduct: SP,
-        adType: "PRODUCT_AD",
-        state: "ENABLED",
-        creative: { productCreative: { productCreativeSettings: { advertisedProduct: { productId: sellerSku, productIdType: "SKU" } } } },
-      },
-    ],
+    ads: (Array.isArray(sellerSkus) ? sellerSkus : [sellerSkus]).map((sellerSku) => ({
+      adGroupId,
+      adProduct: SP,
+      adType: "PRODUCT_AD",
+      state: "ENABLED",
+      creative: { productCreative: { productCreativeSettings: { advertisedProduct: { productId: sellerSku, productIdType: "SKU" } } } },
+    })),
   };
+}
+
+/** 広告をまとめて作った返事：index ごとの広告の ID と、失敗の理由（最初の1つ） */
+export function createdAds(body: unknown): { ids: Map<number, string>; error: string | null } {
+  const b = (body ?? {}) as Multi;
+  const ids = new Map<number, string>();
+  for (const s of b.success ?? []) {
+    const raw = (s.ad as Record<string, unknown> | undefined)?.adId;
+    const id = typeof raw === "number" ? String(raw) : typeof raw === "string" ? raw : "";
+    if (typeof s.index === "number" && /^[0-9]{1,30}$/.test(id)) ids.set(s.index, id);
+  }
+  const msg = b.error?.[0]?.errors?.[0]?.message;
+  return { ids, error: (b.error?.length ?? 0) > 0 ? (typeof msg === "string" ? msg : "作れなかった広告があります").slice(0, 200) : null };
 }
 
 export function createKeywordsBody(adGroupId: string, keywords: DraftKeyword[], defaultBid: number) {
@@ -155,9 +187,10 @@ export function createdTargets(body: unknown): { done: number[]; error: string |
 
 export type KeywordRec = { keyword: string; bids: Partial<Record<MatchType, number>> };
 
-/** 機種の ASIN から、クリックの多い順に最大100件 */
-export function keywordRecRequest(asin: string) {
-  return { recommendationType: "KEYWORDS_FOR_ASINS", asins: [asin], maxRecommendations: 100, sortDimension: "CLICKS", locale: "ja_JP", bidsEnabled: true };
+/** 機種の ASIN（複数可）から、クリックの多い順に最大100件 */
+export function keywordRecRequest(asins: string | string[]) {
+  const list = [...new Set(Array.isArray(asins) ? asins : [asins])].slice(0, LIMITS.listingsMax);
+  return { recommendationType: "KEYWORDS_FOR_ASINS", asins: list, maxRecommendations: 100, sortDimension: "CLICKS", locale: "ja_JP", bidsEnabled: true };
 }
 
 /** 返事を読む。おすすめの入札は一致の種類ごと（あれば中央値、なければ bid）。円の整数・2円以上に */
@@ -219,15 +252,15 @@ export function sdTargetText(t: SdTarget): string {
   return t.kind === "asin" ? `${SD_TARGET_LABEL.asin}（${t.value}）` : t.lookback ? `${SD_TARGET_LABEL[t.kind]}（${t.lookback}日）` : SD_TARGET_LABEL[t.kind];
 }
 
-export type SdDraftInput = { name: string; listingId: number; dailyBudget: number; defaultBid: number; tactic: SdTactic; targets: SdTarget[] };
+export type SdDraftInput = { name: string; listingId: number; listingIds: number[]; dailyBudget: number; defaultBid: number; tactic: SdTactic; targets: SdTarget[] };
 
 /** SD の下書きの入力を確かめる。狙い方ごとに選べるターゲットだけ */
-export function parseSdForm(f: { tactic: unknown; name: unknown; listingId: unknown; dailyBudget: unknown; defaultBid: unknown; kinds: unknown[]; asins: unknown; lookback: unknown }):
+export function parseSdForm(f: { tactic: unknown; name: unknown; listingId: unknown; listingIds?: unknown[]; dailyBudget: unknown; defaultBid: unknown; kinds: unknown[]; asins: unknown; lookback: unknown }):
   | { ok: true; value: SdDraftInput }
   | { ok: false; message: string } {
   const tactic = f.tactic === "T00020" || f.tactic === "T00030" ? f.tactic : null;
   if (!tactic) return { ok: false, message: "SD の狙い方（商品ターゲティングかオーディエンス）を選んでください。" };
-  const base = parseDraftForm({ targeting: "manual", name: f.name, listingId: f.listingId, dailyBudget: f.dailyBudget, defaultBid: f.defaultBid, keywords: "x" });
+  const base = parseDraftForm({ targeting: "manual", name: f.name, listingId: f.listingId, listingIds: f.listingIds, dailyBudget: f.dailyBudget, defaultBid: f.defaultBid, keywords: "x" });
   if (!base.ok) return base;
   const kinds = [...new Set(f.kinds.filter((k): k is SdTargetKind => typeof k === "string" && k in TACTIC_OF && TACTIC_OF[k as SdTargetKind] === tactic))];
   const targets: SdTarget[] = [];
@@ -247,8 +280,8 @@ export function parseSdForm(f: { tactic: unknown; name: unknown; listingId: unkn
     }
   }
   if (targets.length === 0) return { ok: false, message: "狙う相手を1つ以上選んでください。" };
-  const { name, listingId, dailyBudget, defaultBid } = base.value;
-  return { ok: true, value: { name, listingId, dailyBudget, defaultBid, tactic, targets } };
+  const { name, listingId, listingIds, dailyBudget, defaultBid } = base.value;
+  return { ok: true, value: { name, listingId, listingIds, dailyBudget, defaultBid, tactic, targets } };
 }
 
 /** SD のキャンペーン：開始日は今日（日本時間、YYYYMMDD）、毎日の予算、クリック課金 */
@@ -258,8 +291,8 @@ export function sdCampaignBody(d: { name: string; tactic: SdTactic; dailyBudget:
 export function sdAdGroupBody(campaignId: string, name: string, defaultBid: number) {
   return [{ campaignId: Number(campaignId), name: name.slice(0, 120), defaultBid, bidOptimization: "clicks", state: "enabled" }];
 }
-export function sdProductAdBody(campaignId: string, adGroupId: string, sellerSku: string) {
-  return [{ campaignId: Number(campaignId), adGroupId: Number(adGroupId), sku: sellerSku, state: "enabled" }];
+export function sdProductAdBody(campaignId: string, adGroupId: string, sellerSkus: string | string[]) {
+  return (Array.isArray(sellerSkus) ? sellerSkus : [sellerSkus]).map((sku) => ({ campaignId: Number(campaignId), adGroupId: Number(adGroupId), sku, state: "enabled" }));
 }
 
 /** ターゲットの式（SD の API の形） */

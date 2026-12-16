@@ -6,7 +6,7 @@ import { addAiNotes } from "@/lib/amazon-ads/ai-notes";
 import { approveProposal, generateProposals, rejectProposal, setTargetRatioPct } from "@/lib/amazon-ads/proposals";
 import { createFromDraft, discardDraft, loadSbAssets, recommendKeywords, saveDraft, saveSbDraft, saveSdDraft, type SbAssets } from "@/lib/amazon-ads/create";
 import type { KeywordRec, SbFormat } from "@/lib/amazon-ads/create-calc";
-import { parseDraftForm, parseSbForm, parseSdForm } from "@/lib/amazon-ads/create-calc";
+import { parseDraftForm, parseListingIds, parseSbForm, parseSdForm } from "@/lib/amazon-ads/create-calc";
 import { redirect } from "next/navigation";
 
 // 広告の変更案の操作。代表だけ（ルール4：広告の変更は人の承認を通す）。
@@ -63,6 +63,7 @@ export async function saveDraftAction(_prev: AdsActionState, formData: FormData)
       tactic: kind,
       name: formData.get("name"),
       listingId: formData.get("listingId"),
+      listingIds: formData.getAll("listingId"),
       dailyBudget: formData.get("dailyBudget"),
       defaultBid: formData.get("defaultBid"),
       kinds: formData.getAll("sdKind"),
@@ -113,6 +114,7 @@ export async function saveDraftAction(_prev: AdsActionState, formData: FormData)
     targeting: kind,
     name: formData.get("name"),
     listingId: formData.get("listingId"),
+    listingIds: formData.getAll("listingId"),
     dailyBudget: formData.get("dailyBudget"),
     defaultBid: formData.get("defaultBid"),
     keywords: formData.get("keywords"),
@@ -147,9 +149,9 @@ export type RecState = { ok: true; keywords: KeywordRec[] } | { ok: false; messa
 /** おすすめキーワードを見る（読むだけ。何も作らない） */
 export async function recommendAction(_prev: RecState, formData: FormData): Promise<RecState> {
   const viewer = await requireAds("/ads/new");
-  const listingId = Number(formData.get("listingId"));
-  if (!Number.isSafeInteger(listingId) || listingId <= 0) return { ok: false, message: "広告する機種（出品）を選んでください。" };
-  return recommendKeywords(viewer.user.id, listingId);
+  const ids = parseListingIds(formData.getAll("listingId"));
+  if (!ids) return { ok: false, message: "広告する機種（出品）を選んでください。" };
+  return recommendKeywords(viewer.user.id, ids);
 }
 
 export type SbAssetsState = ({ ok: true } & SbAssets) | { ok: false; message: string } | null;

@@ -133,7 +133,22 @@ async function Ads() {
                   <span className="font-medium">{d.name}</span>
                 </div>
                 <div className="text-sm text-stone-700">
-                  機種 <span className="font-mono">{d.skuCode}</span>（{d.sellerSku}・{d.asin}）・1日の予算 {yen(d.dailyBudget)}・入札 {yen(d.defaultBid)}
+                  {d.listings.length > 1 ? (
+                    <>
+                      出品 {d.listings.length}つ：
+                      {d.listings.map((l, i) => (
+                        <span key={l.sellerSku} className="font-mono text-xs">
+                          {i > 0 && "、"}
+                          {l.skuCode}（{l.asin}）{l.adId && <span className="text-green-800">作成済み</span>}
+                        </span>
+                      ))}
+                    </>
+                  ) : (
+                    <>
+                      機種 <span className="font-mono">{d.skuCode}</span>（{d.sellerSku}・{d.asin}）
+                    </>
+                  )}
+                  ・1日の予算 {yen(d.dailyBudget)}・入札 {yen(d.defaultBid)}
                 </div>
                 {d.adProduct === "sb" && (
                   <div className="text-sm text-stone-700">

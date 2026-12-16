@@ -37,7 +37,7 @@ describe("下書きの入力", () => {
   it("値をそろえて確かめる。オートのキーワードは捨てる", () => {
     expect(parseDraftForm(base)).toEqual({
       ok: true,
-      value: { targeting: "manual", name: "テスト キャンペーン", listingId: 3, dailyBudget: 1000, defaultBid: 50, keywords: [{ keyword: "ゲーミングpc", matchType: "EXACT", bid: null }] },
+      value: { targeting: "manual", name: "テスト キャンペーン", listingId: 3, listingIds: [3], dailyBudget: 1000, defaultBid: 50, keywords: [{ keyword: "ゲーミングpc", matchType: "EXACT", bid: null }] },
     });
     expect(parseDraftForm({ ...base, targeting: "auto" })).toMatchObject({ ok: true, value: { keywords: [] } });
   });
@@ -114,7 +114,7 @@ describe("SD の下書き", () => {
     const r = parseSdForm({ ...base, tactic: "T00020", kinds: ["similar_product", "asin", "views_exact"], asins: "b0abcdefgh, B0ABCDEFGH\nB0ZZZZZZZ1" });
     expect(r).toEqual({
       ok: true,
-      value: { name: "テスト SD", listingId: 3, dailyBudget: 1000, defaultBid: 40, tactic: "T00020", targets: [{ kind: "similar_product" }, { kind: "asin", value: "B0ABCDEFGH" }, { kind: "asin", value: "B0ZZZZZZZ1" }] },
+      value: { name: "テスト SD", listingId: 3, listingIds: [3], dailyBudget: 1000, defaultBid: 40, tactic: "T00020", targets: [{ kind: "similar_product" }, { kind: "asin", value: "B0ABCDEFGH" }, { kind: "asin", value: "B0ZZZZZZZ1" }] },
     });
     expect(parseSdForm({ ...base, tactic: "T00020", kinds: ["asin"], asins: "X123" })).toMatchObject({ ok: false, message: expect.stringContaining("X123") });
     expect(parseSdForm({ ...base, tactic: "T00020", kinds: [] })).toMatchObject({ ok: false });
@@ -319,5 +319,27 @@ describe("SB のコレクション・ストアスポットライト", () => {
         ],
       },
     });
+  });
+});
+
+describe("複数の出品（SKU）", () => {
+  it("出品の並び：重なりは1つに、1〜20個", async () => {
+    const { parseListingIds, parseDraftForm } = await import("./create-calc");
+    expect(parseListingIds(["3", "5", "3"])).toEqual([3, 5]);
+    expect(parseListingIds([])).toBeNull();
+    expect(parseListingIds(["x"])).toBeNull();
+    expect(parseListingIds(Array.from({ length: 21 }, (_, i) => String(i + 1)))).toBeNull();
+    expect(parseDraftForm({ targeting: "auto", name: "n", listingId: "3", listingIds: ["3", "7"], dailyBudget: "1000", defaultBid: "40", keywords: "" })).toMatchObject({
+      ok: true, value: { listingId: 3, listingIds: [3, 7] },
+    });
+  });
+  it("広告は SKU ごと。返事は index ごとの ID。おすすめキーワードは ASIN をまとめて頼む", async () => {
+    const { createAdBody, createdAds, keywordRecRequest, sdProductAdBody } = await import("./create-calc");
+    expect(createAdBody("9", ["A-1", "B-2"]).ads.map((a) => a.creative.productCreative.productCreativeSettings.advertisedProduct.productId)).toEqual(["A-1", "B-2"]);
+    const r = createdAds({ success: [{ index: 1, ad: { adId: "77" } }], error: [{ index: 0, errors: [{ message: "bad" }] }] });
+    expect([...r.ids]).toEqual([[1, "77"]]);
+    expect(r.error).toBe("bad");
+    expect(keywordRecRequest(["B0A", "B0B", "B0A"]).asins).toEqual(["B0A", "B0B"]);
+    expect(sdProductAdBody("1", "2", ["A-1", "B-2"])).toHaveLength(2);
   });
 });
