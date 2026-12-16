@@ -79,7 +79,7 @@ describe("在庫ファイルの書き出し", () => {
     expect(p.rows.map((r) => `${r.kind}:${r.sku}:${r.action}`)).toEqual(["child:DM-5070:create", "child:DM-5060:create"]);
     expect(p.priced.map((x) => x.price)).toEqual([249801, 205800]);
     const k2 = p.rows[0];
-    expect(Object.fromEntries(k2.cells)).toMatchObject({ item_sku: "DM-5070", update_delete: "Update", parent_child: "child", parent_sku: "DM-PARENT", relationship_type: "variation", standard_price: 249801, quantity: 5, bullet_point1: "【特長】RTX 5070で快適" });
+    expect(Object.fromEntries(k2.cells)).toMatchObject({ item_sku: "DM-5070", update_delete: "Update", parent_child: "child", parent_sku: "DME-PARENT", relationship_type: "variation", standard_price: 249801, quantity: 5, bullet_point1: "【特長】RTX 5070で快適" });
   });
 
   it("書き出す：売価を確かめていなければ止め、確かめたら作って照合し、記録する", async () => {

@@ -1,4 +1,5 @@
 import "server-only";
+import { freezeEstCost } from "@/lib/listing/variance";
 import type { PoolClient } from "pg";
 import { isMgmtNo, mgmtNoFromLabel, normalizeCode } from "@/lib/codes";
 import { query, withActor } from "@/lib/db";
@@ -405,6 +406,8 @@ export async function finishAssembly(workerId: number, rawMgmtNo: string): Promi
           WHERE id = $1`,
         [unit.id, workerId, kind === "parts" ? "ready" : "inspecting"],
       );
+      // 出品台帳の見込み原価を、この時点の見込みで固める（見込みと実績の差を月に1回見るため。PC だけ）
+      if (kind !== "parts") await freezeEstCost(client, unit.id, unit.sku_id);
       return kind === "parts"
         ? { ok: true, message: `${mgmtNo} の梱包が完了しました。管理番号のシールを貼って、出荷待ちの棚へ置いてください。` }
         : { ok: true, message: `${mgmtNo} の組立が完了しました。検品に回してください。` };

@@ -77,7 +77,7 @@ export function ledgerBackup(over: { seriesName?: string; extraChild?: boolean; 
         id: `${x}s1`,
         name: over.seriesName ?? "ダミーシリーズ",
         code: "DM",
-        parentSku: "DM-PARENT",
+        parentSku: `DM${x.toUpperCase()}-PARENT`,
         parentLive: true,
         productType: "PERSONAL_COMPUTER",
         variationTheme: "GRAPHICS_COPROCESSOR",
