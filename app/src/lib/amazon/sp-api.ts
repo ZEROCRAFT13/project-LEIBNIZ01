@@ -75,6 +75,16 @@ export type ListingQtyApi = {
   ): Promise<{ status: string; issues: { code: string; severity: string }[] }>;
 };
 
+/** レポート（Reports API 2021-06-30）。出品詳細レポートを読むのに使う（読むだけ） */
+export type ReportsApi = {
+  /** レポートを頼む。reportId を返す */
+  createReport(reportType: "GET_MERCHANT_LISTINGS_ALL_DATA"): Promise<string>;
+  /** 頼んだレポートの様子。DONE なら reportDocumentId がある */
+  getReport(reportId: string): Promise<{ status: string; documentId: string | null }>;
+  /** できたレポートの中身（バイト列。gzip なら解いて返す） */
+  downloadReport(documentId: string): Promise<Uint8Array>;
+};
+
 /** 出荷通知の1箱分（Orders API v0 confirmShipment の packageDetail） */
 export type ShipConfirmPackage = {
   packageReferenceId: string;
@@ -164,6 +174,7 @@ export function createSpApi(
   ShipConfirmApi &
   FbaInventoryApi &
   ListingQtyApi &
+  ReportsApi &
   FinanceApi & {
     getAccessToken(): Promise<string>;
   } {
@@ -358,6 +369,33 @@ export function createSpApi(
         if (!next) return out;
       }
       throw new SpApiError("取引のページが多すぎます。", null, null);
+    },
+    async createReport(reportType) {
+      const body = (await request("POST", "/reports/2021-06-30/reports", null, { reportType, marketplaceIds: [JP_MARKETPLACE_ID] })) as { reportId?: unknown } | null;
+      const id = typeof body?.reportId === "string" ? body.reportId : "";
+      if (!/^[0-9A-Za-z_-]{1,64}$/.test(id)) throw new SpApiError("レポートを頼んだ返事が読めません。", null, null);
+      return id;
+    },
+    async getReport(reportId) {
+      if (!/^[0-9A-Za-z_-]{1,64}$/.test(reportId)) throw new SpApiError("レポートの ID の形がちがいます。", null, null);
+      const body = (await request("GET", `/reports/2021-06-30/reports/${reportId}`, null)) as { processingStatus?: unknown; reportDocumentId?: unknown } | null;
+      const doc = typeof body?.reportDocumentId === "string" && /^[0-9A-Za-z._-]{1,200}$/.test(body.reportDocumentId) ? body.reportDocumentId : null;
+      return { status: String(body?.processingStatus ?? ""), documentId: doc };
+    },
+    async downloadReport(documentId) {
+      if (!/^[0-9A-Za-z._-]{1,200}$/.test(documentId)) throw new SpApiError("レポートの文書の ID の形がちがいます。", null, null);
+      const body = (await request("GET", `/reports/2021-06-30/documents/${documentId}`, null)) as { url?: unknown; compressionAlgorithm?: unknown } | null;
+      const url = typeof body?.url === "string" && body.url.startsWith("https://") ? body.url : null;
+      if (!url) throw new SpApiError("レポートの置き場所が読めません。", null, null);
+      // 置き場所は期限付きの URL（S3）。合言葉は付けない
+      const res = await call(url, { method: "GET", signal: AbortSignal.timeout(60_000) });
+      if (!res.ok) throw new SpApiError(`レポートを取れませんでした（${res.status}）。`, res.status, null);
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      if (body?.compressionAlgorithm === "GZIP") {
+        const { gunzipSync } = await import("node:zlib");
+        return new Uint8Array(gunzipSync(bytes));
+      }
+      return bytes;
     },
     async getOrder(orderNo) {
       if (!/^\d{3}-\d{7}-\d{7}$/.test(orderNo)) throw new SpApiError("注文番号の形がちがいます。", null, null);
