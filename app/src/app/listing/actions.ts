@@ -9,7 +9,7 @@ import { ackChildPrice, fillSuggestedPrices, savePricingSettings, setChildPrice,
 import { parseSettingsInput } from "@/lib/listing/pricing-calc";
 import { alignSkus, saveSeriesTemplates, setChildFeat } from "@/lib/listing/texts";
 import { saveListingFile } from "@/lib/listing/files";
-import { setGenDefaults, setLogo, setPartPhoto } from "@/lib/listing/images";
+import { savePartImage, saveSeriesImageGen, saveSharedImageGen, setGenDefaults, setLogo, setPartPhoto } from "@/lib/listing/images";
 import { confirmPriceColumn, runExport, saveColumnRule, undoExport, uploadTemplate, type Preset } from "@/lib/listing/export";
 import { parseLedgerBackup } from "@/lib/listing/ledger-import-calc";
 
@@ -223,6 +223,42 @@ export async function setGenDefaultsAction(_prev: SimpleState, formData: FormDat
   const id = idOf(formData.get("seriesId"));
   if (!id) return { ok: false, message: "シリーズの指定が正しくありません。" };
   const r = await setGenDefaults(viewer.user.id, id);
+  if (r.ok) refresh();
+  return r;
+}
+
+const jsonOf = (v: FormDataEntryValue | null): unknown => {
+  try {
+    return JSON.parse(String(v ?? ""));
+  } catch {
+    return null;
+  }
+};
+
+/** シリーズの画像の文言を保存する（入力は JSON。検証は imgtext-calc.ts） */
+export async function saveSeriesImageGenAction(_prev: SimpleState, formData: FormData): Promise<SimpleState> {
+  const viewer = await requireManager("/listing");
+  const id = idOf(formData.get("seriesId"));
+  if (!id) return { ok: false, message: "シリーズの指定が正しくありません。" };
+  const r = await saveSeriesImageGen(viewer.user.id, id, jsonOf(formData.get("data")));
+  if (r.ok) refresh();
+  return r;
+}
+
+/** 共通の画像の文言を保存する */
+export async function saveSharedImageGenAction(_prev: SimpleState, formData: FormData): Promise<SimpleState> {
+  const viewer = await requireManager("/listing");
+  const r = await saveSharedImageGen(viewer.user.id, jsonOf(formData.get("data")));
+  if (r.ok) refresh();
+  return r;
+}
+
+/** 出品用の部品の画像の文言を保存する */
+export async function savePartImageAction(_prev: SimpleState, formData: FormData): Promise<SimpleState> {
+  const viewer = await requireManager("/listing");
+  const id = idOf(formData.get("partId"));
+  if (!id) return { ok: false, message: "部品の指定が正しくありません。" };
+  const r = await savePartImage(viewer.user.id, id, jsonOf(formData.get("data")));
   if (r.ok) refresh();
   return r;
 }

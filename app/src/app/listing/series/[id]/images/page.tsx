@@ -7,6 +7,7 @@ import { requireManager } from "@/lib/auth/session";
 import { SLOTS } from "@/lib/listing/imagegen-calc";
 import { getSeriesImages } from "@/lib/listing/images";
 import { GenDefaultsButton, ImageMaker, ManualUpload } from "../../../images/maker";
+import { SeriesGenForm } from "../../../images/text-forms";
 
 export const metadata: Metadata = { title: "商品画像 | 出品台帳 | ZERO-BIT" };
 
@@ -34,7 +35,7 @@ async function Images({ params }: { params: PageProps<"/listing/series/[id]/imag
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold">商品画像</h1>
         <Link href="/listing/media" className="text-sm text-blue-800 hover:underline">
-          素材（写真・ロゴ）
+          素材と共通の文言
         </Link>
       </div>
       <Card title="作る画像" aside={s.genOn ? `${s.items.length}枚（できている ${s.items.filter((i) => i.exists).length}）` : "設定なし"}>
@@ -68,6 +69,17 @@ async function Images({ params }: { params: PageProps<"/listing/series/[id]/imag
           )}
         </div>
       </Card>
+      {s.genOn && (
+        <Card title="画像の文言">
+          <div className="px-5 py-4">
+            <SeriesGenForm seriesId={s.id} initial={s.gen} tokens={s.tokens} />
+            <p className="mt-4 text-xs leading-5 text-stone-600">
+              ゲームの名前・CPU の仕様の見出しなど、どのシリーズでも同じ文言は<Link href="/listing/media" className="text-blue-800 hover:underline">素材と共通の文言</Link>で、
+              CPU・グラボごとの文言（型番・見出し・fps）は出品用の部品の画面で直します。
+            </p>
+          </div>
+        </Card>
+      )}
       {s.manual.length > 0 && (
         <Card title="手で作った画像" aside={`${s.manual.length}枚（上げてある ${s.manual.filter((m) => m.exists).length}）`}>
           <div className="flex flex-col gap-3 px-5 py-4 text-sm">

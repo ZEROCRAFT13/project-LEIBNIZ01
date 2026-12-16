@@ -22,7 +22,7 @@ export default function ListingPage() {
             在庫ファイルの書き出し
           </Link>
           <Link href="/listing/media" className="text-sm text-blue-800 hover:underline">
-            素材（写真・ロゴ）
+            素材と共通の文言
           </Link>
           <Link href="/listing/variance" className="text-sm text-blue-800 hover:underline">
             見込みと実績の差
