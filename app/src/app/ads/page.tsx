@@ -31,6 +31,9 @@ function change(p: ProposalRow): string {
   if (p.kind === "budget") return `1日の予算 ${yen(p.currentValue)} → ${yen(p.proposedValue)}`;
   if (p.kind === "pause") return "キャンペーンを止める";
   if (p.kind === "resume") return "キャンペーンを再開する";
+  if (p.kind === "bid") return `入札 ${yen(p.currentValue)} → ${yen(p.proposedValue)}（${p.targetText ?? "ターゲット"}${p.targetMatch ? ` ${p.targetMatch}` : ""}）`;
+  if (p.kind === "keyword_add") return `キーワード「${p.keyword}」を完全一致で追加（入札 ${yen(p.proposedValue)}${p.adGroupName ? `・${p.adGroupName}` : ""}）`;
+  if (p.kind === "keyword_negative") return `検索語句「${p.keyword}」を完全一致で除外${p.adGroupName ? `（${p.adGroupName}）` : ""}`;
   return PROPOSAL_KIND_LABEL[p.kind];
 }
 
@@ -50,7 +53,7 @@ async function Ads() {
       <header className="flex flex-col gap-2">
         <h1 className="text-2xl font-bold">広告の変更案</h1>
         <p className="text-sm leading-7 text-stone-700">
-          実績と在庫から、プログラムが決まりで案を作ります（1日1回、広告の実績を読んだあと）。「承認して反映」を押すまで、広告は何も変わりません。入札とキーワードの案は、キーワードごとの実績を読むようになってから出します。
+          実績と在庫から、プログラムが決まりで案を作ります（1日1回、広告の実績を読んだあと）。「承認して反映」を押すまで、広告は何も変わりません。予算・停止・再開はキャンペーンの実績と在庫から、入札・キーワードの追加と除外はキーワードと検索語句ごとの14日の実績から作ります。
         </p>
       </header>
 

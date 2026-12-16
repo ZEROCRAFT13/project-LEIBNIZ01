@@ -1,10 +1,17 @@
 import "server-only";
 import { adsConfigFromEnv, breakevenAcosPct, type AdProduct, type AdsConfig } from "@/lib/amazon-ads/calc";
-import { AdsError, updateCampaign, type Fetch } from "@/lib/amazon-ads/client";
+import { AdsError, createTargets, updateCampaign, updateTargets, type Fetch } from "@/lib/amazon-ads/client";
 import { getAdsAccess } from "@/lib/amazon-ads/connection";
 import {
+  bidProposal,
   budgetProposal,
   campaignUpdateBody,
+  createdTargetId,
+  createKeywordBody,
+  harvestProposal,
+  negativeProposal,
+  normKeyword,
+  targetBidBody,
   parseRatioPct,
   stockProposal,
   targetAcosPct,
@@ -72,6 +79,10 @@ type Candidate = {
   proposedValue: number | null;
   reason: string;
   basis: Record<string, unknown>;
+  adGroupId?: string | null;
+  targetId?: string | null;
+  keyword?: string | null;
+  matchType?: string | null;
 };
 
 export type GenerateSummary = { created: number; kept: number; expired: number };
@@ -121,6 +132,8 @@ export async function generateProposals(actor: Actor = SYSTEM, now: Date = new D
   );
 
   const cands: Candidate[] = [];
+  // キャンペーンごとの目標 ACOS と、入札・キーワードの案を出してよいか（配信中で、止める案が出ていない）
+  const camp = new Map<string, { target: number | null; active: boolean; skuIds: number[] }>();
   for (const c of campaigns) {
     const skus = c.skus ?? [];
     // 広告している機種の損益分岐のうち、いちばん低いもの（いちばん厳しい）。機種が分からなければ全体
@@ -128,6 +141,7 @@ export async function generateProposals(actor: Actor = SYSTEM, now: Date = new D
     const breakeven = known.length > 0 ? Math.min(...known) : be.overall;
     const target = targetAcosPct(breakeven, ratio);
     const stock = stockProposal({ state: c.state, skus: skus.map((s) => ({ code: s.code, sellable: Number(s.sellable) })), pausedByStockProposal: c.paused_by_stock });
+    camp.set(c.campaign_id, { target, active: c.state === "ENABLED" && !stock, skuIds: skus.map((s) => s.id) });
     if (stock) {
       cands.push({ kind: stock.kind, adProduct: c.ad_product, campaignId: c.campaign_id, currentValue: null, proposedValue: null, reason: stock.reason, basis: stock.basis });
       continue; // 止める・再開するときは予算の案を出さない
@@ -148,21 +162,32 @@ export async function generateProposals(actor: Actor = SYSTEM, now: Date = new D
       cands.push({ kind: "budget", adProduct: c.ad_product, campaignId: c.campaign_id, currentValue: c.daily_budget, proposedValue: b.proposed, reason: b.reason, basis: { ...b.basis, ratioPct: ratio } });
   }
 
+  cands.push(...(await bidCandidates(camp)), ...(await keywordCandidates(camp)));
+
   return withActor(actor, async (c) => {
     const open = (
-      await c.query<{ id: number; kind: ProposalKind; campaign_id: string; proposed_value: number | null }>(
-        `SELECT id, kind, campaign_id, proposed_value FROM core.ad_change_proposals
-          WHERE status = 'proposed' AND kind IN ('budget', 'pause', 'resume') FOR UPDATE`,
-      )
+      await c.query<{
+        id: number;
+        kind: ProposalKind;
+        campaign_id: string;
+        ad_group_id: string | null;
+        target_id: string | null;
+        keyword: string | null;
+        match_type: string | null;
+        proposed_value: number | null;
+      }>(`SELECT id, kind, campaign_id, ad_group_id, target_id, keyword, match_type, proposed_value FROM core.ad_change_proposals WHERE status = 'proposed' FOR UPDATE`)
     ).rows;
-    const key = (k: string, id: string) => `${k}:${id}`;
-    const want = new Map(cands.map((x) => [key(x.kind, x.campaignId), x]));
+    const key = (k: string, campaignId: string, adGroupId?: string | null, targetId?: string | null, keyword?: string | null, matchType?: string | null) =>
+      [k, campaignId, adGroupId ?? "", targetId ?? "", keyword ?? "", matchType ?? ""].join("\u0000");
+    const keyOf = (w: Candidate) => key(w.kind, w.campaignId, w.adGroupId, w.targetId, w.keyword, w.matchType);
+    const want = new Map(cands.map((x) => [keyOf(x), x]));
     const out: GenerateSummary = { created: 0, kept: 0, expired: 0 };
     const keep = new Set<string>();
     for (const o of open) {
-      const w = want.get(key(o.kind, o.campaign_id));
+      const k = key(o.kind, o.campaign_id, o.ad_group_id, o.target_id, o.keyword, o.match_type);
+      const w = want.get(k);
       if (w && w.proposedValue === o.proposed_value) {
-        keep.add(key(o.kind, o.campaign_id));
+        keep.add(k);
         out.kept += 1;
       } else {
         await c.query(`UPDATE core.ad_change_proposals SET status = 'expired', error = '作り直したときに当てはまらなくなった' WHERE id = $1`, [o.id]);
@@ -170,11 +195,12 @@ export async function generateProposals(actor: Actor = SYSTEM, now: Date = new D
       }
     }
     for (const w of cands) {
-      if (keep.has(key(w.kind, w.campaignId))) continue;
+      if (keep.has(keyOf(w))) continue;
+      keep.add(keyOf(w));
       await c.query(
-        `INSERT INTO core.ad_change_proposals (kind, ad_product, campaign_id, current_value, proposed_value, reason, basis)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-        [w.kind, w.adProduct, w.campaignId, w.currentValue, w.proposedValue, w.reason, JSON.stringify(w.basis)],
+        `INSERT INTO core.ad_change_proposals (kind, ad_product, campaign_id, ad_group_id, target_id, keyword, match_type, current_value, proposed_value, reason, basis)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+        [w.kind, w.adProduct, w.campaignId, w.adGroupId ?? null, w.targetId ?? null, w.keyword ?? null, w.matchType ?? null, w.currentValue, w.proposedValue, w.reason, JSON.stringify(w.basis)],
       );
       out.created += 1;
     }
@@ -185,6 +211,114 @@ export async function generateProposals(actor: Actor = SYSTEM, now: Date = new D
     );
     return out;
   });
+}
+
+type CampInfo = Map<string, { target: number | null; active: boolean; skuIds: number[] }>;
+
+/** 入札の案：自分の入札額を持つ、配信中のターゲットの14日の実績から */
+async function bidCandidates(camp: CampInfo): Promise<Candidate[]> {
+  const rows = await query<{
+    ad_product: AdProduct;
+    campaign_id: string;
+    ad_group_id: string | null;
+    target_id: string;
+    expression: string;
+    match_type: string | null;
+    target_type: string;
+    bid: number;
+    clicks: number;
+    orders: number;
+    cost: number;
+    sales: number;
+  }>(
+    `SELECT t.ad_product, t.campaign_id, t.ad_group_id, t.target_id, t.expression, t.match_type, t.target_type, t.bid,
+            sum(s.clicks)::int AS clicks, sum(s.orders)::int AS orders, sum(s.cost)::int AS cost, sum(s.sales)::int AS sales
+       FROM core.ad_targets t JOIN core.ad_target_stats s ON s.target_id = t.target_id AND s.ad_product = t.ad_product
+      WHERE t.state = 'ENABLED' AND NOT t.negative AND t.bid IS NOT NULL
+      GROUP BY t.target_id
+      ORDER BY t.target_id`,
+  );
+  const out: Candidate[] = [];
+  for (const r of rows) {
+    const c = camp.get(r.campaign_id);
+    if (!c?.active) continue;
+    const what = r.target_type === "keyword" ? `キーワード「${r.expression}」${r.match_type ? `（${r.match_type}）` : ""}` : `ターゲット「${r.expression.slice(0, 60)}」`;
+    const p = bidProposal({ bid: r.bid, clicks: r.clicks, orders: r.orders, cost: r.cost, sales: r.sales, targetPct: c.target, label: what });
+    if (p)
+      out.push({ kind: "bid", adProduct: r.ad_product, campaignId: r.campaign_id, adGroupId: r.ad_group_id, targetId: r.target_id, currentValue: r.bid, proposedValue: p.proposed, reason: p.reason, basis: p.basis });
+  }
+  return out;
+}
+
+/** キーワードの追加・除外の案：検索語句の14日の実績から（SP・SB） */
+async function keywordCandidates(camp: CampInfo): Promise<Candidate[]> {
+  const terms = await query<{
+    ad_product: "sp" | "sb";
+    campaign_id: string;
+    ad_group_id: string | null;
+    targeting: string | null;
+    search_term: string;
+    clicks: number;
+    orders: number;
+    cost: number;
+    sales: number;
+  }>(
+    `SELECT s.ad_product, s.campaign_id, s.ad_group_id, c.targeting, s.search_term,
+            sum(s.clicks)::int AS clicks, sum(s.orders)::int AS orders, sum(s.cost)::int AS cost, sum(s.sales)::int AS sales
+       FROM core.ad_search_term_stats s JOIN core.ad_campaigns c ON c.campaign_id = s.campaign_id
+      GROUP BY s.ad_product, s.campaign_id, s.ad_group_id, c.targeting, s.search_term
+      ORDER BY s.campaign_id, s.search_term`,
+  );
+  if (terms.length === 0) return [];
+  // 今あるキーワード（完全一致の追加先・除外）と、マニュアルの SP の広告グループ（オートから足す先）
+  const existing = await query<{ campaign_id: string; ad_group_id: string | null; expression: string; negative: boolean; match_type: string | null }>(
+    `SELECT campaign_id, ad_group_id, expression, negative, match_type FROM core.ad_targets WHERE target_type = 'keyword' AND state <> 'ARCHIVED'`,
+  );
+  const has = new Set(existing.map((e) => `${e.negative ? "neg" : "pos"}:${e.ad_group_id ?? e.campaign_id}:${normKeyword(e.expression)}:${e.negative ? "" : (e.match_type ?? "")}`));
+  const hasCampNeg = new Set(existing.filter((e) => e.negative).map((e) => `${e.campaign_id}:${normKeyword(e.expression)}`));
+  const manualGroups = await query<{ campaign_id: string; ad_group_id: string; sku_ids: number[] }>(
+    `SELECT g.campaign_id, g.ad_group_id,
+            coalesce((SELECT array_agg(DISTINCT l.sku_id) FROM core.ad_ads a JOIN core.amazon_listings l ON l.asin = ANY(a.asins)
+                       WHERE a.ad_group_id = g.ad_group_id AND a.state <> 'ARCHIVED'), '{}') AS sku_ids
+       FROM core.ad_groups g JOIN core.ad_campaigns c ON c.campaign_id = g.campaign_id
+      WHERE g.ad_product = 'sp' AND g.state = 'ENABLED' AND upper(c.state) = 'ENABLED' AND c.targeting = 'manual'
+      ORDER BY g.ad_group_id`,
+  );
+  const out: Candidate[] = [];
+  for (const t of terms) {
+    const c = camp.get(t.campaign_id);
+    if (!c?.active) continue;
+    const input = { term: t.search_term, clicks: t.clicks, orders: t.orders, cost: t.cost, sales: t.sales, targetPct: c.target };
+    const neg = negativeProposal(input);
+    if (neg && t.ad_group_id && !has.has(`neg:${t.ad_group_id}:${normKeyword(t.search_term)}:`) && !hasCampNeg.has(`${t.campaign_id}:${normKeyword(t.search_term)}`)) {
+      out.push({ kind: "keyword_negative", adProduct: t.ad_product, campaignId: t.campaign_id, adGroupId: t.ad_group_id, keyword: t.search_term.slice(0, 200), matchType: "EXACT", currentValue: null, proposedValue: null, reason: neg.reason, basis: neg.basis });
+      continue;
+    }
+    const add = harvestProposal(input);
+    if (!add) continue;
+    // 足す先：マニュアル（または SB）ならその広告グループ、オートなら同じ機種を広告しているマニュアルの SP の広告グループ
+    let dest: { campaignId: string; adGroupId: string } | null = null;
+    if (t.ad_group_id && (t.ad_product === "sb" || t.targeting === "manual")) dest = { campaignId: t.campaign_id, adGroupId: t.ad_group_id };
+    else if (t.ad_product === "sp") {
+      const g = manualGroups.find((m) => m.sku_ids.some((id) => c.skuIds.includes(Number(id))));
+      if (g) dest = { campaignId: g.campaign_id, adGroupId: g.ad_group_id };
+    }
+    if (!dest || has.has(`pos:${dest.adGroupId}:${normKeyword(t.search_term)}:EXACT`)) continue;
+    if (out.some((o) => o.kind === "keyword_add" && o.adGroupId === dest.adGroupId && normKeyword(o.keyword ?? "") === normKeyword(t.search_term))) continue;
+    out.push({
+      kind: "keyword_add",
+      adProduct: dest.campaignId === t.campaign_id ? t.ad_product : "sp",
+      campaignId: dest.campaignId,
+      adGroupId: dest.adGroupId,
+      keyword: t.search_term.slice(0, 200),
+      matchType: "EXACT",
+      currentValue: null,
+      proposedValue: add.bid,
+      reason: add.reason,
+      basis: { ...add.basis, fromCampaign: t.campaign_id },
+    });
+  }
+  return out;
 }
 
 /** 1日1回（実績の読み込みのあと）。今日まだ作っていなければ作る */
@@ -204,6 +338,12 @@ export type ProposalRow = {
   proposedValue: number | null;
   reason: string;
   status: "proposed" | "applied" | "failed" | "rejected" | "expired";
+  keyword: string | null;
+  matchType: string | null;
+  targetId: string | null;
+  targetText: string | null;
+  targetMatch: string | null;
+  adGroupName: string | null;
   createdAt: Date;
   decidedAt: Date | null;
   decidedBy: string | null;
@@ -212,8 +352,11 @@ export type ProposalRow = {
 
 const SELECT_ROWS = `SELECT p.id, p.kind, p.ad_product AS "adProduct", p.campaign_id AS "campaignId", c.name AS "campaignName",
         p.current_value AS "currentValue", p.proposed_value AS "proposedValue", p.reason, p.status, p.created_at AS "createdAt",
+        p.keyword, p.match_type AS "matchType", p.target_id AS "targetId", t.expression AS "targetText", t.match_type AS "targetMatch", g.name AS "adGroupName",
         p.decided_at AS "decidedAt", u.display_name AS "decidedBy", p.error
    FROM core.ad_change_proposals p JOIN core.ad_campaigns c ON c.campaign_id = p.campaign_id
+   LEFT JOIN core.ad_targets t ON t.target_id = p.target_id
+   LEFT JOIN core.ad_groups g ON g.ad_group_id = p.ad_group_id
    LEFT JOIN core.users u ON u.id = p.decided_by`;
 
 export async function listOpenProposals(): Promise<ProposalRow[]> {
@@ -255,42 +398,63 @@ export async function approveProposal(
     kind: ProposalKind;
     ad_product: AdProduct;
     campaign_id: string;
+    ad_group_id: string | null;
+    target_id: string | null;
+    keyword: string | null;
     current_value: number | null;
     proposed_value: number | null;
     status: string;
     state: string | null;
     daily_budget: number | null;
+    target_state: string | null;
+    target_bid: number | null;
+    group_keywords: { e: string; neg: boolean; m: string | null }[] | null;
   }>(
-    `SELECT p.kind, p.ad_product, p.campaign_id, p.current_value, p.proposed_value, p.status, upper(c.state) AS state, c.daily_budget::int AS daily_budget
-       FROM core.ad_change_proposals p JOIN core.ad_campaigns c ON c.campaign_id = p.campaign_id WHERE p.id = $1`,
+    `SELECT p.kind, p.ad_product, p.campaign_id, p.ad_group_id, p.target_id, p.keyword, p.current_value, p.proposed_value, p.status,
+            upper(c.state) AS state, c.daily_budget::int AS daily_budget, t.state AS target_state, t.bid AS target_bid,
+            (SELECT json_agg(json_build_object('e', k.expression, 'neg', k.negative, 'm', k.match_type)) FROM core.ad_targets k
+              WHERE k.target_type = 'keyword' AND k.state <> 'ARCHIVED' AND (k.ad_group_id = p.ad_group_id OR (k.negative AND k.campaign_id = p.campaign_id AND k.level = 'campaign'))) AS group_keywords
+       FROM core.ad_change_proposals p JOIN core.ad_campaigns c ON c.campaign_id = p.campaign_id
+       LEFT JOIN core.ad_targets t ON t.target_id = p.target_id
+      WHERE p.id = $1`,
     [id],
   );
   if (!p || !["proposed", "failed"].includes(p.status)) return { ok: false, message: "この案はもう決まっています。画面を読み直してください。" };
-  if (!["budget", "pause", "resume"].includes(p.kind)) return { ok: false, message: "この種類の案は、まだ反映できません。" };
   if (!config) return { ok: false, message: "この環境では広告 API を使えません（本番だけ）。" };
 
+  const kw = p.keyword ? normKeyword(p.keyword) : "";
+  const groupKw = p.group_keywords ?? [];
   const stale =
-    (p.kind === "budget" && p.daily_budget !== p.current_value) || (p.kind === "pause" && p.state !== "ENABLED") || (p.kind === "resume" && p.state !== "PAUSED");
+    (p.kind === "budget" && p.daily_budget !== p.current_value) ||
+    (p.kind === "pause" && p.state !== "ENABLED") ||
+    (p.kind === "resume" && p.state !== "PAUSED") ||
+    (p.kind === "bid" && (p.target_state !== "ENABLED" || p.target_bid !== p.current_value)) ||
+    (p.kind === "keyword_add" && (p.state !== "ENABLED" || groupKw.some((k) => !k.neg && k.m === "EXACT" && normKeyword(k.e) === kw))) ||
+    (p.kind === "keyword_negative" && groupKw.some((k) => k.neg && normKeyword(k.e) === kw));
   if (stale) {
     await withActor(actor, (c) =>
       c.query(`UPDATE core.ad_change_proposals SET status = 'expired', error = '広告の設定が案を作ったときから変わっていた' WHERE id = $1 AND status = 'proposed'`, [id]),
     );
     return { ok: false, message: "広告の設定が案を作ったときから変わっていたので、反映しませんでした（案は古くなったにしました）。" };
   }
+  if ((p.kind === "keyword_add" || p.kind === "keyword_negative") && (p.ad_product === "sd" || !p.ad_group_id || !p.keyword))
+    return { ok: false, message: "この案は反映できません（広告グループかキーワードがありません）。" };
 
   const access = await getAdsAccess(config, actor, f);
   if (!access.ok) return { ok: false, message: access.error };
   if (!access.profileId) return { ok: false, message: "広告のプロフィール（ストア）を選んでいません。設定 → Amazon 広告で選んでください。" };
-  const change = p.kind === "budget" ? { dailyBudget: p.proposed_value! } : { state: p.kind === "pause" ? ("PAUSED" as const) : ("ENABLED" as const) };
+  const call = { accessToken: access.accessToken, clientId: config.clientId, profileId: access.profileId };
+  const campaignChange = p.kind === "budget" ? { dailyBudget: p.proposed_value! } : { state: p.kind === "pause" ? ("PAUSED" as const) : ("ENABLED" as const) };
   let result: { ok: true } | { ok: false; error: string };
+  let newTargetId: string | null = null;
   try {
-    const body = await updateCampaign(
-      { accessToken: access.accessToken, clientId: config.clientId, profileId: access.profileId },
-      p.ad_product,
-      campaignUpdateBody(p.ad_product, p.campaign_id, change),
-      f,
-    );
+    let body: unknown;
+    if (p.kind === "bid") body = await updateTargets(call, p.ad_product, targetBidBody(p.ad_product, p.target_id!, p.proposed_value!), f);
+    else if (p.kind === "keyword_add" || p.kind === "keyword_negative")
+      body = await createTargets(call, createKeywordBody(p.ad_product as "sp" | "sb", p.ad_group_id!, p.keyword!, p.kind === "keyword_negative", p.proposed_value), f);
+    else body = await updateCampaign(call, p.ad_product, campaignUpdateBody(p.ad_product, p.campaign_id, campaignChange), f);
     result = updateResult(p.ad_product, body);
+    if (result.ok && (p.kind === "keyword_add" || p.kind === "keyword_negative")) newTargetId = createdTargetId(body);
   } catch (e) {
     result = { ok: false, error: e instanceof AdsError ? e.message : "広告 API につながりませんでした。" };
   }
@@ -304,8 +468,17 @@ export async function approveProposal(
       id,
       userId,
     ]);
+    // 写しも合わせる（次に中身を読むときにも Amazon から読み直す）
     if (p.kind === "budget") await c.query(`UPDATE core.ad_campaigns SET daily_budget = $2, updated_at = now() WHERE campaign_id = $1`, [p.campaign_id, p.proposed_value]);
-    else await c.query(`UPDATE core.ad_campaigns SET state = $2, updated_at = now() WHERE campaign_id = $1`, [p.campaign_id, change.state]);
+    else if (p.kind === "pause" || p.kind === "resume")
+      await c.query(`UPDATE core.ad_campaigns SET state = $2, updated_at = now() WHERE campaign_id = $1`, [p.campaign_id, campaignChange.state]);
+    else if (p.kind === "bid") await c.query(`UPDATE core.ad_targets SET bid = $2 WHERE target_id = $1`, [p.target_id, p.proposed_value]);
+    else if (newTargetId)
+      await c.query(
+        `INSERT INTO core.ad_targets (target_id, campaign_id, ad_group_id, ad_product, level, target_type, negative, match_type, expression, state, bid)
+         VALUES ($1, $2, $3, $4, 'ad_group', 'keyword', $5, 'EXACT', $6, 'ENABLED', $7) ON CONFLICT (target_id) DO NOTHING`,
+        [newTargetId, p.campaign_id, p.ad_group_id, p.ad_product, p.kind === "keyword_negative", p.keyword, p.kind === "keyword_add" ? p.proposed_value : null],
+      );
     return { ok: true, message: "広告に反映しました。" };
   });
 }

@@ -135,3 +135,93 @@ export function updateResult(product: AdProduct, body: unknown): { ok: true } | 
   const msg = b.error?.[0]?.errors?.[0]?.message;
   return { ok: false, error: (typeof msg === "string" ? msg : "広告 API の返事が読めません").slice(0, 200) };
 }
+
+// ---------- 入札・キーワード（キーワード・ターゲットごと、検索語句ごとの14日の実績から） ----------
+//   ・入札を下げる：クリック10回以上・注文1件以上で、ACOS が目標の1.1倍を超える → 目標に合う入札まで下げる（一度に3割まで）
+//   ・入札を上げる：クリック10回以上・注文1件以上で、ACOS が目標の7割より低い → 15%上げる
+//   ・売れていない：クリック15回以上・注文0件・広告費2,000円以上 → 3割下げる
+//   ・入札は円の整数、最低2円。自分の入札額を持っているターゲットだけ（広告グループの入札額を使っているものは出さない）
+//   ・キーワードを追加：検索語句で注文2件以上・ACOS が目標以下で、まだ完全一致のキーワードにない → 完全一致で追加
+//     （オートのキャンペーンには足せないので、同じ機種を広告しているマニュアルのキャンペーンに足す。無ければ出さない）
+//   ・キーワードを除外：検索語句でクリック10回以上・注文0件・広告費1,500円以上 → その広告グループで完全一致の除外
+//   ・ASIN（B0…）の検索語句は、キーワードの追加・除外の案にしない
+export const BID = { minClicks: 10, lowerShare: 1.1, raiseShare: 0.7, maxCut: 0.7, raise: 1.15, noSaleClicks: 15, noSaleCost: 2000, min: 2 } as const;
+export const HARVEST = { minOrders: 2 } as const;
+export const NEGATIVE = { minClicks: 10, minCost: 1500 } as const;
+
+export type BidInput = { bid: number; clicks: number; orders: number; cost: number; sales: number; targetPct: number | null; label: string };
+
+export function bidProposal(i: BidInput): Proposal | null {
+  if (!(i.bid > 0)) return null;
+  const acos = acosOf(i.cost, i.sales);
+  const basis = { bid: i.bid, clicks: i.clicks, orders: i.orders, cost14: i.cost, sales14: i.sales, acos14: acos, targetAcos: i.targetPct };
+  const out = (proposed: number, why: string): Proposal | null => {
+    const p = Math.max(BID.min, Math.round(proposed));
+    return p === i.bid ? null : { proposed: p, reason: `${i.label}：${why}入札を ${yen(i.bid)} → ${yen(p)} に${p > i.bid ? "上げる" : "下げる"}案です。`, basis };
+  };
+  if (i.clicks >= BID.noSaleClicks && i.orders === 0 && i.cost >= BID.noSaleCost)
+    return out(Math.floor(i.bid * BID.maxCut), `14日でクリック ${i.clicks}回・広告費 ${yen(i.cost)} で注文がありません。`);
+  if (i.clicks < BID.minClicks || i.orders < 1 || acos === null || i.targetPct === null) return null;
+  if (acos > i.targetPct * BID.lowerShare)
+    return out(Math.max(Math.floor(i.bid * BID.maxCut), (i.bid * i.targetPct) / acos), `14日の ACOS ${acos}% が目標 ${i.targetPct}% を超えています。`);
+  if (acos < i.targetPct * BID.raiseShare)
+    return out(Math.ceil(i.bid * BID.raise), `14日の ACOS ${acos}% は目標 ${i.targetPct}% より十分低く、注文が取れています（${i.orders}件）。`);
+  return null;
+}
+
+export const isAsinTerm = (term: string) => /^b0[0-9a-z]{8}$/i.test(term.trim());
+/** キーワードの比べ方（全角半角・大文字小文字・空白をそろえる） */
+export const normKeyword = (s: string) => s.normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
+
+export type TermInput = { term: string; clicks: number; orders: number; cost: number; sales: number; targetPct: number | null };
+
+/** 検索語句を完全一致のキーワードとして足す案か。足すなら新しいキーワードの入札（クリック単価の1.1倍、最低2円） */
+export function harvestProposal(i: TermInput): { bid: number; reason: string; basis: Record<string, number | string | null> } | null {
+  if (isAsinTerm(i.term) || i.orders < HARVEST.minOrders || i.targetPct === null || i.clicks <= 0) return null;
+  const acos = acosOf(i.cost, i.sales);
+  if (acos === null || acos > i.targetPct) return null;
+  const bid = Math.max(BID.min, Math.round((i.cost / i.clicks) * 1.1));
+  return {
+    bid,
+    reason: `検索語句「${i.term}」で14日に注文 ${i.orders}件・ACOS ${acos}%（目標 ${i.targetPct}% 以下）。完全一致のキーワードとして足し、入札 ${yen(bid)}（クリック単価の1.1倍）で狙う案です。`,
+    basis: { clicks: i.clicks, orders: i.orders, cost14: i.cost, sales14: i.sales, acos14: acos, targetAcos: i.targetPct, bid },
+  };
+}
+
+/** 検索語句を完全一致で除外する案か */
+export function negativeProposal(i: TermInput): { reason: string; basis: Record<string, number | string | null> } | null {
+  if (isAsinTerm(i.term) || i.orders > 0 || i.clicks < NEGATIVE.minClicks || i.cost < NEGATIVE.minCost) return null;
+  return {
+    reason: `検索語句「${i.term}」は14日でクリック ${i.clicks}回・広告費 ${yen(i.cost)} で注文がありません。この広告グループで完全一致の除外にする案です。`,
+    basis: { clicks: i.clicks, orders: 0, cost14: i.cost },
+  };
+}
+
+const V1_AD_PRODUCT = { sp: "SPONSORED_PRODUCTS", sb: "SPONSORED_BRANDS" } as const;
+
+/** ターゲットの入札を変える中身 */
+export function targetBidBody(product: AdProduct, targetId: string, bid: number): unknown {
+  if (product === "sd") return [{ targetId: Number(targetId), bid }];
+  return { targets: [{ targetId, bid: { bid } }] };
+}
+
+/** 完全一致のキーワード（または除外）を作る中身。SD にはキーワードがない */
+export function createKeywordBody(product: "sp" | "sb", adGroupId: string, keyword: string, negative: boolean, bid: number | null): unknown {
+  const t: Record<string, unknown> = {
+    adGroupId,
+    adProduct: V1_AD_PRODUCT[product],
+    negative,
+    state: "ENABLED",
+    targetType: "KEYWORD",
+    targetDetails: { keywordTarget: { keyword, matchType: "EXACT" } },
+  };
+  if (!negative && bid !== null) t.bid = { bid };
+  return { targets: [t] };
+}
+
+/** 作ったターゲットの ID（v1 の 207 の success から） */
+export function createdTargetId(body: unknown): string | null {
+  const s = (body as { success?: { target?: { targetId?: unknown } }[] } | null)?.success?.[0]?.target?.targetId;
+  const id = typeof s === "number" ? String(s) : typeof s === "string" ? s : "";
+  return /^[0-9]{1,30}$/.test(id) ? id : null;
+}

@@ -79,7 +79,8 @@ afterAll(async () => {
 
 describe("広告の変更案", () => {
   it("決まりで予算の案を作る：R5 は予算切れで ACOS が目標以下 → 上げる、R7 は売れていない → 下げる", async () => {
-    expect(await generateProposals({ kind: "system" }, NOW)).toMatchObject({ created: 2 });
+    // ほかのテストのキャンペーンの案も一緒に作られるので、件数はこのテストのキャンペーンだけで見る
+    await generateProposals({ kind: "system" }, NOW);
     const ps = await open();
     expect(ps.map((p) => [p.campaignId, p.kind, p.currentValue, p.proposedValue, p.status])).toEqual([
       ["81001", "budget", 1000, 1200, "proposed"],
@@ -89,7 +90,9 @@ describe("広告の変更案", () => {
   });
 
   it("作り直しても同じ案はそのまま。今日はもう作ったので、1日1回のほうは作らない", async () => {
-    expect(await generateProposals({ kind: "system" }, NOW)).toMatchObject({ created: 0, kept: 2, expired: 0 });
+    const before = (await open()).map((p) => p.id);
+    await generateProposals({ kind: "system" }, NOW);
+    expect((await open()).map((p) => p.id)).toEqual(before);
     expect(await generateProposalsIfDue(NOW)).toBeNull();
   });
 
