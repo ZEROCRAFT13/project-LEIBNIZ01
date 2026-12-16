@@ -251,10 +251,16 @@ async function bidCandidates(camp: CampInfo): Promise<Candidate[]> {
       GROUP BY t.target_id
       ORDER BY t.target_id`,
   );
+  // 時間帯の自動運用をしているキャンペーンの入札は、自動運用が動かすので、入札の案は出さない
+  const paced = new Set(
+    (await query<{ campaign_id: string }>(
+      `SELECT pc.campaign_id FROM core.ad_pacing_campaigns pc JOIN core.ad_pacing_rules r ON r.id = pc.rule_id WHERE r.status = 'active'`,
+    )).map((x) => x.campaign_id),
+  );
   const out: Candidate[] = [];
   for (const r of rows) {
     const c = camp.get(r.campaign_id);
-    if (!c?.active) continue;
+    if (!c?.active || paced.has(r.campaign_id)) continue;
     const what = r.target_type === "keyword" ? `キーワード「${r.expression}」${r.match_type ? `（${r.match_type}）` : ""}` : `ターゲット「${r.expression.slice(0, 60)}」`;
     const p = bidProposal({ bid: r.bid, clicks: r.clicks, orders: r.orders, cost: r.cost, sales: r.sales, targetPct: c.target, label: what });
     if (p)

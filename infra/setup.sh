@@ -432,6 +432,8 @@ if [[ "$ENV_NAME" == prod ]]; then
   if [[ "$ADS_READY" == true ]]; then
     make_job amazon-ads "23 */3 * * *" "amazon-ads"
     ok "Amazon 広告の実績：3時間ごと（23分。つなぐまでは何もしない）"
+    make_job amazon-ads-hourly "3 * * * *" "amazon-ads-hourly"   # 予算の使い具合の記録と、承認した自動運用（入札だけ）
+    ok "Amazon 広告の毎時の処理（予算の使い具合を残す・承認した自動運用で入札を変える）：毎時3分"
   fi
 fi
 
