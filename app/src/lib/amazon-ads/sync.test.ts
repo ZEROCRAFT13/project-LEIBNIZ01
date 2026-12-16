@@ -3,7 +3,7 @@ import { gzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { adsConfigFromEnv } from "@/lib/amazon-ads/calc";
 import { getAdsConnection, saveAdsConnection } from "@/lib/amazon-ads/connection";
-import { adCampaignsForMonth, adLatestDate, adMonths } from "@/lib/amazon-ads/summary";
+import { adCampaignsForMonth, adLatestDate, adMonths, adsUnavailable } from "@/lib/amazon-ads/summary";
 import { syncAds } from "@/lib/amazon-ads/sync";
 import { getPool, query } from "@/lib/db";
 
@@ -75,6 +75,7 @@ describe("Amazon 広告の実績の読み込み", () => {
       ok: true,
       summary: { downloaded: 0, rows: 0, skipped: 0, requested: true, pending: 2, unavailable: [sbNo] },
     });
+    expect(await adsUnavailable()).toEqual([sbNo]);
     const types = calls.filter((c) => c.method === "POST" && c.url.endsWith("/reporting/reports")).map((c) => JSON.parse(String(c.body)).configuration.reportTypeId);
     expect(types).toEqual(["spCampaigns", "sbCampaigns", "sdCampaigns"]);
     const post = calls.find((c) => c.method === "POST" && c.url.endsWith("/reporting/reports"))!;

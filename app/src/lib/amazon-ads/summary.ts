@@ -40,3 +40,11 @@ export async function adLatestDate(): Promise<string | null> {
   const [r] = await query<{ d: string | null }>(`SELECT max(metric_date)::text AS d FROM core.ad_campaign_daily`);
   return r?.d ?? null;
 }
+
+/** 最後の読み込みで、頼めなかった広告の種類（SB・SD を使っていないときなど）と理由 */
+export async function adsUnavailable(): Promise<{ product: AdProduct; error: string }[]> {
+  const [r] = await query<{ u: { product: AdProduct; error: string }[] | null }>(
+    `SELECT summary->'unavailable' AS u FROM core.integration_runs WHERE kind = 'amazon_ads' AND ok ORDER BY id DESC LIMIT 1`,
+  );
+  return Array.isArray(r?.u) ? r.u : [];
+}
