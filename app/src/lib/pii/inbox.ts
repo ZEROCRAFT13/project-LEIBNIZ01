@@ -1,7 +1,8 @@
 import "server-only";
-import { query, withActor, type Actor } from "@/lib/db";
+import { query, type Actor } from "@/lib/db";
 import { decryptPii } from "@/lib/pii/crypto";
-import { piiKeys, piiQuery, piiReady } from "@/lib/pii/db";
+import { piiKeys, piiQuery, piiReady, withPiiActor } from "@/lib/pii/db";
+import { SPAM_REASONS } from "@/lib/pii/sales-calc";
 import { previewOf, STATUS_ACTIONS, stripQuoted, type ConversationStatus } from "@/lib/pii/inbox-calc";
 
 // 受信箱の画面に出すもの（仕様書 F2）。件名・相手・本文は個人情報の窓口（zb_pii）で読み、ここで復号して画面にだけ渡す。
@@ -54,6 +55,9 @@ export type InboxRow = {
   name: string;
   subject: string;
   preview: string;
+  /** 迷惑メールにした理由（決まった言葉）と、だれが決めたか */
+  spamReason: string | null;
+  spamSource: "human" | "rule" | "ai" | null;
 };
 
 type HeaderRow = { conversation_id: number; subject_enc: Buffer | null; counterpart_enc: Buffer | null };
@@ -78,8 +82,10 @@ export async function listInbox(filter: InboxFilter): Promise<InboxRow[]> {
     mgmt_no: string | null;
     order_no: string | null;
     last_message_id: number | null;
+    spam_reason: string | null;
+    spam_source: "human" | "rule" | "ai" | null;
   }>(
-    `SELECT c.id, c.channel, c.mailbox, c.status, c.reply_due_at, coalesce(c.last_inbound_at, c.created_at) AS last_at,
+    `SELECT c.id, c.channel, c.mailbox, c.status, c.reply_due_at, coalesce(c.last_inbound_at, c.created_at) AS last_at, c.spam_reason, c.spam_source,
             u.mgmt_no, o.external_order_no AS order_no, lm.id AS last_message_id
        FROM core.conversations c
        LEFT JOIN core.units u ON u.id = c.unit_id
@@ -118,6 +124,8 @@ export async function listInbox(filter: InboxFilter): Promise<InboxRow[]> {
       name: displayName(r.channel, decryptPii(keys, h?.counterpart_enc)),
       subject: decryptPii(keys, h?.subject_enc) ?? "",
       preview: last ? previewOf(last) : "",
+      spamReason: r.spam_reason,
+      spamSource: r.spam_source,
     };
   });
 }
@@ -138,6 +146,8 @@ export type ConversationDetail = {
   mailbox: string | null;
   status: ConversationStatus;
   replyDueAt: Date | null;
+  spamReason: string | null;
+  spamSource: "human" | "rule" | "ai" | null;
   threadId: string;
   name: string;
   counterpart: string | null;
@@ -162,8 +172,10 @@ export async function getConversation(id: number): Promise<ConversationDetail | 
     external_thread_id: string;
     unit_id: number | null;
     order_id: number | null;
+    spam_reason: string | null;
+    spam_source: "human" | "rule" | "ai" | null;
   }>(
-    `SELECT id, channel, mailbox, status, reply_due_at, external_thread_id, unit_id, order_id FROM core.conversations WHERE id = $1`,
+    `SELECT id, channel, mailbox, status, reply_due_at, external_thread_id, unit_id, order_id, spam_reason, spam_source FROM core.conversations WHERE id = $1`,
     [id],
   );
   if (!c) return null;
@@ -212,6 +224,8 @@ export async function getConversation(id: number): Promise<ConversationDetail | 
     mailbox: c.mailbox,
     status: c.status,
     replyDueAt: c.reply_due_at,
+    spamReason: c.spam_reason,
+    spamSource: c.spam_source,
     threadId: c.external_thread_id,
     name: displayName(c.channel, counterpart),
     counterpart: c.channel === "amazon" ? null : counterpart,
@@ -247,27 +261,48 @@ export function inboxReady(): boolean {
   return piiReady();
 }
 
-/** 会話の状態を人が変える（返信した・対応不要・迷惑メール・受信箱に戻す）。外には何も送らない */
+/**
+ * 会話の状態を人が変える（返信した・対応不要・迷惑メール・受信箱に戻す）。外には何も送らない。
+ * Gmail の会話は、送り主を次の判定に使う：「迷惑メールにする」→ 次から除外、「受信箱に戻す」（迷惑メールから）→ 次から除外しない
+ */
 export async function setConversationStatus(
   actor: Actor,
   id: number,
   to: ConversationStatus,
-): Promise<{ ok: boolean; message: string }> {
+): Promise<{ ok: boolean; message: string; from?: ConversationStatus }> {
   if (!Number.isSafeInteger(id) || id <= 0) return { ok: false, message: "会話が見つかりません。" };
-  return withActor(actor, async (c) => {
-    const [cur] = (await c.query<{ status: ConversationStatus }>(`SELECT status FROM core.conversations WHERE id = $1 FOR UPDATE`, [id])).rows;
+  return withPiiActor(actor, async (c) => {
+    const [cur] = (
+      await c.query<{ status: ConversationStatus; channel: string; counterpart_hash: Buffer | null }>(
+        `SELECT cv.status, cv.channel, h.counterpart_hash FROM core.conversations cv LEFT JOIN pii.conversation_headers h ON h.conversation_id = cv.id
+          WHERE cv.id = $1 FOR UPDATE OF cv`,
+        [id],
+      )
+    ).rows;
     if (!cur) return { ok: false, message: "会話が見つかりません。" };
     if (!STATUS_ACTIONS[cur.status].includes(to)) return { ok: false, message: "この会話はもう状態が変わっています。画面を読み直してください。" };
     // 返信待ちに戻すときは期限を付け直さない（Amazon の期限は新しいメッセージが来たときに付く）
-    // 迷惑メールにするときは理由を残す（決まった言葉。自動の判定は P2）
     await c.query(
       `UPDATE core.conversations
           SET status = $2,
               reply_due_at = CASE WHEN $2 = 'needs_reply' THEN reply_due_at ELSE NULL END,
-              spam_reason = CASE WHEN $2 = 'spam' THEN '人が迷惑メールにした' ELSE NULL END
+              spam_reason = CASE WHEN $2 = 'spam' THEN $3 ELSE NULL END,
+              spam_source = CASE WHEN $2 = 'spam' THEN 'human' ELSE NULL END
         WHERE id = $1`,
-      [id, to],
+      [id, to, SPAM_REASONS.human],
     );
-    return { ok: true, message: "変えました。" };
+    const verdict = to === "spam" ? "block" : cur.status === "spam" && to === "needs_reply" ? "allow" : null;
+    if (verdict && cur.channel === "gmail" && cur.counterpart_hash) {
+      await c.query(
+        `INSERT INTO pii.inbox_senders (counterpart_hash, verdict, set_by) VALUES ($1, $2, $3)
+         ON CONFLICT (counterpart_hash) DO UPDATE SET verdict = EXCLUDED.verdict, set_by = EXCLUDED.set_by, updated_at = now()`,
+        [cur.counterpart_hash, verdict, actor.kind === "user" ? actor.userId : null],
+      );
+    }
+    return {
+      ok: true,
+      message: verdict === "block" ? "迷惑メールにしました。この送り主のメールは、次から除外します。" : verdict === "allow" ? "受信箱に戻しました。この送り主のメールは、次から除外しません。" : "変えました。",
+      from: cur.status,
+    };
   });
 }

@@ -156,6 +156,10 @@ async function Settings() {
                         <Link href="/settings/gmail" className="text-blue-800 underline">
                           読めなかったメールの読み取り
                         </Link>
+                      ) : j.kind === "classify_mail" && j.subjectType === "conversation" ? (
+                        <Link href={`/inbox?ch=gmail&id=${j.subjectId}`} className="text-blue-800 underline">
+                          受信箱のメールの仕分け
+                        </Link>
                       ) : j.kind === "draft_reply" && j.subjectType === "conversation" ? (
                         <Link href={`/inbox?id=${j.subjectId}`} className="text-blue-800 underline">
                           受信箱の返信の下書き
@@ -175,7 +179,11 @@ async function Settings() {
                           ? filledLabel(j.result)
                           : j.kind === "read_order_mail" && j.result
                             ? orderMailLabel(j.result)
-                            : j.kind === "draft_reply" && j.result
+                            : j.kind === "classify_mail" && j.result
+                              ? j.result.excluded
+                                ? `営業メールとして外した（${String(j.result.category)}）`
+                                : `残した（${String(j.result.category)}）`
+                              : j.kind === "draft_reply" && j.result
                               ? j.result.saved
                                 ? `下書きを入れた（${Number(j.result.chars)}文字）`
                                 : `入れなかった（${String(j.result.reason ?? "")}）`

@@ -5,6 +5,7 @@ import { getGmailAccess, reportGmailHealth } from "@/lib/gmail/connection";
 import { extractMailText, type GmailPart } from "@/lib/gmail/mime";
 import { encryptPii, hashPii } from "@/lib/pii/crypto";
 import { piiKeys, piiReady, withPiiActor } from "@/lib/pii/db";
+import { fromSupplier, salesDecision, salesScore, supplierDomain, type SalesHeaders } from "@/lib/pii/sales-calc";
 import {
   classifyInboxMail,
   findMailRefs,
@@ -46,9 +47,16 @@ export type InboxImportSummary = {
   skipped: number;
   duplicate: number;
   errors: number;
+  /** ルールで営業メールとして除外した数（前の記録にはない） */
+  excluded?: number;
 };
-/** conversationIds：新しいメッセージが入った会話（返信の下書きを頼むため。画面・ログには出さない） */
-export type InboxImportResult = { ok: true; summary: InboxImportSummary; conversationIds: number[] } | { ok: false; error: string; needsReauth?: boolean };
+/**
+ * conversationIds：新しいメッセージが入った会話（返信の下書きを頼むため）。
+ * classifyIds：営業メールかルールでは決めきれなかった新しい会話（ローカルLLMに聞く）。画面・ログには出さない
+ */
+export type InboxImportResult =
+  | { ok: true; summary: InboxImportSummary; conversationIds: number[]; classifyIds: number[] }
+  | { ok: false; error: string; needsReauth?: boolean };
 
 type ListReply = { messages?: { id?: unknown }[]; nextPageToken?: unknown };
 type MessageReply = { id?: unknown; threadId?: unknown; internalDate?: unknown; payload?: GmailPart };
@@ -62,6 +70,16 @@ function headersOf(payload: GmailPart | undefined): InboxHeaders {
       .map((h) => h.value ?? "")
       .join(", ");
   return { from: get("from"), to: get("to"), cc: get("cc"), deliveredTo: get("delivered-to"), subject: get("subject") };
+}
+
+/** 営業メールの判定に使う見出し（配信停止の案内など） */
+function salesHeadersOf(payload: GmailPart | undefined, subject: string): SalesHeaders {
+  const get = (name: string) =>
+    (payload?.headers ?? [])
+      .filter((h) => h.name?.toLowerCase() === name)
+      .map((h) => h.value ?? "")
+      .join(" ");
+  return { listUnsubscribe: get("list-unsubscribe"), precedence: get("precedence"), listId: get("list-id"), subject };
 }
 
 function isUniqueViolation(e: unknown): boolean {
@@ -80,8 +98,9 @@ export async function importInboxMails(
     c.query<{ id: number }>(`INSERT INTO core.integration_runs (kind, mode) VALUES ($1, $2) RETURNING id`, [KIND, mode]),
   );
   const runId = run.rows[0].id;
-  const summary: InboxImportSummary = { listed: 0, imported: 0, amazon: 0, skipped: 0, duplicate: 0, errors: 0 };
+  const summary: InboxImportSummary = { listed: 0, imported: 0, amazon: 0, skipped: 0, duplicate: 0, errors: 0, excluded: 0 };
   const touched: number[] = [];
+  const toClassify: number[] = [];
   const finish = async (ok: boolean, error: string | null) => {
     await withActor(actor, async (c) => {
       await c.query(`UPDATE core.integration_runs SET finished_at = now(), ok = $2, error = $3, summary = $4 WHERE id = $1`, [
@@ -100,6 +119,10 @@ export async function importInboxMails(
     return { ok: false, error: access.error, needsReauth: access.needsReauth };
   }
   const keys = piiKeys();
+  // 仕入先（サイトのドメイン）からのメールは、営業メールとして除外しない
+  const supplierDomains = (await query<{ website: string | null }>(`SELECT website FROM core.suppliers WHERE website IS NOT NULL`))
+    .map((r) => supplierDomain(r.website))
+    .filter((d): d is string => d !== null);
 
   try {
     const ids: string[] = [];
@@ -178,11 +201,48 @@ export async function importInboxMails(
             [cls.channel, cls.mailbox, threadId, unit?.id ?? null, order?.id ?? null, customerId, replyDueAt(cls.channel, receivedAt), receivedAt],
           );
           const conversationId = conv.rows[0].id;
+          const fromHash = hashPii(keys, cls.from.address);
+          // 前からある会話か（届いた・送ったメッセージがもうある）
+          const ongoing = ((await c.query(`SELECT 1 FROM core.messages WHERE conversation_id = $1 LIMIT 1`, [conversationId])).rowCount ?? 0) > 0;
           await c.query(
             `INSERT INTO pii.conversation_headers (conversation_id, subject_enc, counterpart_enc, counterpart_hash)
              VALUES ($1, $2, $3, $4) ON CONFLICT (conversation_id) DO NOTHING`,
-            [conversationId, encryptPii(keys, h.subject), encryptPii(keys, counterpart), hashPii(keys, cls.from.address)],
+            [conversationId, encryptPii(keys, h.subject), encryptPii(keys, counterpart), fromHash],
           );
+          // 営業メールの除外（P2）：新しい Gmail の会話だけ。守るもの（番号・お客様・仕入先・前に返信した相手・戻した送り主）は除外しない
+          let decided: "keep" | "spam" | "ask_ai" = "keep";
+          if (cls.channel === "gmail" && !ongoing) {
+            const [sender] = (
+              await c.query<{ verdict: string }>(`SELECT verdict FROM pii.inbox_senders WHERE counterpart_hash = $1`, [fromHash])
+            ).rows;
+            const replied =
+              ((
+                await c.query(
+                  `SELECT 1 FROM pii.conversation_headers ph JOIN core.messages m ON m.conversation_id = ph.conversation_id
+                    WHERE ph.counterpart_hash = $1 AND m.direction = 'out' AND m.status = 'sent' LIMIT 1`,
+                  [fromHash],
+                )
+              ).rowCount ?? 0) > 0;
+            const d = salesDecision(
+              {
+                hasRefs: refs.mgmtNos.length > 0 || refs.orderNos.length > 0,
+                isCustomer: customerId !== null,
+                isSupplier: fromSupplier(cls.from.address, supplierDomains),
+                repliedBefore: replied,
+                allowed: sender?.verdict === "allow",
+                ongoing,
+              },
+              sender?.verdict === "block",
+              salesScore(salesHeadersOf(msg.payload, h.subject), body),
+            );
+            decided = d.kind;
+            if (d.kind === "spam") {
+              await c.query(
+                `UPDATE core.conversations SET status = 'spam', spam_reason = $2, spam_source = 'rule', reply_due_at = NULL WHERE id = $1`,
+                [conversationId, d.reason],
+              );
+            }
+          }
           const m = await c.query<{ id: number }>(
             `INSERT INTO core.messages (conversation_id, direction, author_kind, status, external_message_id, created_at)
              VALUES ($1, 'in', 'customer', 'received', $2, $3) RETURNING id`,
@@ -198,12 +258,14 @@ export async function importInboxMails(
             receivedAt,
             messageId,
           ]);
-          touched.push(Number(conversationId));
-          return true;
+          if (decided === "ask_ai") toClassify.push(Number(conversationId));
+          else if (decided === "keep") touched.push(Number(conversationId));
+          return decided;
         });
         if (imported) {
           summary.imported += 1;
           if (cls.channel === "amazon") summary.amazon += 1;
+          if (imported === "spam") summary.excluded = (summary.excluded ?? 0) + 1;
         }
       } catch (e) {
         if (isUniqueViolation(e)) {
@@ -215,7 +277,7 @@ export async function importInboxMails(
     }
 
     await finish(true, null);
-    return { ok: true, summary, conversationIds: touched };
+    return { ok: true, summary, conversationIds: touched, classifyIds: toClassify };
   } catch (e) {
     // エラーの文に件名・本文は入らない（Gmail と DB のエラーだけ）
     const message = e instanceof Error ? e.message : "不明なエラー";

@@ -17,7 +17,10 @@ export async function setStatusAction(formData: FormData): Promise<void> {
   const id = Number(formData.get("id"));
   const to = String(formData.get("to") ?? "") as ConversationStatus;
   if (!STATUSES.includes(to)) return;
-  const r = await setConversationStatus({ kind: "user", userId: viewer.user.id }, id, to);
+  const actor = { kind: "user" as const, userId: viewer.user.id };
+  const r = await setConversationStatus(actor, id, to);
+  // 迷惑メールから受信箱に戻した会話には、返信の下書きを頼む（ローカルLLMの準備ができていなければ何もしない）
+  if (r.ok && r.from === "spam" && to === "needs_reply") await enqueueReplyDraft(actor, id).catch(() => null);
   if (r.ok) refresh();
 }
 

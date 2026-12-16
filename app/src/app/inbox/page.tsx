@@ -132,7 +132,7 @@ async function Inbox({ searchParams }: { searchParams: PageProps<"/inbox">["sear
 
       {spam && (
         <p className="rounded-lg border border-dashed border-[#cfcfc8] bg-white px-4 py-3 text-sm text-stone-700">
-          「迷惑メールにする」で受信箱から外した会話です。間違えたときは「受信箱に戻す」で戻せます。
+          受信箱から外した会話です（人が「迷惑メールにする」を押したもの、営業メールとしてルール・AI が外したもの）。間違えたときは「受信箱に戻す」で戻せます。戻した送り主のメールは、次から外しません。注文番号・管理番号があるもの、お客様・仕入先・前に返信した相手からのものは外しません。
         </p>
       )}
 
@@ -209,8 +209,9 @@ function ConversationList({ list, p, curId, now }: { list: InboxRow[]; p: Params
                 </span>
                 <span className="truncate font-mono text-xs text-stone-600">{refOf(r)}</span>
                 <span className="truncate text-sm text-stone-700">{r.preview}</span>
-                <span>
+                <span className="flex flex-wrap items-center gap-1.5">
                   <Tag tone={st.tone}>{st.label}</Tag>
+                  {r.spamReason && <span className="text-xs text-stone-600">{r.spamReason}</span>}
                 </span>
               </Link>
             </li>
@@ -246,6 +247,12 @@ function ConversationView({
         </div>
         <Tag tone={st.tone}>{st.label}</Tag>
       </div>
+      {c.status === "spam" && c.spamReason && (
+        <p className="border-b border-stone-300 bg-stone-50 px-5 py-2.5 text-sm text-stone-700">
+          受信箱から外した理由：{c.spamReason}
+          {c.spamSource !== "human" && "（自動）。営業メールでなければ「受信箱に戻す」を押してください。この送り主は次から外しません。"}
+        </p>
+      )}
       <div className="flex flex-1 flex-col gap-3.5 bg-[#fafaf7] p-5">
         {c.messages.map((m) => {
           const me = m.direction === "out";

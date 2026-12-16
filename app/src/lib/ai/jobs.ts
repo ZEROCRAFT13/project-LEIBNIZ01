@@ -19,6 +19,7 @@ import { applyWaitingMailEvents } from "@/lib/purchase-mail-events";
 import { todayJst } from "@/lib/format";
 import { loadFile } from "@/lib/storage";
 import { replyDraftJob } from "@/lib/pii/reply-draft-job";
+import { classifyMailJob } from "@/lib/pii/sales-job";
 
 export type Prompt = { name: string; version: number; body: string };
 
@@ -296,7 +297,7 @@ const readOrderMail: JobKind = {
   },
 };
 
-export const JOB_KINDS: Record<string, JobKind> = { ping, read_document: readDocument, read_order_mail: readOrderMail, draft_reply: replyDraftJob };
+export const JOB_KINDS: Record<string, JobKind> = { ping, read_document: readDocument, read_order_mail: readOrderMail, draft_reply: replyDraftJob, classify_mail: classifyMailJob };
 
 export function supportedKinds(): string[] {
   return Object.keys(JOB_KINDS);

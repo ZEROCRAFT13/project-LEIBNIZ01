@@ -420,6 +420,24 @@ export async function enqueueReplyDraftsAfterImport(conversationIds: number[]): 
   return n;
 }
 
+/** ルールで決めきれなかった新しい Gmail の会話を、ローカルLLMに仕分けさせる（モデルを固定していなければ頼まない＝受信箱に残る） */
+export async function enqueueClassifyAfterImport(conversationIds: number[]): Promise<number> {
+  if (conversationIds.length === 0 || !(await getLocalModel())) return 0;
+  let n = 0;
+  await withActor({ kind: "system" }, async (c) => {
+    for (const id of [...new Set(conversationIds)]) {
+      const r = await c.query(
+        `INSERT INTO core.ai_jobs (kind, route, subject_type, subject_id, priority)
+         SELECT 'classify_mail', 'local', 'conversation', $1, 6
+          WHERE NOT EXISTS (SELECT 1 FROM core.ai_jobs WHERE kind = 'classify_mail' AND subject_type = 'conversation' AND subject_id = $1)`,
+        [id],
+      );
+      n += r.rowCount ?? 0;
+    }
+  });
+  return n;
+}
+
 export type ReplyDraftJob = { status: "queued" | "claimed" | "done" | "failed"; error: string | null; at: Date };
 
 /** 会話の下書きの仕事の様子（いちばん新しいもの） */
