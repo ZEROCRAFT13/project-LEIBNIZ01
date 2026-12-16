@@ -49,7 +49,7 @@ async function Ads({ searchParams }: { searchParams: PageProps<"/settings/amazon
   return (
     <>
       <p className="text-sm text-stone-700">
-        スポンサープロダクトのキャンペーンごとの実績（表示・クリック・広告費・広告経由の売上）を数時間おきに読み、売上サマリーに広告費・ACOS・ROAS を出します。
+        スポンサープロダクト（SP）・スポンサーブランド（SB）・スポンサーディスプレイ（SD）のキャンペーンごとの実績（表示・クリック・広告費・広告経由の売上）を数時間おきに読み、売上サマリーに広告費・ACOS・ROAS を出します。
         読むだけで、入札や予算は変えません（変えるときは、変更案を承認してから。あとで足します）。
       </p>
       {error && (

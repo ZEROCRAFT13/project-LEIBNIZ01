@@ -1,6 +1,6 @@
 import "server-only";
 import { gunzipSync } from "node:zlib";
-import { ADS_API, ADS_TOKEN_URL, adsRedirectUri, campaignReportRequest, type AdsConfig } from "@/lib/amazon-ads/calc";
+import { ADS_API, ADS_TOKEN_URL, adsRedirectUri, campaignReportRequest, type AdProduct, type AdsConfig } from "@/lib/amazon-ads/calc";
 
 // Amazon 広告 API の呼び出し（極東の窓口）。トークン・コードはログにもエラーの文にも出さない。
 // 読むだけ：プロファイルの一覧と、レポートを頼む・状態を見る・できあがったものを取る。
@@ -74,7 +74,14 @@ async function adsFetch(call: Call, method: "GET" | "POST", path: string, body: 
   if (res.status === 401) throw new AdsError("広告 API が 401 を返しました（つなぎ直しが要ります）。", 401, true);
   if (res.status === 425) throw new AdsError("同じレポートをもう頼んでいます。", 425);
   if (res.status === 429) throw new AdsError("広告 API の回数の上限です。少し待ってからにします。", 429);
-  if (!res.ok) throw new AdsError(`広告 API が ${res.status} を返しました。`, res.status);
+  if (!res.ok) {
+    // 400 などは、Amazon の説明（どの値がだめか）を短く添える。鍵やトークンは入らない
+    const detail = await res
+      .json()
+      .then((b: { detail?: unknown; message?: unknown; details?: unknown }) => [b?.detail, b?.message, b?.details].find((x) => typeof x === "string") as string | undefined)
+      .catch(() => undefined);
+    throw new AdsError(`広告 API が ${res.status} を返しました${detail ? `（${detail.slice(0, 150)}）` : ""}。`, res.status);
+  }
   return res.json().catch(() => null);
 }
 
@@ -83,8 +90,8 @@ export async function listAdsProfiles(call: Call, f: Fetch = fetch): Promise<unk
 }
 
 /** キャンペーンの実績のレポートを頼む。返すのはレポートの ID */
-export async function requestCampaignReport(call: Call, startDate: string, endDate: string, f: Fetch = fetch): Promise<string> {
-  const r = (await adsFetch(call, "POST", "/reporting/reports", campaignReportRequest(startDate, endDate), {
+export async function requestCampaignReport(call: Call, startDate: string, endDate: string, f: Fetch = fetch, product: AdProduct = "sp"): Promise<string> {
+  const r = (await adsFetch(call, "POST", "/reporting/reports", campaignReportRequest(startDate, endDate, product), {
     "Content-Type": "application/vnd.createasyncreportrequest.v3+json",
     Accept: "application/vnd.createasyncreportresponse.v3+json",
   }, f)) as { reportId?: unknown } | null;

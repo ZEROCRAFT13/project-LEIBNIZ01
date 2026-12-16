@@ -1,5 +1,5 @@
 import "server-only";
-import { adRatios, type AdTotals } from "@/lib/amazon-ads/calc";
+import { adRatios, type AdProduct, type AdTotals } from "@/lib/amazon-ads/calc";
 import { query } from "@/lib/db";
 
 // 売上サマリー（F14）に出す広告の数字。足し算は DB、割合はプログラム（adRatios）で出す。
@@ -19,12 +19,12 @@ export async function adMonths(months: string[]): Promise<AdMonth[]> {
   return months.map((m) => rows.find((r) => r.month === m) ?? { month: m, impressions: 0, clicks: 0, cost: 0, sales: 0, orders: 0, units: 0 });
 }
 
-export type AdCampaignRow = AdTotals & { campaignId: string; name: string; state: string | null; dailyBudget: number | null } & ReturnType<typeof adRatios>;
+export type AdCampaignRow = AdTotals & { campaignId: string; adProduct: AdProduct; name: string; state: string | null; dailyBudget: number | null } & ReturnType<typeof adRatios>;
 
 /** その月のキャンペーンごとの数字（広告費の多い順） */
 export async function adCampaignsForMonth(month: string): Promise<AdCampaignRow[]> {
-  const rows = await query<AdTotals & { campaignId: string; name: string; state: string | null; dailyBudget: number | null }>(
-    `SELECT c.campaign_id AS "campaignId", c.name, c.state, c.daily_budget AS "dailyBudget",
+  const rows = await query<AdTotals & { campaignId: string; adProduct: AdProduct; name: string; state: string | null; dailyBudget: number | null }>(
+    `SELECT c.campaign_id AS "campaignId", c.ad_product AS "adProduct", c.name, c.state, c.daily_budget AS "dailyBudget",
             sum(d.impressions)::int AS impressions, sum(d.clicks)::int AS clicks, sum(d.cost)::bigint AS cost,
             sum(d.sales)::bigint AS sales, sum(d.orders)::int AS orders
        FROM core.ad_campaign_daily d JOIN core.ad_campaigns c ON c.campaign_id = d.campaign_id

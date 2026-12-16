@@ -13,11 +13,16 @@ let owner: number;
 let reportState: "PENDING" | "COMPLETED" | "FAILURE" = "PENDING";
 let tokenStatus = 200;
 let reportNo = 0;
+const reportProduct: Record<string, string> = {};
 const calls: { url: string; method: string; headers: Record<string, string>; body: unknown }[] = [];
 const rows = [
   { date: "2026-12-01", campaignId: 9001, campaignName: "テスト 自動", campaignStatus: "ENABLED", campaignBudgetAmount: 3000, impressions: 5000, clicks: 50, cost: 4000.4, sales14d: 129800, purchases14d: 1, unitsSoldClicks14d: 1 },
   { date: "2026-12-02", campaignId: 9001, campaignName: "テスト 自動", campaignStatus: "ENABLED", campaignBudgetAmount: 3000, impressions: 5000, clicks: 50, cost: 6000, sales14d: 0, purchases14d: 0, unitsSoldClicks14d: 0 },
   { date: "2026-12-02", campaignId: 9002, campaignName: "テスト 手動", campaignStatus: "PAUSED", campaignBudgetAmount: 1000, impressions: 1000, clicks: 10, cost: 2000, sales14d: 0, purchases14d: 0, unitsSoldClicks14d: 0 },
+];
+// SD は売上などの列の名前が SP とちがう（sales・purchases・unitsSold）
+const sdRows = [
+  { date: "2026-12-02", campaignId: 9101, campaignName: "テスト SD", campaignStatus: "enabled", campaignBudgetAmount: 2000, impressions: 2000, clicks: 20, cost: 3000, sales: 59800, purchases: 1, unitsSold: 1 },
 ];
 const fakeAmazon = (async (input: string | URL, init?: RequestInit) => {
   const url = String(input);
@@ -26,13 +31,26 @@ const fakeAmazon = (async (input: string | URL, init?: RequestInit) => {
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
   if (url === "https://api.amazon.co.jp/auth/o2/token") return tokenStatus === 200 ? json({ access_token: "Atza|test" }) : json({ error: "invalid_grant" }, tokenStatus);
   if (url === "https://advertising-api-fe.amazon.com/reporting/reports" && init?.method === "POST") {
+    const type = (JSON.parse(String(init.body)) as { configuration: { reportTypeId: string } }).configuration.reportTypeId;
+    // SB はこのアカウントでは使えない（ブランド登録がない）とする
+    if (type === "sbCampaigns") return json({ code: "400", detail: "Sponsored Brands is not available for this profile" }, 400);
     reportNo += 1;
-    return json({ reportId: `rep-0000-000${reportNo}`, status: "PENDING" });
+    const id = `rep-0000-${String(reportNo).padStart(4, "0")}`;
+    reportProduct[id] = type;
+    return json({ reportId: id, status: "PENDING" });
   }
   if (url.startsWith("https://advertising-api-fe.amazon.com/reporting/reports/")) {
-    return json(reportState === "COMPLETED" ? { status: "COMPLETED", url: "https://download.example/report.json.gz" } : reportState === "FAILURE" ? { status: "FAILURE", failureReason: "テストの失敗" } : { status: "PENDING" });
+    const type = reportProduct[url.split("/").pop()!];
+    return json(
+      reportState === "COMPLETED"
+        ? { status: "COMPLETED", url: `https://download.example/${type}.json.gz` }
+        : reportState === "FAILURE"
+          ? { status: "FAILURE", failureReason: "テストの失敗" }
+          : { status: "PENDING" },
+    );
   }
-  if (url === "https://download.example/report.json.gz") return new Response(gzipSync(Buffer.from(JSON.stringify(rows))));
+  if (url === "https://download.example/spCampaigns.json.gz") return new Response(gzipSync(Buffer.from(JSON.stringify(rows))));
+  if (url === "https://download.example/sdCampaigns.json.gz") return new Response(gzipSync(Buffer.from(JSON.stringify(sdRows))));
   return json({}, 404);
 }) as unknown as typeof fetch;
 
@@ -51,11 +69,14 @@ describe("Amazon 広告の実績の読み込み", () => {
     expect(t.enc).not.toContain("refresh-dummy");
   });
 
-  it("1回目はきのうまでの14日ぶんを頼む。できるまでは待ち、頼み直さない", async () => {
+  it("1回目はきのうまでの14日ぶんを SP・SB・SD ごとに頼む。SB が使えなければ飛ばして記録。できるまでは待ち、頼み直さない", async () => {
+    const sbNo = { product: "sb", error: "広告 API が 400 を返しました（Sponsored Brands is not available for this profile）。" };
     expect(await syncAds(config, { kind: "system" }, "scheduled", "2026-12-11", fakeAmazon)).toEqual({
       ok: true,
-      summary: { downloaded: 0, rows: 0, skipped: 0, requested: true, pending: 1 },
+      summary: { downloaded: 0, rows: 0, skipped: 0, requested: true, pending: 2, unavailable: [sbNo] },
     });
+    const types = calls.filter((c) => c.method === "POST" && c.url.endsWith("/reporting/reports")).map((c) => JSON.parse(String(c.body)).configuration.reportTypeId);
+    expect(types).toEqual(["spCampaigns", "sbCampaigns", "sdCampaigns"]);
     const post = calls.find((c) => c.method === "POST" && c.url.endsWith("/reporting/reports"))!;
     expect(post.headers).toMatchObject({
       Authorization: "Bearer Atza|test",
@@ -66,28 +87,29 @@ describe("Amazon 広告の実績の読み込み", () => {
     expect(JSON.parse(String(post.body))).toMatchObject({ startDate: "2026-11-27", endDate: "2026-12-10" });
     expect(await syncAds(config, { kind: "system" }, "scheduled", "2026-12-11", fakeAmazon)).toEqual({
       ok: true,
-      summary: { downloaded: 0, rows: 0, skipped: 0, requested: false, pending: 1 },
+      summary: { downloaded: 0, rows: 0, skipped: 0, requested: false, pending: 2, unavailable: [sbNo] },
     });
   });
 
-  it("できたら取り込み（金額は円の整数）、次のレポートを頼む。取りに行くときは広告 API の鍵を付けない。同じ日は上書き", async () => {
+  it("できたら取り込み（金額は円の整数。SD は SD の列で読む）、次のレポートを頼む。取りに行くときは広告 API の鍵を付けない。同じ日は上書き", async () => {
     reportState = "COMPLETED";
-    expect(await syncAds(config, { kind: "system" }, "scheduled", "2026-12-11", fakeAmazon)).toEqual({
+    expect(await syncAds(config, { kind: "system" }, "scheduled", "2026-12-11", fakeAmazon)).toMatchObject({
       ok: true,
-      summary: { downloaded: 1, rows: 3, skipped: 0, requested: true, pending: 1 },
+      summary: { downloaded: 2, rows: 4, skipped: 0, requested: true, pending: 2 },
     });
     const download = calls.find((c) => c.url.startsWith("https://download.example/"))!;
     expect(download.headers.Authorization).toBeUndefined();
     expect(await adLatestDate()).toBe("2026-12-02");
-    expect(await adMonths(["2026-12"])).toEqual([{ month: "2026-12", impressions: 11000, clicks: 110, cost: 12000, sales: 129800, orders: 1, units: 1 }]);
+    expect(await adMonths(["2026-12"])).toEqual([{ month: "2026-12", impressions: 13000, clicks: 130, cost: 15000, sales: 189600, orders: 2, units: 2 }]);
     const camps = await adCampaignsForMonth("2026-12");
-    expect(camps.map((c) => [c.name, c.state, c.dailyBudget, c.cost, c.sales, c.acosPct, c.roas])).toEqual([
-      ["テスト 自動", "ENABLED", 3000, 10000, 129800, 7.7, 12.98],
-      ["テスト 手動", "PAUSED", 1000, 2000, 0, null, 0],
+    expect(camps.map((c) => [c.name, c.adProduct, c.state, c.dailyBudget, c.cost, c.sales, c.acosPct, c.roas])).toEqual([
+      ["テスト 自動", "sp", "ENABLED", 3000, 10000, 129800, 7.7, 12.98],
+      ["テスト SD", "sd", "enabled", 2000, 3000, 59800, 5, 19.93],
+      ["テスト 手動", "sp", "PAUSED", 1000, 2000, 0, null, 0],
     ]);
     // もう一度同じ範囲を取り込んでも、二重にならない
     await syncAds(config, { kind: "system" }, "scheduled", "2026-12-11", fakeAmazon);
-    expect((await adMonths(["2026-12"]))[0].cost).toBe(12000);
+    expect((await adMonths(["2026-12"]))[0].cost).toBe(15000);
   });
 
   it("レポートが失敗したら記録して頼み直す。トークンが無効なら「つなぎ直しが要る」にして ToDo（代表）", async () => {
