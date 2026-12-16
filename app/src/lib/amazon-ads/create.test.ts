@@ -154,3 +154,56 @@ describe("SD の作成", () => {
     expect(calls.map((c) => [c.path, (c.body as unknown as unknown[]).length])).toEqual([["/sd/targets", 1]]);
   });
 });
+
+describe("SB（動画）の作成", () => {
+  it("キャンペーン（ブランド）→ 広告グループ → 動画の広告（ASIN）→ キーワード。失敗したら続きから", async () => {
+    const { saveSbDraft } = await import("@/lib/amazon-ads/create");
+    calls.length = 0;
+    const d = (await saveSbDraft(owner, {
+      format: "video", name: "テスト SB動画", listingId: listing, dailyBudget: 2000, defaultBid: 60,
+      keywords: [{ keyword: "ゲーミングpc", matchType: "EXACT", bid: null }, { keyword: "だめな語", matchType: "BROAD", bid: 70 }],
+      brandEntityId: "ENTITY1TEST", brandName: "テストブランド", video: { assetId: "amzn1.assetlibrary.asset1.v111", version: "version_v1" },
+      logo: null, headline: null, landingUrl: null,
+    })) as { id: number };
+    expect(calls).toHaveLength(0); // 保存しただけでは何も作らない
+    const r = await createFromDraft(owner, d.id, config, fake, new Date("2026-12-16T03:00:00Z"));
+    expect(r).toMatchObject({ ok: false, message: expect.stringContaining("使えないキーワード") });
+    expect(calls.map((c) => c.path)).toEqual(["/adsApi/v1/create/campaigns", "/adsApi/v1/create/adGroups", "/adsApi/v1/create/ads", "/adsApi/v1/create/targets"]);
+    expect(calls[0].body.campaigns[0]).toMatchObject({ adProduct: "SPONSORED_BRANDS", brandId: "ENTITY1TEST", costType: "CPC" });
+    expect(calls[2].body.ads[0]).toMatchObject({
+      adProduct: "SPONSORED_BRANDS",
+      creative: { componentCreative: { productVideoSettings: { products: [{ productId: "B0ZBDUMMY1", productIdType: "ASIN" }], landingPage: { landingPageType: "DETAIL_PAGE" } } } },
+    });
+    expect(calls[3].body.targets.map((t) => t.adProduct)).toEqual(["SPONSORED_BRANDS", "SPONSORED_BRANDS"]);
+    const open = (await listDrafts()).open.find((x) => x.id === d.id)!;
+    expect(open).toMatchObject({ status: "failed", adProduct: "sb", sbFormat: "video", brandName: "テストブランド", keywordsDone: ["EXACT:ゲーミングpc"] });
+    const [camp] = await query<{ ad_product: string }>(`SELECT ad_product FROM core.ad_campaigns WHERE campaign_id = $1`, [open.campaignId]);
+    expect(camp).toEqual({ ad_product: "sb" });
+    calls.length = 0;
+    await createFromDraft(owner, d.id, config, fake);
+    expect(calls.map((c) => [c.path, c.body.targets?.length])).toEqual([["/adsApi/v1/create/targets", 1]]);
+  });
+  it("ブランド・動画・ロゴを読む（読むだけ。GET /brands と素材の検索）", async () => {
+    const { loadSbAssets } = await import("@/lib/amazon-ads/create");
+    const seen: string[] = [];
+    const f = (async (input: string | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200 });
+      if (url.hostname === "api.amazon.co.jp") return json({ access_token: "Atza|test" });
+      seen.push(`${init?.method} ${url.pathname}`);
+      if (url.pathname === "/brands") return json([{ brandId: "9", brandEntityId: "ENTITY1TEST", brandRegistryName: "テストブランド" }]);
+      const body = JSON.parse(String(init?.body));
+      const video = body.filterCriteria.valueFilters[0].values[0] === "VIDEO";
+      return json({ assetList: [{ assetId: video ? "amzn1.assetlibrary.asset1.v111" : "amzn1.assetlibrary.asset1.l222", version: "version_v1", name: video ? "動画" : "ロゴ", status: "ACTIVE" }] });
+    }) as unknown as typeof fetch;
+    const r = await loadSbAssets(owner, config, f);
+    expect(r).toMatchObject({
+      ok: true,
+      brands: [{ entityId: "ENTITY1TEST", name: "テストブランド" }],
+      videos: [{ assetId: "amzn1.assetlibrary.asset1.v111", name: "動画" }],
+      logos: [{ assetId: "amzn1.assetlibrary.asset1.l222", name: "ロゴ" }],
+    });
+    expect(seen.sort()).toEqual(["GET /brands", "POST /assets/search", "POST /assets/search"]);
+    expect(await loadSbAssets(owner, null, f)).toMatchObject({ ok: false });
+  });
+});

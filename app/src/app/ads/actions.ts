@@ -4,9 +4,9 @@ import { refresh } from "next/cache";
 import { requireAds } from "@/lib/auth/session";
 import { addAiNotes } from "@/lib/amazon-ads/ai-notes";
 import { approveProposal, generateProposals, rejectProposal, setTargetRatioPct } from "@/lib/amazon-ads/proposals";
-import { createFromDraft, discardDraft, recommendKeywords, saveDraft, saveSdDraft } from "@/lib/amazon-ads/create";
+import { createFromDraft, discardDraft, loadSbAssets, recommendKeywords, saveDraft, saveSbDraft, saveSdDraft, type SbAssets } from "@/lib/amazon-ads/create";
 import type { KeywordRec } from "@/lib/amazon-ads/create-calc";
-import { parseDraftForm, parseSdForm } from "@/lib/amazon-ads/create-calc";
+import { parseDraftForm, parseSbForm, parseSdForm } from "@/lib/amazon-ads/create-calc";
 import { redirect } from "next/navigation";
 
 // 広告の変更案の操作。代表だけ（ルール4：広告の変更は人の承認を通す）。
@@ -74,6 +74,28 @@ export async function saveDraftAction(_prev: AdsActionState, formData: FormData)
     if (!r.ok) return r;
     redirect("/ads#drafts");
   }
+  if (kind === "sb_video" || kind === "sb_brand_video") {
+    const brand = String(formData.get("brand") ?? "");
+    const cut = brand.indexOf("|");
+    const sb = parseSbForm({
+      format: kind === "sb_video" ? "video" : "brand_video",
+      name: formData.get("name"),
+      listingId: formData.get("listingId"),
+      dailyBudget: formData.get("dailyBudget"),
+      defaultBid: formData.get("defaultBid"),
+      keywords: formData.get("keywords"),
+      brandEntityId: cut > 0 ? brand.slice(0, cut) : "",
+      brandName: cut > 0 ? brand.slice(cut + 1) : "",
+      video: formData.get("video"),
+      logo: formData.get("logo"),
+      headline: formData.get("headline"),
+      landingUrl: formData.get("landingUrl"),
+    });
+    if (!sb.ok) return sb;
+    const r = await saveSbDraft(viewer.user.id, sb.value);
+    if (!r.ok) return r;
+    redirect("/ads#drafts");
+  }
   const v = parseDraftForm({
     targeting: kind,
     name: formData.get("name"),
@@ -115,4 +137,12 @@ export async function recommendAction(_prev: RecState, formData: FormData): Prom
   const listingId = Number(formData.get("listingId"));
   if (!Number.isSafeInteger(listingId) || listingId <= 0) return { ok: false, message: "広告する機種（出品）を選んでください。" };
   return recommendKeywords(viewer.user.id, listingId);
+}
+
+export type SbAssetsState = ({ ok: true } & SbAssets) | { ok: false; message: string } | null;
+
+/** SB に使うブランドと、Amazon に登録済みの動画・ロゴを読む（読むだけ。何も作らない） */
+export async function sbAssetsAction(): Promise<SbAssetsState> {
+  const viewer = await requireAds("/ads/new");
+  return loadSbAssets(viewer.user.id);
 }

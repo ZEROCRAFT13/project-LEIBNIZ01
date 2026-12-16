@@ -294,3 +294,194 @@ export function sdCreatedIds(body: unknown, idKey: "campaignId" | "adGroupId" | 
   const error = list.length === 0 ? "広告 API の返事が読めませんでした" : bad ? String(bad.description ?? bad.code ?? "作れませんでした").slice(0, 200) : null;
   return { ids, error };
 }
+
+// ---------- SB（スポンサーブランド）の動画。Ads API v1 ----------
+//   ・video＝動画（見た人は商品ページへ）：動画1本と機種の ASIN
+//   ・brand_video＝ブランド動画（見た人はストアへ）：さらにブランドのロゴ・見出し・ストアの URL
+//   ・動画・ロゴは Amazon のクリエイティブアセットに登録済みのものを選ぶ（ID と版）
+
+export type SbFormat = "video" | "brand_video";
+export const SB_FORMAT_LABEL: Record<SbFormat, string> = { video: "SB 動画（商品ページへ）", brand_video: "SB ブランド動画（ストアへ）" };
+export const SB_LIMITS = { headlineMax: 50, brandMax: 100, urlMax: 500 } as const;
+export type AssetRef = { assetId: string; version: string };
+export type SbDraftInput = {
+  format: SbFormat;
+  name: string;
+  listingId: number;
+  dailyBudget: number;
+  defaultBid: number;
+  keywords: DraftKeyword[];
+  brandEntityId: string;
+  brandName: string;
+  video: AssetRef;
+  logo: AssetRef | null;
+  headline: string | null;
+  landingUrl: string | null;
+};
+
+const ASSET_ID_RE = /^[A-Za-z0-9._:-]{1,200}$/;
+const ASSET_VER_RE = /^[A-Za-z0-9._:-]{1,60}$/;
+const ENTITY_RE = /^[A-Za-z0-9._:-]{1,100}$/;
+const STORE_URL_RE = /^https:\/\/www\.amazon\.co\.jp\/stores\/[^\s"'<>]+$/;
+
+/** 画面の選択肢の値「ID|版」を読む */
+export function parseAssetValue(v: unknown): AssetRef | null {
+  if (typeof v !== "string") return null;
+  const [assetId, version, ...rest] = v.split("|");
+  return rest.length === 0 && assetId && version && ASSET_ID_RE.test(assetId) && ASSET_VER_RE.test(version) ? { assetId, version } : null;
+}
+export const assetValue = (a: AssetRef) => `${a.assetId}|${a.version}`;
+
+/** SB の下書きの入力を確かめる */
+export function parseSbForm(f: {
+  format: unknown;
+  name: unknown;
+  listingId: unknown;
+  dailyBudget: unknown;
+  defaultBid: unknown;
+  keywords: unknown;
+  brandEntityId: unknown;
+  brandName: unknown;
+  video: unknown;
+  logo: unknown;
+  headline: unknown;
+  landingUrl: unknown;
+}): { ok: true; value: SbDraftInput } | { ok: false; message: string } {
+  const format = f.format === "video" || f.format === "brand_video" ? f.format : null;
+  if (!format) return { ok: false, message: "SB の形（動画かブランド動画）を選んでください。" };
+  const base = parseDraftForm({ targeting: "manual", name: f.name, listingId: f.listingId, dailyBudget: f.dailyBudget, defaultBid: f.defaultBid, keywords: f.keywords });
+  if (!base.ok) return base.message.startsWith("マニュアル") ? { ok: false, message: "SB にはキーワードを1つ以上入れてください。" } : base;
+  const brandEntityId = typeof f.brandEntityId === "string" ? f.brandEntityId.trim() : "";
+  const brandName = typeof f.brandName === "string" ? f.brandName.normalize("NFKC").trim() : "";
+  if (!ENTITY_RE.test(brandEntityId) || !brandName || brandName.length > SB_LIMITS.brandMax)
+    return { ok: false, message: "ブランドを選んでください（「素材とブランドを読み込む」を押すと出ます）。" };
+  const video = parseAssetValue(f.video);
+  if (!video) return { ok: false, message: "動画を選んでください。" };
+  let logo: AssetRef | null = null;
+  let headline: string | null = null;
+  let landingUrl: string | null = null;
+  if (format === "brand_video") {
+    logo = parseAssetValue(f.logo);
+    if (!logo) return { ok: false, message: "ブランド動画にはロゴを選んでください。" };
+    headline = typeof f.headline === "string" ? f.headline.normalize("NFKC").replace(/\s+/g, " ").trim() : "";
+    if (!headline || headline.length > SB_LIMITS.headlineMax) return { ok: false, message: `見出しは1〜${SB_LIMITS.headlineMax}文字にしてください。` };
+    landingUrl = typeof f.landingUrl === "string" ? f.landingUrl.trim() : "";
+    if (!STORE_URL_RE.test(landingUrl) || landingUrl.length > SB_LIMITS.urlMax)
+      return { ok: false, message: "ストアの URL は https://www.amazon.co.jp/stores/ で始まるものを入れてください。" };
+  }
+  const { name, listingId, dailyBudget, defaultBid, keywords } = base.value;
+  return { ok: true, value: { format, name, listingId, dailyBudget, defaultBid, keywords, brandEntityId, brandName, video, logo, headline, landingUrl } };
+}
+
+const SB = "SPONSORED_BRANDS";
+
+/** SB のキャンペーン：ブランドを指定、クリック課金、毎日の予算、開始は今 */
+export function sbCampaignBody(d: { name: string; dailyBudget: number; brandEntityId: string }, now: Date) {
+  return {
+    campaigns: [
+      {
+        adProduct: SB,
+        name: d.name,
+        state: "ENABLED",
+        costType: "CPC",
+        marketplaceScope: "SINGLE_MARKETPLACE",
+        startDateTime: now.toISOString().replace(/\.\d{3}Z$/, "Z"),
+        brandId: d.brandEntityId,
+        budgets: [{ budgetType: "MONETARY", recurrenceTimePeriod: "DAILY", budgetValue: { monetaryBudgetValue: { monetaryBudget: { value: d.dailyBudget } } } }],
+      },
+    ],
+  };
+}
+
+export function sbAdGroupBody(campaignId: string, name: string) {
+  return { adGroups: [{ adProduct: SB, campaignId, name: name.slice(0, 120), state: "ENABLED" }] };
+}
+
+/** 動画の広告。動画は商品ページへ、ブランド動画はストアへ（ロゴ・見出し・ブランド名つき） */
+export function sbVideoAdBody(
+  adGroupId: string,
+  d: { name: string; format: SbFormat; brandName: string; video: AssetRef; logo: AssetRef | null; headline: string | null; landingUrl: string | null },
+  asin: string,
+) {
+  const common = {
+    videos: [{ assetId: d.video.assetId, assetVersion: d.video.version }],
+    products: [{ productId: asin, productIdType: "ASIN" }],
+  };
+  const settings =
+    d.format === "brand_video" && d.logo && d.headline && d.landingUrl
+      ? {
+          ...common,
+          brand: d.brandName,
+          brandLogos: [{ assetId: d.logo.assetId, assetVersion: d.logo.version }],
+          headlines: [d.headline],
+          landingPage: { landingPageType: "STORE", landingPageUrl: d.landingUrl },
+        }
+      : { ...common, landingPage: { landingPageType: "DETAIL_PAGE" } };
+  return {
+    ads: [{ adGroupId, adProduct: SB, adType: "COMPONENT", name: d.name.slice(0, 120), state: "ENABLED", creative: { componentCreative: { productVideoSettings: settings } } }],
+  };
+}
+
+export function sbKeywordsBody(adGroupId: string, keywords: DraftKeyword[], defaultBid: number) {
+  const b = createKeywordsBody(adGroupId, keywords, defaultBid);
+  return { targets: b.targets.map((t) => ({ ...t, adProduct: SB })) };
+}
+
+// ---------- ブランドと素材（読むだけ） ----------
+
+export type BrandOption = { entityId: string; name: string };
+export type AssetOption = AssetRef & { name: string; durationSec: number | null; width: number | null; height: number | null; url: string | null };
+
+/** GET /brands の返事：[{brandId, brandEntityId, brandRegistryName}]。SB のキャンペーンには brandEntityId を使う */
+export function parseBrands(body: unknown): BrandOption[] {
+  const out: BrandOption[] = [];
+  for (const x of Array.isArray(body) ? body : []) {
+    const o = (x ?? {}) as { brandEntityId?: unknown; brandId?: unknown; brandRegistryName?: unknown };
+    const entityId = typeof o.brandEntityId === "string" ? o.brandEntityId : typeof o.brandId === "string" ? o.brandId : "";
+    const name = typeof o.brandRegistryName === "string" ? o.brandRegistryName.normalize("NFKC").trim().slice(0, SB_LIMITS.brandMax) : "";
+    if (ENTITY_RE.test(entityId) && name && !out.some((b) => b.entityId === entityId)) out.push({ entityId, name });
+  }
+  return out;
+}
+
+/** 素材を探す中身：動画か、画像のロゴ。新しい順に100件 */
+export function assetSearchBody(kind: "video" | "logo") {
+  const valueFilters =
+    kind === "video"
+      ? [{ valueField: "ASSET_TYPE", values: ["VIDEO"] }]
+      : [
+          { valueField: "ASSET_TYPE", values: ["IMAGE"] },
+          { valueField: "ASSET_SUB_TYPE", values: ["LOGO"] },
+        ];
+  return { filterCriteria: { valueFilters }, sortCriteria: { field: "CREATED_TIME", order: "DESC" }, pageCriteria: { size: 100 } };
+}
+
+const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
+
+/** 素材の一覧の返事を読む。使えるもの（ACTIVE。状態がなければ使えるとみなす）だけ */
+export function parseAssets(body: unknown): AssetOption[] {
+  const list = (body as { assetList?: unknown } | null)?.assetList;
+  const out: AssetOption[] = [];
+  for (const x of Array.isArray(list) ? list : []) {
+    const o = (x ?? {}) as Record<string, unknown>;
+    const assetId = typeof o.assetId === "string" ? o.assetId : "";
+    const version = typeof o.version === "string" ? o.version : typeof o.version === "number" ? String(o.version) : "";
+    if (!ASSET_ID_RE.test(assetId) || !ASSET_VER_RE.test(version)) continue;
+    if (typeof o.status === "string" && o.status !== "ACTIVE") continue;
+    const meta = (o.fileMetadata ?? {}) as Record<string, unknown>;
+    const urls = (o.storageLocationUrls ?? {}) as Record<string, unknown>;
+    const url = typeof urls.defaultUrl === "string" && /^https:\/\//.test(urls.defaultUrl) ? urls.defaultUrl : null;
+    const d = num(meta.duration);
+    out.push({
+      assetId,
+      version,
+      name: (typeof o.name === "string" && o.name.trim() ? o.name.trim() : assetId).slice(0, 120),
+      // 長さは秒（ミリ秒らしい大きな値なら秒に直す）
+      durationSec: d === null ? null : d > 1000 ? Math.round(d / 1000) : Math.round(d),
+      width: num(meta.resolutionWidth) ?? num(meta.width),
+      height: num(meta.resolutionHeight) ?? num(meta.height),
+      url,
+    });
+  }
+  return out;
+}
