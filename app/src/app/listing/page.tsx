@@ -24,6 +24,9 @@ export default function ListingPage() {
           <Link href="/listing/media" className="text-sm text-blue-800 hover:underline">
             素材（写真・ロゴ）
           </Link>
+          <Link href="/listing/variance" className="text-sm text-blue-800 hover:underline">
+            見込みと実績の差
+          </Link>
           <Link href="/listing/settings" className="text-sm text-blue-800 hover:underline">
             売価の設定（手数料・共通コスト・利益率）
           </Link>
