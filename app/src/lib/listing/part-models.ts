@@ -10,12 +10,14 @@ export type PartForEdit = {
   categoryName: string;
   partCategory: string;
   estCost: number | null;
+  /** 画像の写真（素材の名前） */
+  photo: string;
   candidates: { id: number; maker: string; modelNo: string; name: string; linked: boolean; suggested: boolean }[];
 };
 
 export async function getListingPartForEdit(id: number): Promise<PartForEdit | null> {
-  const [p] = await query<{ id: number; name: string; title_text: string; category_name: string; part_category: string; est_cost: string | null }>(
-    `SELECT p.id::int AS id, p.name, p.title_text, k.name AS category_name, k.part_category, p.est_cost
+  const [p] = await query<{ id: number; name: string; title_text: string; category_name: string; part_category: string; est_cost: string | null; photo: string | null }>(
+    `SELECT p.id::int AS id, p.name, p.title_text, k.name AS category_name, k.part_category, p.est_cost, p.image->>'photo' AS photo
        FROM core.listing_parts p JOIN core.listing_categories k ON k.key = p.category_key WHERE p.id = $1`,
     [id],
   );
@@ -35,6 +37,7 @@ export async function getListingPartForEdit(id: number): Promise<PartForEdit | n
     categoryName: p.category_name,
     partCategory: p.part_category,
     estCost: p.est_cost === null ? null : Number(p.est_cost),
+    photo: p.photo ?? "",
     candidates: models
       .map((m) => ({ id: m.id, maker: m.maker, modelNo: m.modelNo, name: m.name, linked: has.has(m.id), suggested: sug.has(m.id) }))
       .sort((a, b) => Number(b.linked) - Number(a.linked) || Number(b.suggested) - Number(a.suggested)),

@@ -12,6 +12,7 @@ import {
   titleSkuIssues,
   type DescTpl,
   type DescView,
+  type Resolver,
   type TextIssue,
   type TplPart,
   type TplSeries,
@@ -45,7 +46,7 @@ export type SeriesTexts = {
   titleLimit: number;
 };
 
-type PartRow = { id: number; key: string; name: string; category_key: string; title_text: string; amazon_text: string; code: string; desc_text: string; est_cost: string | null; attrs: Record<string, string> };
+type PartRow = { id: number; key: string; name: string; category_key: string; title_text: string; amazon_text: string; code: string; desc_text: string; est_cost: string | null; attrs: Record<string, string>; image: Record<string, unknown> };
 
 const tplPart = (p: PartRow): TplPart => ({
   name: p.name,
@@ -57,7 +58,24 @@ const tplPart = (p: PartRow): TplPart => ({
   attrs: p.attrs ?? {},
 });
 
+/** 画像を作るときに使う、構成ごとの差し込みの値と部品 */
+export type ChildCtx = {
+  sku: string;
+  title: string;
+  resolve: Resolver;
+  known: (key: string) => boolean;
+  parts: { key: string; name: string; code: string; partCategory: string; image: Record<string, unknown> }[];
+  /** バリエーション項目の key → 部品の key */
+  sel: Record<string, string>;
+};
+
 export async function getSeriesTexts(seriesId: number): Promise<SeriesTexts | null> {
+  return (await computeSeries(seriesId))?.texts ?? null;
+}
+
+export async function computeSeries(
+  seriesId: number,
+): Promise<{ texts: SeriesTexts; ctx: Map<number, ChildCtx>; series: { images: Record<string, unknown>; imageGen: Record<string, unknown>; axisKeys: string[]; name: string; warranty: string }; imageShared: Record<string, unknown>; entries: { key: string; categoryName: string; partCategory: string }[] } | null> {
   const [s] = await query<{
     id: number;
     name: string;
@@ -69,23 +87,25 @@ export async function getSeriesTexts(seriesId: number): Promise<SeriesTexts | nu
     parent_title_tpl: string;
     sku_tpl: string;
     descr: Partial<DescTpl>;
+    images: Record<string, unknown>;
+    image_gen: Record<string, unknown>;
     parent_sku: string;
     parent_sku_auto: boolean;
     parent_live: boolean;
   }>(
-    `SELECT id::int AS id, name, code, warranty, vars, rules, title_tpl, parent_title_tpl, sku_tpl, descr, parent_sku, parent_sku_auto, parent_live
+    `SELECT id::int AS id, name, code, warranty, vars, rules, title_tpl, parent_title_tpl, sku_tpl, descr, images, image_gen, parent_sku, parent_sku_auto, parent_live
        FROM core.listing_series WHERE id = $1`,
     [seriesId],
   );
   if (!s) return null;
   const [settings, cats, parts, axes, fixed, children, sel, allSkus] = await Promise.all([
-    query<{ brand: string; title_limit: number; bullet_limit: number; highlight_limit: number; body_limit: number; body_break: "br" | "keep" | "space" }>(
-      `SELECT brand, title_limit, bullet_limit, highlight_limit, body_limit, body_break FROM core.listing_settings WHERE id = 1`,
+    query<{ brand: string; title_limit: number; bullet_limit: number; highlight_limit: number; body_limit: number; body_break: "br" | "keep" | "space"; image_shared: Record<string, unknown> }>(
+      `SELECT brand, title_limit, bullet_limit, highlight_limit, body_limit, body_break, image_shared FROM core.listing_settings WHERE id = 1`,
     ),
     query<{ key: string; name: string; part_category: string; max_qty: number; slots: number; sum_qty: boolean }>(
       `SELECT key, name, part_category, max_qty, slots, sum_qty FROM core.listing_categories ORDER BY sort_order, key`,
     ),
-    query<PartRow>(`SELECT id::int AS id, key, name, category_key, title_text, amazon_text, code, desc_text, est_cost, attrs FROM core.listing_parts`),
+    query<PartRow>(`SELECT id::int AS id, key, name, category_key, title_text, amazon_text, code, desc_text, est_cost, attrs, image FROM core.listing_parts`),
     query<{ id: number; key: string; name: string; category_key: string }>(
       `SELECT id::int AS id, key, name, category_key FROM core.listing_axes WHERE series_id = $1 ORDER BY sort_order, id`,
       [seriesId],
@@ -160,7 +180,13 @@ export async function getSeriesTexts(seriesId: number): Promise<SeriesTexts | nu
     const resolve = makeResolver({ ...input, extra: { sku, title: t.text } });
     const dv = descView(desc, resolve, known, c.feat, { bulletLimit: st.bullet_limit, highlightLimit: st.highlight_limit, bodyLimit: st.body_limit, bodyBreak: st.body_break });
     const varVals = input.axes.map((x) => (x.part.amazon || x.part.title || x.part.name) + (x.qty > 1 ? `×${x.qty}` : ""));
-    return { c, sku, auto, title: t.text, titleMissing: t.missing, dv, label: varVals.join(" / "), varKey: varVals.map((v) => v.normalize("NFKC").toLowerCase().replace(/\s+/g, "")).join("|"), complete: r.missingAxes.length === 0 };
+    const ctxParts = r.slots.map((x) => {
+      const p = partRow.get(x.partId)!;
+      return { key: p.key, name: p.name, code: p.code, partCategory: catBy.get(p.category_key)?.part_category ?? "other", image: p.image ?? {} };
+    });
+    const selKeys: Record<string, string> = {};
+    for (const x of r.slots) if (x.fromAxis) selKeys[x.slotKey.slice(5)] = partRow.get(x.partId)!.key;
+    return { c, sku, auto, title: t.text, titleMissing: t.missing, dv, resolve, ctxParts, selKeys, label: varVals.join(" / "), varKey: varVals.map((v) => v.normalize("NFKC").toLowerCase().replace(/\s+/g, "")).join("|"), complete: r.missingAxes.length === 0 };
   });
   // SKU の重なり（ほかのシリーズ・親も含めて。このシリーズは型どおりの SKU で数える）
   const skuCount = new Map<string, number>();
@@ -177,7 +203,14 @@ export async function getSeriesTexts(seriesId: number): Promise<SeriesTexts | nu
   const untitled = axes.filter((a) => !s.title_tpl.includes(`{${a.name}`) && new Set(rows.filter((r) => r.c.enabled).map((r) => (selBy.get(r.c.id) ?? []).find((x) => x.axisId === a.id)?.partId)).size > 1);
   if (untitled.length) seriesIssues.push(`タイトルの型に入っていないバリエーション項目：${untitled.map((a) => a.name).join("、")}（この項目だけちがう構成は同じタイトルになります）`);
 
-  return {
+  const ctx = new Map<number, ChildCtx>(rows.map((r) => [r.c.id, { sku: r.sku, title: r.title, resolve: r.resolve, known, parts: r.ctxParts, sel: r.selKeys }]));
+  const entries = [
+    ...axes.map((a) => ({ key: a.name, categoryName: catBy.get(a.category_key)?.name ?? "", partCategory: catBy.get(a.category_key)?.part_category ?? "other" })),
+    ...categories
+      .filter((c) => !axes.some((a) => a.category_key === c.key))
+      .flatMap((c) => Array.from({ length: c.slots }, (_, i) => ({ key: slotDefName(categories, i === 0 ? c.key : `${c.key}~${i + 1}`), categoryName: c.name, partCategory: c.partCategory }))),
+  ];
+  const texts: SeriesTexts = {
     id: s.id,
     name: s.name,
     templates: { titleTpl: s.title_tpl, parentTitleTpl: s.parent_title_tpl, skuTpl: s.sku_tpl, desc },
@@ -190,6 +223,13 @@ export async function getSeriesTexts(seriesId: number): Promise<SeriesTexts | nu
       if (r.c.enabled && r.complete && (keyCount.get(r.varKey) ?? 0) > 1) issues.push({ level: "error", code: "vardup", message: "同じバリエーションの組み合わせが重複（Amazon での値が同じ）" });
       return { id: r.c.id, enabled: r.c.enabled, live: r.c.live, storedSku: r.c.sku, sku: r.sku, skuAuto: r.auto, title: r.title, desc: r.dv, feat: r.c.feat, label: r.label, issues };
     }),
+  };
+  return {
+    texts,
+    ctx,
+    series: { images: s.images ?? {}, imageGen: s.image_gen ?? {}, axisKeys: axes.map((a) => a.key), name: s.name, warranty: s.warranty },
+    imageShared: st.image_shared ?? {},
+    entries,
   };
 }
 

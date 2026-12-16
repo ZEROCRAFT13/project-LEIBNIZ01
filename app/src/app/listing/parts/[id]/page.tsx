@@ -4,7 +4,9 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { Card, Loading } from "@/components/ui";
 import { requireManager } from "@/lib/auth/session";
+import { listMaterials } from "@/lib/listing/files";
 import { getListingPartForEdit } from "@/lib/listing/part-models";
+import { MaterialSelect } from "../../images/maker";
 import { PartModelsForm } from "../../forms";
 import { PartCostForm } from "../../price-forms";
 
@@ -27,8 +29,9 @@ async function Part({ params }: { params: PageProps<"/listing/parts/[id]">["para
   const [, { id }] = await Promise.all([requireManager("/listing"), params]);
   const n = Number(id);
   if (!Number.isSafeInteger(n) || n <= 0) notFound();
-  const p = await getListingPartForEdit(n);
+  const [p, materials] = await Promise.all([getListingPartForEdit(n), listMaterials()]);
   if (!p) notFound();
+  const withPhoto = ["case", "cpu", "gpu"].includes(p.partCategory);
   return (
     <>
       <h1 className="text-2xl font-bold">
@@ -40,6 +43,17 @@ async function Part({ params }: { params: PageProps<"/listing/parts/[id]">["para
           <PartCostForm partId={p.id} cost={p.estCost} />
         </div>
       </Card>
+      {withPhoto && (
+        <Card title="商品画像の写真">
+          <div className="flex flex-col gap-2 px-5 py-4">
+            <p className="text-sm text-stone-700">
+              {p.partCategory === "case" ? "メインとヒーローの画像" : p.partCategory === "cpu" ? "CPU 紹介の画像" : "グラボ紹介の画像"}に使う写真です。
+              <Link href="/listing/media" className="text-blue-800 hover:underline">素材</Link>に上げた写真から選びます。
+            </p>
+            <MaterialSelect mode={{ type: "part" }} id={p.id} current={p.photo} options={materials.filter((m) => m.kind !== "logo").map((m) => ({ name: m.name, label: m.label }))} />
+          </div>
+        </Card>
+      )}
       <Card title="組立で使ってよい型番">
         <div className="flex flex-col gap-3 px-5 py-4">
           <p className="text-sm leading-6 text-stone-700">

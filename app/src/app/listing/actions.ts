@@ -8,6 +8,8 @@ import { setListingPartModels } from "@/lib/listing/part-models";
 import { ackChildPrice, fillSuggestedPrices, savePricingSettings, setChildPrice, setPartEstCost } from "@/lib/listing/pricing";
 import { parseSettingsInput } from "@/lib/listing/pricing-calc";
 import { alignSkus, saveSeriesTemplates, setChildFeat } from "@/lib/listing/texts";
+import { saveListingFile } from "@/lib/listing/files";
+import { setGenDefaults, setLogo, setPartPhoto } from "@/lib/listing/images";
 import { parseLedgerBackup } from "@/lib/listing/ledger-import-calc";
 
 // 出品台帳のバックアップ（JSON）を取り込む。代表・管理者だけ。
@@ -158,6 +160,68 @@ export async function alignSkusAction(_prev: SimpleState, formData: FormData): P
   const id = idOf(formData.get("seriesId"));
   if (!id) return { ok: false, message: "シリーズの指定が正しくありません。" };
   const r = await alignSkus(viewer.user.id, id);
+  if (r.ok) refresh();
+  return r;
+}
+
+const GEN_KINDS = ["main", "hero", "cpu", "gpu", "spec"] as const;
+
+/** 画面で描いた商品画像を保存する（1枚ずつ） */
+export async function uploadGeneratedAction(formData: FormData): Promise<{ ok: boolean; message: string }> {
+  const viewer = await requireManager("/listing");
+  const file = formData.get("file");
+  const kind = String(formData.get("kind") ?? "");
+  if (!(file instanceof File) || !(GEN_KINDS as readonly string[]).includes(kind)) return { ok: false, message: "画像が送られていません。" };
+  const r = await saveListingFile(viewer.user.id, { purpose: "product", kind: kind as (typeof GEN_KINDS)[number], name: String(formData.get("name") ?? ""), bytes: new Uint8Array(await file.arrayBuffer()) });
+  return r.ok ? { ok: true, message: r.name } : r;
+}
+
+/** 手で作った商品画像を、割り当ての名前で保存する（ファイル名がその名前） */
+export async function uploadManualAction(formData: FormData): Promise<{ ok: boolean; message: string }> {
+  const viewer = await requireManager("/listing");
+  const file = formData.get("file");
+  if (!(file instanceof File)) return { ok: false, message: "画像が送られていません。" };
+  const r = await saveListingFile(viewer.user.id, { purpose: "product", kind: "manual", name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) });
+  return r.ok ? { ok: true, message: r.name } : r;
+}
+
+/** 画像を作る素材（写真・ロゴ）を上げる */
+export async function uploadMaterialAction(_prev: SimpleState, formData: FormData): Promise<SimpleState> {
+  const viewer = await requireManager("/listing");
+  const files = formData.getAll("file").filter((f): f is File => f instanceof File && f.size > 0);
+  const kind = formData.get("kind") === "logo" ? "logo" : "photo";
+  if (files.length === 0) return { ok: false, message: "画像が選ばれていません。" };
+  const bad: string[] = [];
+  for (const f of files.slice(0, 20)) {
+    const r = await saveListingFile(viewer.user.id, { purpose: "material", kind, label: f.name, bytes: new Uint8Array(await f.arrayBuffer()) });
+    if (!r.ok) bad.push(`${f.name}：${r.message}`);
+  }
+  refresh();
+  return bad.length ? { ok: false, message: bad.join("／") } : { ok: true, message: `${files.length} 枚を素材に上げました。` };
+}
+
+export async function setPartPhotoAction(_prev: SimpleState, formData: FormData): Promise<SimpleState> {
+  const viewer = await requireManager("/listing");
+  const id = idOf(formData.get("partId"));
+  if (!id) return { ok: false, message: "部品の指定が正しくありません。" };
+  const r = await setPartPhoto(viewer.user.id, id, String(formData.get("photo") ?? ""));
+  if (r.ok) refresh();
+  return r;
+}
+
+export async function setLogoAction(_prev: SimpleState, formData: FormData): Promise<SimpleState> {
+  const viewer = await requireManager("/listing");
+  const which = formData.get("which") === "dark" ? "dark" : "light";
+  const r = await setLogo(viewer.user.id, which, String(formData.get("ref") ?? ""));
+  if (r.ok) refresh();
+  return r;
+}
+
+export async function setGenDefaultsAction(_prev: SimpleState, formData: FormData): Promise<SimpleState> {
+  const viewer = await requireManager("/listing");
+  const id = idOf(formData.get("seriesId"));
+  if (!id) return { ok: false, message: "シリーズの指定が正しくありません。" };
+  const r = await setGenDefaults(viewer.user.id, id);
   if (r.ok) refresh();
   return r;
 }
