@@ -3,7 +3,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { cache } from "react";
 import { safeNext } from "./google";
-import { ASSEMBLY_ROLES, DOCUMENT_ROLES, FINANCE_ROLES, INBOX_ROLES, INSPECTION_ROLES, MANAGER_ROLES, PURCHASE_ROLES, findDevice, findViewer, type Device, type Issued, type Viewer } from "./store";
+import { ASSEMBLY_ROLES, DOCUMENT_ROLES, ADS_ROLES, FINANCE_ROLES, INBOX_ROLES, INSPECTION_ROLES, MANAGER_ROLES, PURCHASE_ROLES, findDevice, findViewer, type Device, type Issued, type Viewer } from "./store";
 
 // Cookie とログインの確認。画面（Server Component）とサーバーの処理（Server Action・Route Handler）の両方から使う。
 // 画面を隠すだけでは守れないので、データを読む・書く処理の直前で必ず require〜 を呼ぶ。
@@ -82,6 +82,10 @@ export function canFinance(viewer: Viewer): boolean {
   return viewer.kind === "user" && viewer.roles.some((r) => FINANCE_ROLES.includes(r));
 }
 
+export function canAds(viewer: Viewer): boolean {
+  return viewer.kind === "user" && viewer.roles.some((r) => ADS_ROLES.includes(r));
+}
+
 export function canInbox(viewer: Viewer): boolean {
   return viewer.kind === "user" && viewer.roles.some((r) => INBOX_ROLES.includes(r));
 }
@@ -119,6 +123,13 @@ export async function requireDocuments(next: string): Promise<Viewer> {
 export async function requireFinance(next: string): Promise<Viewer> {
   const viewer = await requireUser(next);
   if (!canFinance(viewer)) redirect("/?denied=1");
+  return viewer;
+}
+
+/** 広告の変更案を見て、承認・見送りできる人（代表） */
+export async function requireAds(next: string): Promise<Viewer> {
+  const viewer = await requireUser(next);
+  if (!canAds(viewer)) redirect("/?denied=1");
   return viewer;
 }
 

@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { logoutAction } from "@/app/login/actions";
 import { NavLinks, type NavGroup } from "@/components/shell/nav-links";
-import { canAssemble, canDocuments, canFinance, canInbox, canInspect, canManage, canPurchase, getViewer } from "@/lib/auth/session";
+import { canAds, canAssemble, canDocuments, canFinance, canInbox, canInspect, canManage, canPurchase, getViewer } from "@/lib/auth/session";
+import { countOpenProposals } from "@/lib/amazon-ads/proposals";
 import { inboxCounts } from "@/lib/pii/inbox";
 import { countOpenTasks } from "@/lib/tasks";
 
@@ -14,6 +15,7 @@ export async function SideNav() {
   const tasks = viewer.kind === "worker" ? null : await countOpenTasks(viewer.roles);
   const inbox = canInbox(viewer) ? await inboxCounts() : null;
   const inboxOpen = inbox ? inbox.needsReply.amazon + inbox.needsReply.gmail + inbox.needsReply.line : 0;
+  const adProposals = canAds(viewer) ? await countOpenProposals() : null;
   const groups: NavGroup[] =
     viewer.kind === "worker"
       ? [[{ href: "/assembly", label: "組立・梱包" }, ...(canInspect(viewer) ? [{ href: "/inspection", label: "検品" }] : [])]]
@@ -39,6 +41,7 @@ export async function SideNav() {
             ...(canFinance(viewer)
               ? [
                   { href: "/sales", label: "売上・広告" },
+                  ...(adProposals !== null ? [{ href: "/ads", label: "広告の変更案", badge: adProposals }] : []),
                   { href: "/finance", label: "会計・入金" },
                 ]
               : []),

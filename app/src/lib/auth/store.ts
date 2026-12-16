@@ -35,6 +35,8 @@ export const DOCUMENT_ROLES = ["ceo", "admin_lead", "factory_manager"];
 export const FINANCE_ROLES = ["ceo", "admin_lead"];
 /** 受信箱（お客様の問い合わせ。個人情報）を見られる役割（仕様書 F2：サポート担当） */
 export const INBOX_ROLES = ["ceo", "support"];
+/** 広告の変更案を承認して反映できる役割（お金が動くので代表だけ。ルール4） */
+export const ADS_ROLES = ["ceo"];
 
 export type Viewer = {
   sessionId: number;
