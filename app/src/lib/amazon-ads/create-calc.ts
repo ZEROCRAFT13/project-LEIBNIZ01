@@ -300,10 +300,18 @@ export function sdCreatedIds(body: unknown, idKey: "campaignId" | "adGroupId" | 
 //   ・brand_video＝ブランド動画（見た人はストアへ）：さらにブランドのロゴ・見出し・ストアの URL
 //   ・動画・ロゴは Amazon のクリエイティブアセットに登録済みのものを選ぶ（ID と版）
 
-export type SbFormat = "video" | "brand_video";
-export const SB_FORMAT_LABEL: Record<SbFormat, string> = { video: "SB 動画（商品ページへ）", brand_video: "SB ブランド動画（ストアへ）" };
-export const SB_LIMITS = { headlineMax: 50, brandMax: 100, urlMax: 500 } as const;
+export type SbFormat = "video" | "brand_video" | "collection_manual" | "collection_auto" | "spotlight";
+export const SB_FORMAT_LABEL: Record<SbFormat, string> = {
+  video: "SB 動画（商品ページへ）",
+  brand_video: "SB ブランド動画（ストアへ）",
+  collection_manual: "SB コレクション（商品を選ぶ）",
+  collection_auto: "SB コレクション（Amazon が選ぶ）",
+  spotlight: "SB ストアスポットライト",
+};
+export const SB_LIMITS = { headlineMax: 50, brandMax: 100, urlMax: 500, collectionMin: 3, collectionMax: 10, cards: 3 } as const;
 export type AssetRef = { assetId: string; version: string };
+export type SbLandingType = "STORE" | "ASIN_LIST";
+export type SbCard = { asin: string; headline: string; url: string };
 export type SbDraftInput = {
   format: SbFormat;
   name: string;
@@ -313,16 +321,20 @@ export type SbDraftInput = {
   keywords: DraftKeyword[];
   brandEntityId: string;
   brandName: string;
-  video: AssetRef;
+  video: AssetRef | null;
   logo: AssetRef | null;
   headline: string | null;
   landingUrl: string | null;
+  landingType: SbLandingType | null;
+  asins: string[];
+  cards: SbCard[];
 };
 
 const ASSET_ID_RE = /^[A-Za-z0-9._:-]{1,200}$/;
 const ASSET_VER_RE = /^[A-Za-z0-9._:-]{1,60}$/;
 const ENTITY_RE = /^[A-Za-z0-9._:-]{1,100}$/;
 const STORE_URL_RE = /^https:\/\/www\.amazon\.co\.jp\/stores\/[^\s"'<>]+$/;
+const ASIN_RE = /^B0[0-9A-Z]{8}$/;
 
 /** 画面の選択肢の値「ID|版」を読む */
 export function parseAssetValue(v: unknown): AssetRef | null {
@@ -332,7 +344,21 @@ export function parseAssetValue(v: unknown): AssetRef | null {
 }
 export const assetValue = (a: AssetRef) => `${a.assetId}|${a.version}`;
 
-/** SB の下書きの入力を確かめる */
+const oneLine = (v: unknown) => (typeof v === "string" ? v.normalize("NFKC").replace(/\s+/g, " ").trim() : "");
+const storeUrl = (v: unknown) => {
+  const u = typeof v === "string" ? v.trim() : "";
+  return STORE_URL_RE.test(u) && u.length <= SB_LIMITS.urlMax ? u : null;
+};
+const STORE_URL_MSG = "https://www.amazon.co.jp/stores/ で始まるものを入れてください";
+
+/** ASIN の欄（空白・改行・コンマ区切り）を読む。重なりは1つに */
+export function parseAsinList(v: unknown): { ok: true; asins: string[] } | { ok: false; message: string } {
+  const asins = [...new Set((typeof v === "string" ? v : "").normalize("NFKC").toUpperCase().split(/[\s,]+/).filter(Boolean))];
+  const bad = asins.find((a) => !ASIN_RE.test(a));
+  return bad ? { ok: false, message: `ASIN の形がちがいます：${bad}` } : { ok: true, asins };
+}
+
+/** SB の下書きの入力を確かめる。形ごとに要るものがちがう */
 export function parseSbForm(f: {
   format: unknown;
   name: unknown;
@@ -346,31 +372,75 @@ export function parseSbForm(f: {
   logo: unknown;
   headline: unknown;
   landingUrl: unknown;
+  landingType?: unknown;
+  asins?: unknown;
+  cards?: { asin: unknown; headline: unknown; url: unknown }[];
 }): { ok: true; value: SbDraftInput } | { ok: false; message: string } {
-  const format = f.format === "video" || f.format === "brand_video" ? f.format : null;
-  if (!format) return { ok: false, message: "SB の形（動画かブランド動画）を選んでください。" };
+  const format = typeof f.format === "string" && f.format in SB_FORMAT_LABEL ? (f.format as SbFormat) : null;
+  if (!format) return { ok: false, message: "SB の形を選んでください。" };
   const base = parseDraftForm({ targeting: "manual", name: f.name, listingId: f.listingId, dailyBudget: f.dailyBudget, defaultBid: f.defaultBid, keywords: f.keywords });
   if (!base.ok) return base.message.startsWith("マニュアル") ? { ok: false, message: "SB にはキーワードを1つ以上入れてください。" } : base;
   const brandEntityId = typeof f.brandEntityId === "string" ? f.brandEntityId.trim() : "";
   const brandName = typeof f.brandName === "string" ? f.brandName.normalize("NFKC").trim() : "";
   if (!ENTITY_RE.test(brandEntityId) || !brandName || brandName.length > SB_LIMITS.brandMax)
     return { ok: false, message: "ブランドを選んでください（「素材とブランドを読み込む」を押すと出ます）。" };
-  const video = parseAssetValue(f.video);
-  if (!video) return { ok: false, message: "動画を選んでください。" };
+  let video: AssetRef | null = null;
   let logo: AssetRef | null = null;
   let headline: string | null = null;
   let landingUrl: string | null = null;
-  if (format === "brand_video") {
+  let landingType: SbLandingType | null = null;
+  let asins: string[] = [];
+  const cards: SbCard[] = [];
+  const needHeadline = () => {
+    headline = oneLine(f.headline);
+    return !headline || headline.length > SB_LIMITS.headlineMax ? `見出しは1〜${SB_LIMITS.headlineMax}文字にしてください。` : null;
+  };
+  if (format === "video" || format === "brand_video") {
+    video = parseAssetValue(f.video);
+    if (!video) return { ok: false, message: "動画を選んでください。" };
+  }
+  if (format === "brand_video" || format === "spotlight") {
     logo = parseAssetValue(f.logo);
-    if (!logo) return { ok: false, message: "ブランド動画にはロゴを選んでください。" };
-    headline = typeof f.headline === "string" ? f.headline.normalize("NFKC").replace(/\s+/g, " ").trim() : "";
-    if (!headline || headline.length > SB_LIMITS.headlineMax) return { ok: false, message: `見出しは1〜${SB_LIMITS.headlineMax}文字にしてください。` };
-    landingUrl = typeof f.landingUrl === "string" ? f.landingUrl.trim() : "";
-    if (!STORE_URL_RE.test(landingUrl) || landingUrl.length > SB_LIMITS.urlMax)
-      return { ok: false, message: "ストアの URL は https://www.amazon.co.jp/stores/ で始まるものを入れてください。" };
+    if (!logo) return { ok: false, message: `${format === "spotlight" ? "ストアスポットライト" : "ブランド動画"}にはロゴを選んでください。` };
+    const h = needHeadline();
+    if (h) return { ok: false, message: h };
+    landingUrl = storeUrl(f.landingUrl);
+    if (!landingUrl) return { ok: false, message: `ストアの URL は ${STORE_URL_MSG}。` };
+  }
+  if (format === "collection_manual" || format === "collection_auto") {
+    // コレクションのロゴはなくてよい（選べば付ける）
+    logo = f.logo ? parseAssetValue(f.logo) : null;
+    if (f.logo && !logo) return { ok: false, message: "ロゴの選び方がちがいます。" };
+  }
+  if (format === "collection_manual") {
+    const a = parseAsinList(f.asins);
+    if (!a.ok) return a;
+    if (a.asins.length < SB_LIMITS.collectionMin || a.asins.length > SB_LIMITS.collectionMax)
+      return { ok: false, message: `コレクションの ASIN は${SB_LIMITS.collectionMin}〜${SB_LIMITS.collectionMax}件にしてください。` };
+    asins = a.asins;
+    landingType = f.landingType === "STORE" ? "STORE" : f.landingType === "ASIN_LIST" ? "ASIN_LIST" : null;
+    if (!landingType) return { ok: false, message: "見た人の行き先（Amazon が作るページかストア）を選んでください。" };
+    if (landingType === "STORE") {
+      landingUrl = storeUrl(f.landingUrl);
+      if (!landingUrl) return { ok: false, message: `ストアの URL は ${STORE_URL_MSG}。` };
+    }
+  }
+  if (format === "spotlight") {
+    const rows = f.cards ?? [];
+    if (rows.length !== SB_LIMITS.cards) return { ok: false, message: "ストアのページ（カード）を3つ入れてください。" };
+    for (const [i, r] of rows.entries()) {
+      const asin = typeof r.asin === "string" ? r.asin.normalize("NFKC").trim().toUpperCase() : "";
+      if (!ASIN_RE.test(asin)) return { ok: false, message: `カード${i + 1}：ASIN の形がちがいます。` };
+      const h = oneLine(r.headline);
+      if (!h || h.length > SB_LIMITS.headlineMax) return { ok: false, message: `カード${i + 1}：見出しは1〜${SB_LIMITS.headlineMax}文字にしてください。` };
+      const url = storeUrl(r.url);
+      if (!url) return { ok: false, message: `カード${i + 1}：ストアのページの URL は ${STORE_URL_MSG}。` };
+      cards.push({ asin, headline: h, url });
+    }
+    if (new Set(cards.map((c) => c.url)).size < SB_LIMITS.cards) return { ok: false, message: "3つのカードは、それぞれちがうストアのページにしてください。" };
   }
   const { name, listingId, dailyBudget, defaultBid, keywords } = base.value;
-  return { ok: true, value: { format, name, listingId, dailyBudget, defaultBid, keywords, brandEntityId, brandName, video, logo, headline, landingUrl } };
+  return { ok: true, value: { format, name, listingId, dailyBudget, defaultBid, keywords, brandEntityId, brandName, video, logo, headline, landingUrl, landingType, asins, cards } };
 }
 
 const SB = "SPONSORED_BRANDS";
@@ -397,28 +467,49 @@ export function sbAdGroupBody(campaignId: string, name: string) {
   return { adGroups: [{ adProduct: SB, campaignId, name: name.slice(0, 120), state: "ENABLED" }] };
 }
 
-/** 動画の広告。動画は商品ページへ、ブランド動画はストアへ（ロゴ・見出し・ブランド名つき） */
-export function sbVideoAdBody(
-  adGroupId: string,
-  d: { name: string; format: SbFormat; brandName: string; video: AssetRef; logo: AssetRef | null; headline: string | null; landingUrl: string | null },
-  asin: string,
-) {
-  const common = {
-    videos: [{ assetId: d.video.assetId, assetVersion: d.video.version }],
-    products: [{ productId: asin, productIdType: "ASIN" }],
-  };
-  const settings =
-    d.format === "brand_video" && d.logo && d.headline && d.landingUrl
-      ? {
-          ...common,
+type SbAdInput = Pick<SbDraftInput, "name" | "format" | "brandName" | "video" | "logo" | "headline" | "landingUrl" | "landingType" | "asins" | "cards">;
+const asinProduct = (asin: string) => ({ productId: asin, productIdType: "ASIN" });
+const image = (a: AssetRef) => ({ assetId: a.assetId, assetVersion: a.version });
+
+/** 広告の中身（形ごと）。main_asin は広告する機種の ASIN（動画で使う） */
+export function sbCreative(d: SbAdInput, mainAsin: string): Record<string, unknown> {
+  switch (d.format) {
+    case "video":
+    case "brand_video": {
+      const common = { videos: d.video ? [image(d.video)] : [], products: [asinProduct(mainAsin)] };
+      return {
+        productVideoSettings:
+          d.format === "brand_video" && d.logo && d.headline && d.landingUrl
+            ? { ...common, brand: d.brandName, brandLogos: [image(d.logo)], headlines: [d.headline], landingPage: { landingPageType: "STORE", landingPageUrl: d.landingUrl } }
+            : { ...common, landingPage: { landingPageType: "DETAIL_PAGE" } },
+      };
+    }
+    case "collection_manual":
+      return {
+        manualCollectionSettings: {
+          sharedSettings: { brand: d.brandName, ...(d.logo ? { brandLogos: image(d.logo) } : {}) },
+          productInclusions: d.asins.map(asinProduct),
+          landingPage: d.landingType === "STORE" && d.landingUrl ? { landingPageType: "STORE", landingPageUrl: d.landingUrl } : { landingPageType: "ASIN_LIST" },
+        },
+      };
+    case "collection_auto":
+      return { autoCollectionSettings: { sharedSettings: { brand: d.brandName, ...(d.logo ? { brandLogos: image(d.logo) } : {}) } } };
+    case "spotlight":
+      return {
+        storeSpotlightSettings: {
           brand: d.brandName,
-          brandLogos: [{ assetId: d.logo.assetId, assetVersion: d.logo.version }],
-          headlines: [d.headline],
-          landingPage: { landingPageType: "STORE", landingPageUrl: d.landingUrl },
-        }
-      : { ...common, landingPage: { landingPageType: "DETAIL_PAGE" } };
+          brandLogos: d.logo ? [image(d.logo)] : [],
+          headlines: d.headline ? [d.headline] : [],
+          landingPage: { landingPageType: "STORE", landingPageUrl: d.landingUrl ?? "" },
+          cards: d.cards.map((c) => ({ headline: c.headline, products: asinProduct(c.asin), landingPage: { landingPageType: "STORE", landingPageUrl: c.url } })),
+        },
+      };
+  }
+}
+
+export function sbAdBody(adGroupId: string, d: SbAdInput, mainAsin: string) {
   return {
-    ads: [{ adGroupId, adProduct: SB, adType: "COMPONENT", name: d.name.slice(0, 120), state: "ENABLED", creative: { componentCreative: { productVideoSettings: settings } } }],
+    ads: [{ adGroupId, adProduct: SB, adType: "COMPONENT", name: d.name.slice(0, 120), state: "ENABLED", creative: { componentCreative: sbCreative(d, mainAsin) } }],
   };
 }
 

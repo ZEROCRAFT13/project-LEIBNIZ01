@@ -9,7 +9,7 @@ import { NewCampaignForm } from "./form";
 
 export const metadata: Metadata = { title: "新しい広告 | ZERO-BIT" };
 
-// 新しい広告キャンペーンの下書き（仕様書 F14）。SP のオート・マニュアル、SD、SB の動画。保存しても、承認するまで Amazon には何も作らない。
+// 新しい広告キャンペーンの下書き（仕様書 F14）。SP のオート・マニュアル、SD、SB（動画・コレクション・ストアスポットライト）。保存しても、承認するまで Amazon には何も作らない。
 
 export default function NewAdPage() {
   return (
@@ -32,7 +32,7 @@ async function NewAd() {
         </p>
         <h1 className="text-2xl font-bold">新しい広告（SP・SD・SB）</h1>
         <p className="text-sm leading-7 text-stone-700">
-          中身を入れて下書きを保存し、「広告の運用」の画面で「承認して作成」を押すと、Amazon にキャンペーン・広告グループ・広告と、キーワード（SP マニュアル・SB）・ターゲット（SD）を作ります。SB はいまは動画とブランド動画です（商品コレクション・ストアスポットライトはあとで足します）。
+          中身を入れて下書きを保存し、「広告の運用」の画面で「承認して作成」を押すと、Amazon にキャンペーン・広告グループ・広告と、キーワード（SP マニュアル・SB）・ターゲット（SD）を作ります。SB は動画・ブランド動画・コレクション・ストアスポットライトを作れます。
         </p>
       </header>
       {listings.length === 0 ? (

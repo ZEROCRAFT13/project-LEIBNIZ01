@@ -16,7 +16,9 @@ import {
   sbAdGroupBody,
   sbCampaignBody,
   sbKeywordsBody,
-  sbVideoAdBody,
+  sbAdBody,
+  type SbCard,
+  type SbLandingType,
   type AssetOption,
   type BrandOption,
   type SbDraftInput,
@@ -80,18 +82,20 @@ export async function saveSdDraft(userId: number, d: SdDraftInput): Promise<{ ok
   });
 }
 
-/** SB（動画）の下書きを保存する（まだ何も作らない） */
+/** SB の下書きを保存する（まだ何も作らない） */
 export async function saveSbDraft(userId: number, d: SbDraftInput): Promise<{ ok: true; id: number } | { ok: false; message: string }> {
   return withActor({ kind: "user", userId }, async (c) => {
     const l = await c.query(`SELECT 1 FROM core.amazon_listings WHERE id = $1 AND active`, [d.listingId]);
     if (l.rowCount === 0) return { ok: false as const, message: "その出品は見つからないか、使っていません。" };
     const r = await c.query<{ id: number }>(
       `INSERT INTO core.ad_campaign_drafts (ad_product, targeting, name, listing_id, daily_budget, default_bid, keywords, sb_format, brand_entity_id, brand_name,
-                                            headline, landing_url, video_asset_id, video_asset_version, logo_asset_id, logo_asset_version, created_by)
-       VALUES ('sb', 'manual', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id`,
+                                            headline, landing_url, video_asset_id, video_asset_version, logo_asset_id, logo_asset_version,
+                                            landing_type, sb_asins, sb_cards, created_by)
+       VALUES ('sb', 'manual', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) RETURNING id`,
       [
         d.name, d.listingId, d.dailyBudget, d.defaultBid, JSON.stringify(d.keywords), d.format, d.brandEntityId, d.brandName,
-        d.headline, d.landingUrl, d.video.assetId, d.video.version, d.logo?.assetId ?? null, d.logo?.version ?? null, userId,
+        d.headline, d.landingUrl, d.video?.assetId ?? null, d.video?.version ?? null, d.logo?.assetId ?? null, d.logo?.version ?? null,
+        d.landingType, JSON.stringify(d.asins), JSON.stringify(d.cards), userId,
       ],
     );
     return { ok: true as const, id: Number(r.rows[0].id) };
@@ -117,6 +121,9 @@ export type DraftRow = {
   brandName: string | null;
   headline: string | null;
   videoAssetId: string | null;
+  sbAsins: string[];
+  sbCards: SbCard[];
+  landingType: SbLandingType | null;
   status: "draft" | "created" | "failed" | "discarded";
   campaignId: string | null;
   error: string | null;
@@ -128,6 +135,7 @@ const DRAFT_SELECT = `SELECT d.id::int AS id, d.ad_product AS "adProduct", d.tar
         d.daily_budget AS "dailyBudget", d.default_bid AS "defaultBid", d.keywords, d.keywords_done AS "keywordsDone",
         d.tactic, d.sd_targets AS "sdTargets", d.targets_done AS "targetsDone", d.status,
         d.sb_format AS "sbFormat", d.brand_name AS "brandName", d.headline, d.video_asset_id AS "videoAssetId",
+        d.sb_asins AS "sbAsins", d.sb_cards AS "sbCards", d.landing_type AS "landingType",
         d.campaign_id AS "campaignId", d.error, d.created_at AS "createdAt", d.decided_at AS "decidedAt"
    FROM core.ad_campaign_drafts d JOIN core.amazon_listings l ON l.id = d.listing_id JOIN core.skus s ON s.id = l.sku_id`;
 
@@ -184,10 +192,14 @@ export async function createFromDraft(userId: number, id: number, config: AdsCon
     video_asset_version: string | null;
     logo_asset_id: string | null;
     logo_asset_version: string | null;
+    landing_type: SbLandingType | null;
+    sb_asins: string[];
+    sb_cards: SbCard[];
   }>(
     `SELECT d.targeting, d.name, d.daily_budget, d.default_bid, d.keywords, d.keywords_done, d.status, d.campaign_id, d.ad_group_id, d.ad_id, l.seller_sku, l.active,
             d.ad_product, d.tactic, d.sd_targets, d.targets_done, l.asin,
-            d.sb_format, d.brand_entity_id, d.brand_name, d.headline, d.landing_url, d.video_asset_id, d.video_asset_version, d.logo_asset_id, d.logo_asset_version
+            d.sb_format, d.brand_entity_id, d.brand_name, d.headline, d.landing_url, d.video_asset_id, d.video_asset_version, d.logo_asset_id, d.logo_asset_version,
+            d.landing_type, d.sb_asins, d.sb_cards
        FROM core.ad_campaign_drafts d JOIN core.amazon_listings l ON l.id = d.listing_id WHERE d.id = $1`,
     [id],
   );
@@ -352,7 +364,7 @@ async function createSdSteps(
   return { ok: true, message: "SD の広告を作りました。中身は次の読み込み（最大6時間）で、ほかの広告と同じように見えるようになります。" };
 }
 
-/** SB（動画）：キャンペーン（ブランド）→ 広告グループ → 広告（動画）→ キーワード（Ads API v1） */
+/** SB：キャンペーン（ブランド）→ 広告グループ → 広告（動画・コレクション・ストアスポットライト）→ キーワード（Ads API v1） */
 async function createSbSteps(
   id: number,
   d: {
@@ -360,6 +372,7 @@ async function createSbSteps(
     campaign_id: string | null; ad_group_id: string | null; ad_id: string | null; asin: string;
     sb_format: SbFormat | null; brand_entity_id: string | null; brand_name: string | null; headline: string | null; landing_url: string | null;
     video_asset_id: string | null; video_asset_version: string | null; logo_asset_id: string | null; logo_asset_version: string | null;
+    landing_type: SbLandingType | null; sb_asins: string[]; sb_cards: SbCard[];
   },
   call: { accessToken: string; clientId: string; profileId: string },
   userId: number,
@@ -369,7 +382,9 @@ async function createSbSteps(
   f: Fetch,
   now: Date,
 ): Promise<{ ok: boolean; message: string }> {
-  if (!d.sb_format || !d.brand_entity_id || !d.brand_name || !d.video_asset_id || !d.video_asset_version) return fail("SB のブランドか動画がありません");
+  if (!d.sb_format || !d.brand_entity_id || !d.brand_name) return fail("SB のブランドがありません");
+  const isVideo = d.sb_format === "video" || d.sb_format === "brand_video";
+  if (isVideo && (!d.video_asset_id || !d.video_asset_version)) return fail("SB の動画がありません");
   let campaignId = d.campaign_id;
   if (!campaignId) {
     const r = await step(() => createV1(call, "campaigns", sbCampaignBody({ name: d.name, dailyBudget: d.daily_budget, brandEntityId: d.brand_entity_id! }, now), f));
@@ -396,16 +411,19 @@ async function createSbSteps(
   }
   if (!d.ad_id) {
     const logo = d.logo_asset_id && d.logo_asset_version ? { assetId: d.logo_asset_id, version: d.logo_asset_version } : null;
-    const body = sbVideoAdBody(
+    const body = sbAdBody(
       adGroupId,
       {
         name: d.name,
         format: d.sb_format,
         brandName: d.brand_name,
-        video: { assetId: d.video_asset_id, version: d.video_asset_version },
+        video: d.video_asset_id && d.video_asset_version ? { assetId: d.video_asset_id, version: d.video_asset_version } : null,
         logo,
         headline: d.headline,
         landingUrl: d.landing_url,
+        landingType: d.landing_type,
+        asins: d.sb_asins,
+        cards: d.sb_cards,
       },
       d.asin,
     );
@@ -413,7 +431,7 @@ async function createSbSteps(
     const se = stepError(r);
     if (se) return fail(se);
     const got = createdId(r, "ad", "adId");
-    if (!got.ok) return fail(`広告（動画）：${got.error}`);
+    if (!got.ok) return fail(`広告：${got.error}`);
     await set(`UPDATE core.ad_campaign_drafts SET ad_id = $2 WHERE id = $1`, [id, got.id]);
   }
   const key = (k: DraftKeyword) => `${k.matchType}:${k.keyword}`;
@@ -429,7 +447,7 @@ async function createSbSteps(
     if (t.error) return fail(`キーワード（${todo.length - t.done.length}件）：${t.error}`);
   }
   await set(`UPDATE core.ad_campaign_drafts SET status = 'created', error = NULL, decided_by = $2, decided_at = now() WHERE id = $1`, [id, userId]);
-  return { ok: true, message: "SB の広告を作りました。動画は Amazon の審査があり、通ると配信が始まります。中身は次の読み込み（最大6時間）で見えるようになります。" };
+  return { ok: true, message: "SB の広告を作りました。Amazon の審査が通ると配信が始まります。中身は次の読み込み（最大6時間）で見えるようになります。" };
 }
 
 export type SbAssets = { brands: BrandOption[]; videos: AssetOption[]; logos: AssetOption[] };

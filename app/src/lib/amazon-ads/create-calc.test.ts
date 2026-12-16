@@ -184,7 +184,8 @@ describe("SB（動画）の下書きと送る中身", () => {
     expect(parseSbForm({ ...bv, landingUrl: "http://www.amazon.co.jp/stores/x" })).toMatchObject({ ok: false });
   });
   it("キャンペーン（ブランド・クリック課金）・広告グループ・動画の広告・キーワード", async () => {
-    const { sbCampaignBody, sbAdGroupBody, sbVideoAdBody, sbKeywordsBody } = await import("./create-calc");
+    const { sbCampaignBody, sbAdGroupBody, sbAdBody, sbKeywordsBody } = await import("./create-calc");
+    const rest = { landingType: null, asins: [], cards: [] };
     expect(sbCampaignBody({ name: "x", dailyBudget: 2000, brandEntityId: "ENTITY1TEST" }, new Date("2026-12-16T03:04:05.678Z"))).toEqual({
       campaigns: [
         {
@@ -196,7 +197,7 @@ describe("SB（動画）の下書きと送る中身", () => {
     });
     expect(sbAdGroupBody("11", "g")).toEqual({ adGroups: [{ adProduct: "SPONSORED_BRANDS", campaignId: "11", name: "g", state: "ENABLED" }] });
     const v = { assetId: "amzn1.assetlibrary.asset1.v111", version: "version_v1" };
-    expect(sbVideoAdBody("22", { name: "x", format: "video", brandName: "B", video: v, logo: null, headline: null, landingUrl: null }, "B0ZBDUMMY1")).toEqual({
+    expect(sbAdBody("22", { name: "x", format: "video", brandName: "B", video: v, logo: null, headline: null, landingUrl: null, ...rest }, "B0ZBDUMMY1")).toEqual({
       ads: [
         {
           adGroupId: "22", adProduct: "SPONSORED_BRANDS", adType: "COMPONENT", name: "x", state: "ENABLED",
@@ -212,9 +213,9 @@ describe("SB（動画）の下書きと送る中身", () => {
         },
       ],
     });
-    const bv = sbVideoAdBody(
+    const bv = sbAdBody(
       "22",
-      { name: "x", format: "brand_video", brandName: "B", video: v, logo: { assetId: "l", version: "v2" }, headline: "見出し", landingUrl: "https://www.amazon.co.jp/stores/page/A" },
+      { name: "x", format: "brand_video", brandName: "B", video: v, logo: { assetId: "l", version: "v2" }, headline: "見出し", landingUrl: "https://www.amazon.co.jp/stores/page/A", ...rest },
       "B0ZBDUMMY1",
     );
     expect(bv.ads[0].creative.componentCreative.productVideoSettings).toMatchObject({
@@ -248,5 +249,75 @@ describe("SB（動画）の下書きと送る中身", () => {
       { valueField: "ASSET_TYPE", values: ["IMAGE"] },
       { valueField: "ASSET_SUB_TYPE", values: ["LOGO"] },
     ]);
+  });
+});
+
+describe("SB のコレクション・ストアスポットライト", () => {
+  const base = {
+    name: "テスト SB", listingId: "3", dailyBudget: "2000", defaultBid: "60", keywords: "ゲーミングpc", brandEntityId: "ENTITY1TEST", brandName: "テストブランド",
+    video: "", logo: "", headline: "", landingUrl: "",
+  };
+  const cards = [
+    { asin: "B0TEST0001", headline: "RTX 5060 モデル", url: "https://www.amazon.co.jp/stores/page/P1" },
+    { asin: "b0test0002", headline: "RTX 5070 モデル", url: "https://www.amazon.co.jp/stores/page/P2" },
+    { asin: "B0TEST0003", headline: "白いケース", url: "https://www.amazon.co.jp/stores/page/P3" },
+  ];
+  it("コレクション（商品を選ぶ）：ASIN 3〜10件と行き先。ロゴはなくてよい。動画は要らない", async () => {
+    const { parseSbForm } = await import("./create-calc");
+    const ok = parseSbForm({ ...base, format: "collection_manual", asins: "B0TEST0001, B0TEST0002\nb0test0003 B0TEST0001", landingType: "ASIN_LIST" });
+    expect(ok).toMatchObject({ ok: true, value: { format: "collection_manual", asins: ["B0TEST0001", "B0TEST0002", "B0TEST0003"], landingType: "ASIN_LIST", landingUrl: null, logo: null, video: null } });
+    expect(parseSbForm({ ...base, format: "collection_manual", asins: "B0TEST0001 B0TEST0002", landingType: "ASIN_LIST" })).toMatchObject({ ok: false, message: expect.stringContaining("3〜10件") });
+    expect(parseSbForm({ ...base, format: "collection_manual", asins: "B0TEST0001 B0TEST0002 X1", landingType: "ASIN_LIST" })).toMatchObject({ ok: false, message: expect.stringContaining("X1") });
+    expect(parseSbForm({ ...base, format: "collection_manual", asins: "B0TEST0001 B0TEST0002 B0TEST0003", landingType: "STORE" })).toMatchObject({ ok: false, message: expect.stringContaining("ストア") });
+    expect(parseSbForm({ ...base, format: "collection_manual", asins: "B0TEST0001 B0TEST0002 B0TEST0003", landingType: "STORE", landingUrl: "https://www.amazon.co.jp/stores/page/A", logo: "l1|v1" })).toMatchObject({
+      ok: true, value: { landingType: "STORE", landingUrl: "https://www.amazon.co.jp/stores/page/A", logo: { assetId: "l1", version: "v1" } },
+    });
+    expect(parseSbForm({ ...base, format: "collection_manual", asins: "B0TEST0001 B0TEST0002 B0TEST0003" })).toMatchObject({ ok: false, message: expect.stringContaining("行き先") });
+  });
+  it("コレクション（Amazon が選ぶ）：ブランドとキーワードだけ", async () => {
+    const { parseSbForm } = await import("./create-calc");
+    expect(parseSbForm({ ...base, format: "collection_auto", headline: "使わない", landingUrl: "https://www.amazon.co.jp/stores/x" })).toMatchObject({
+      ok: true, value: { format: "collection_auto", asins: [], headline: null, landingUrl: null, landingType: null },
+    });
+  });
+  it("ストアスポットライト：ロゴ・見出し・ストアの URL と、ちがうページのカード3つ", async () => {
+    const { parseSbForm } = await import("./create-calc");
+    const sp = { ...base, format: "spotlight", logo: "l1|v1", headline: "ZERO-BIT のPC", landingUrl: "https://www.amazon.co.jp/stores/page/TOP", cards };
+    expect(parseSbForm(sp)).toMatchObject({ ok: true, value: { cards: [{ asin: "B0TEST0001" }, { asin: "B0TEST0002", headline: "RTX 5070 モデル" }, { asin: "B0TEST0003" }] } });
+    expect(parseSbForm({ ...sp, logo: "" })).toMatchObject({ ok: false, message: expect.stringContaining("ロゴ") });
+    expect(parseSbForm({ ...sp, cards: cards.slice(0, 2) })).toMatchObject({ ok: false, message: expect.stringContaining("3つ") });
+    expect(parseSbForm({ ...sp, cards: [cards[0], { ...cards[1], url: "https://example.com/x" }, cards[2]] })).toMatchObject({ ok: false, message: expect.stringContaining("カード2") });
+    expect(parseSbForm({ ...sp, cards: [cards[0], cards[0], cards[2]] })).toMatchObject({ ok: false, message: expect.stringContaining("ちがうストアのページ") });
+  });
+  it("Ads API v1 に送る広告の中身（形ごと）", async () => {
+    const { sbCreative } = await import("./create-calc");
+    const common = { name: "x", brandName: "B", video: null, headline: null, landingUrl: null, landingType: null, asins: [], cards: [], logo: null };
+    expect(sbCreative({ ...common, format: "collection_manual", asins: ["B0TEST0001", "B0TEST0002", "B0TEST0003"], landingType: "ASIN_LIST" }, "B0ZBDUMMY1")).toEqual({
+      manualCollectionSettings: {
+        sharedSettings: { brand: "B" },
+        productInclusions: ["B0TEST0001", "B0TEST0002", "B0TEST0003"].map((a) => ({ productId: a, productIdType: "ASIN" })),
+        landingPage: { landingPageType: "ASIN_LIST" },
+      },
+    });
+    expect(sbCreative({ ...common, format: "collection_auto", logo: { assetId: "l1", version: "v1" } }, "B0ZBDUMMY1")).toEqual({
+      autoCollectionSettings: { sharedSettings: { brand: "B", brandLogos: { assetId: "l1", assetVersion: "v1" } } },
+    });
+    const sp = sbCreative(
+      { ...common, format: "spotlight", logo: { assetId: "l1", version: "v1" }, headline: "見出し", landingUrl: "https://www.amazon.co.jp/stores/page/TOP", cards: cards.map((c) => ({ ...c, asin: c.asin.toUpperCase() })) },
+      "B0ZBDUMMY1",
+    );
+    expect(sp).toEqual({
+      storeSpotlightSettings: {
+        brand: "B",
+        brandLogos: [{ assetId: "l1", assetVersion: "v1" }],
+        headlines: ["見出し"],
+        landingPage: { landingPageType: "STORE", landingPageUrl: "https://www.amazon.co.jp/stores/page/TOP" },
+        cards: [
+          { headline: "RTX 5060 モデル", products: { productId: "B0TEST0001", productIdType: "ASIN" }, landingPage: { landingPageType: "STORE", landingPageUrl: "https://www.amazon.co.jp/stores/page/P1" } },
+          { headline: "RTX 5070 モデル", products: { productId: "B0TEST0002", productIdType: "ASIN" }, landingPage: { landingPageType: "STORE", landingPageUrl: "https://www.amazon.co.jp/stores/page/P2" } },
+          { headline: "白いケース", products: { productId: "B0TEST0003", productIdType: "ASIN" }, landingPage: { landingPageType: "STORE", landingPageUrl: "https://www.amazon.co.jp/stores/page/P3" } },
+        ],
+      },
+    });
   });
 });
