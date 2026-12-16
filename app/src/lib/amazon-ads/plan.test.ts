@@ -55,7 +55,7 @@ describe("Claude に新しい広告の設定を考えてもらう", () => {
       ],
       note: "おすすめキーワードを中心に、型番の言葉は完全一致にしました。",
     });
-    const r = await planWithClaude(owner, [l1, l2], { config, f: ads, claudeFetch: claude(answer), env, now: new Date("2026-12-16T03:00:00Z") });
+    const r = await planWithClaude(owner, [l1, l2], 1500, { config, f: ads, claudeFetch: claude(answer), env, now: new Date("2026-12-16T03:00:00Z") });
     expect(r).toMatchObject({ ok: true });
     if (!r.ok) return;
     expect(askedAsins).toEqual(["B0ZBDUMMY1", "B0ZBDUMMY2"]);
@@ -66,8 +66,9 @@ describe("Claude に新しい広告の設定を考えてもらう", () => {
     const manual = drafts.find((d) => d.targeting === "manual")!;
     expect(auto).toMatchObject({ name: "RTX テスト SPオート 2026-12", byAi: true, aiNote: "おすすめキーワードを中心に、型番の言葉は完全一致にしました。", keywords: [] });
     expect(auto.listings.map((l) => l.asin)).toEqual(["B0ZBDUMMY1", "B0ZBDUMMY2"]);
-    // 基本の入札：完全一致のおすすめ（ゲーミングpc 90・rtx5070 pc 60）の真ん中 75。予算 75 × 20 = 1,500
-    expect(manual).toMatchObject({ name: "RTX テスト SPマニュアル 2026-12", defaultBid: 75, dailyBudget: 1500 });
+    // 基本の入札：完全一致のおすすめ（ゲーミングpc 90・rtx5070 pc 60）の真ん中 75。予算 1,500円をマニュアル 900・オート 600 に分ける
+    expect(manual).toMatchObject({ name: "RTX テスト SPマニュアル 2026-12", defaultBid: 75, dailyBudget: 900 });
+    expect(auto.dailyBudget).toBe(600);
     expect(manual.keywords).toEqual([
       { keyword: "ゲーミングpc", matchType: "PHRASE", bid: 75 },
       { keyword: "rtx5070 pc", matchType: "EXACT", bid: 60 },
@@ -82,12 +83,12 @@ describe("Claude に新しい広告の設定を考えてもらう", () => {
 
   it("考えの説明に入力にない数字があれば使わない。答えの形がちがう・鍵がないときは作らない", async () => {
     const answer = JSON.stringify({ label: "数字テスト", keywords: [{ keyword: "ゲーミングpc", matchType: "EXACT" }], note: "1日 3,000円 にすると売れます。" });
-    const r = await planWithClaude(owner, [l1], { config, f: ads, claudeFetch: claude(answer), env });
+    const r = await planWithClaude(owner, [l1], 1000, { config, f: ads, claudeFetch: claude(answer), env });
     if (!r.ok) throw new Error(r.message);
     const d = (await listDrafts()).open.find((x) => x.id === r.draftIds[0])!;
     expect(d).toMatchObject({ byAi: true, aiNote: null });
-    expect(await planWithClaude(owner, [l1], { config, f: ads, claudeFetch: claude("わかりません"), env })).toMatchObject({ ok: false, message: expect.stringContaining("形") });
-    expect(await planWithClaude(owner, [l1], { config, f: ads, claudeFetch: claude("{}"), env: {} })).toMatchObject({ ok: false, message: expect.stringContaining("Claude API") });
-    expect(await planWithClaude(owner, [999999], { config, f: ads, claudeFetch: claude("{}"), env })).toMatchObject({ ok: false });
+    expect(await planWithClaude(owner, [l1], 1000, { config, f: ads, claudeFetch: claude("わかりません"), env })).toMatchObject({ ok: false, message: expect.stringContaining("形") });
+    expect(await planWithClaude(owner, [l1], 1000, { config, f: ads, claudeFetch: claude("{}"), env: {} })).toMatchObject({ ok: false, message: expect.stringContaining("Claude API") });
+    expect(await planWithClaude(owner, [999999], 1000, { config, f: ads, claudeFetch: claude("{}"), env })).toMatchObject({ ok: false });
   });
 });

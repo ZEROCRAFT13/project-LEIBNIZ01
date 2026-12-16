@@ -18,7 +18,7 @@ const SB_NAME: Partial<Record<Kind, string>> = {
 const input = "rounded-md border border-[#cfcfc8] bg-white px-3 py-2 text-sm";
 
 /** 新しい広告（SP・SD・SB）の下書き。保存しても、承認するまで何も作らない */
-export function NewCampaignForm({ listings, month }: { listings: Listing[]; month: string }) {
+export function NewCampaignForm({ listings, month, capRoom }: { listings: Listing[]; month: string; capRoom: number | null }) {
   const [state, action, pending] = useActionState(saveDraftAction, null);
   const [kind, setKind] = useState<Kind>("auto");
   const targeting = kind === "auto" ? "auto" : "manual";
@@ -44,6 +44,7 @@ export function NewCampaignForm({ listings, month }: { listings: Listing[]; mont
   const [keywords, setKeywords] = useState("");
   const [rec, recAction, recPending] = useActionState(recommendAction, null);
   const [plan, planRun, planPending] = useActionState(planAction, null);
+  const [planTotal, setPlanTotal] = useState<string>(String(capRoom !== null ? Math.max(200, Math.min(1500, Math.floor(capRoom / 100) * 100)) : 1500));
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [recMatch, setRecMatch] = useState<MatchType>("EXACT");
   const addPicked = () => {
@@ -131,13 +132,18 @@ export function NewCampaignForm({ listings, month }: { listings: Listing[]; mont
 
       {(kind === "auto" || kind === "manual") && (
         <section className="flex flex-col gap-2 rounded-lg border border-[#c9d6f5] bg-[#f3f6fd] px-4 py-3 text-sm">
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="flex flex-col gap-1">
+              <span className="text-xs font-bold">2つ合わせた1日の予算（円）</span>
+              <input type="number" min={200} step={100} value={planTotal} onChange={(e) => setPlanTotal(e.target.value)} className={`${input} w-36 text-right font-mono`} />
+            </label>
             <button
               type="button"
               disabled={planPending || chosen.length === 0}
               onClick={() => {
                 const fd = new FormData();
                 for (const id of chosen) fd.append("listingId", id);
+                fd.set("totalBudget", planTotal);
                 startTransition(() => planRun(fd));
               }}
               className="inline-flex min-h-10 items-center rounded-md border border-blue-800 bg-blue-800 px-4 text-sm font-medium text-white disabled:opacity-60"
@@ -146,7 +152,8 @@ export function NewCampaignForm({ listings, month }: { listings: Listing[]; mont
             </button>
           </div>
           <p className="text-xs leading-5 text-stone-700">
-            選んだ出品で、SP のオートとマニュアルの下書きを2つ作ります。Claude が決めるのは名前・キーワードと一致の種類・考えの説明です。入札と1日の予算は、Amazon のおすすめ入札と目標の ACOS からプログラムで計算します。下の欄は使いません。作った下書きは「広告の運用」で確かめて承認します。
+            選んだ出品で、SP のオートとマニュアルの下書きを2つ作ります。Claude が決めるのは名前・キーワードと一致の種類・考えの説明です。入札は Amazon のおすすめ入札と目標の ACOS からプログラムで計算し、予算は上の額をマニュアル 6割・オート 4割に分けます。下の欄は使いません。作った下書きは「広告の運用」で確かめて承認します。
+            {capRoom !== null && ` 広告の1日の上限の残り：${capRoom.toLocaleString("ja-JP")}円（承認待ちの下書きを含めて）。`}
           </p>
           {plan && !plan.ok && (
             <p role="alert" className="text-[#8a1c12]">

@@ -1,5 +1,6 @@
 import "server-only";
 import { adsConfigFromEnv, breakevenAcosPct, type AdProduct, type AdsConfig } from "@/lib/amazon-ads/calc";
+import { budgetCapStatus, capCheck, clipBudgetIncreases } from "@/lib/amazon-ads/cap";
 import { AdsError, createTargets, updateCampaign, updateTargets, type Fetch } from "@/lib/amazon-ads/client";
 import { getAdsAccess } from "@/lib/amazon-ads/connection";
 import {
@@ -171,6 +172,10 @@ export async function generateProposals(actor: Actor = SYSTEM, now: Date = new D
   }
 
   cands.push(...(await bidCandidates(camp)), ...(await keywordCandidates(camp)));
+
+  // 広告の1日の上限（ルール4）：予算を上げる案は、残りの範囲までにする（100円単位。残りがなければ出さない）
+  const cs = await budgetCapStatus();
+  if (cs.cap !== null && cs.room !== null) cands.splice(0, cands.length, ...clipBudgetIncreases(cands, cs.cap, cs.room));
 
   return withActor(actor, async (c) => {
     const open = (
@@ -445,6 +450,13 @@ export async function approveProposal(
       c.query(`UPDATE core.ad_change_proposals SET status = 'expired', error = '広告の設定が案を作ったときから変わっていた' WHERE id = $1 AND status = 'proposed'`, [id]),
     );
     return { ok: false, message: "広告の設定が案を作ったときから変わっていたので、反映しませんでした（案は古くなったにしました）。" };
+  }
+  // 広告の1日の上限を超える予算の引き上げ・再開はしない（ルール4）
+  if (p.kind === "budget" || p.kind === "resume") {
+    const cs = await budgetCapStatus();
+    const delta = p.kind === "budget" ? (p.proposed_value ?? 0) - (p.current_value ?? 0) : (p.daily_budget ?? 0);
+    const ok = capCheck(cs.cap, cs.used, delta);
+    if (!ok.ok) return ok;
   }
   if ((p.kind === "keyword_add" || p.kind === "keyword_negative") && (p.ad_product === "sd" || !p.ad_group_id || !p.keyword))
     return { ok: false, message: "この案は反映できません（広告グループかキーワードがありません）。" };

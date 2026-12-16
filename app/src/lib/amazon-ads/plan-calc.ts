@@ -94,27 +94,31 @@ const median = (xs: number[]) => {
 const clampBid = (n: number, cap: number | null) => Math.min(LIMITS.bidMax, Math.max(LIMITS.bidMin, cap === null ? n : Math.min(n, cap)));
 
 export const PLAN_DEFAULT_BID = 50;
-export const PLAN_CLICKS_PER_DAY = 20;
 
 /**
- * 入札と予算：
+ * 入札（どれもプログラムで計算する）：
  *   ・キーワードの入札＝Amazon のおすすめ入札（その一致の種類）。なければ基本の入札。どちらも1クリックの上限まで
  *   ・基本の入札（オートとマニュアルの初期値）＝選んだキーワードの完全一致のおすすめ入札の真ん中。なければ 50円
- *   ・1日の予算＝基本の入札 × 20クリック（100円単位に切り上げ、1,000〜10,000円）
  */
-export function planNumbers(keywords: PlanAnswer["keywords"], recs: KeywordRec[], cap: number | null): { defaultBid: number; dailyBudget: number; keywords: DraftKeyword[] } {
+export function planNumbers(keywords: PlanAnswer["keywords"], recs: KeywordRec[], cap: number | null): { defaultBid: number; keywords: DraftKeyword[] } {
   const rec = new Map(recs.map((r) => [r.keyword.toLowerCase(), r]));
   const exact = keywords.map((k) => rec.get(k.keyword.toLowerCase())?.bids.EXACT).filter((b): b is number => typeof b === "number");
   const defaultBid = clampBid(median(exact) ?? PLAN_DEFAULT_BID, cap);
-  const dailyBudget = Math.min(10_000, Math.max(1_000, Math.ceil((defaultBid * PLAN_CLICKS_PER_DAY) / 100) * 100));
   return {
     defaultBid,
-    dailyBudget,
     keywords: keywords.map((k) => {
       const b = rec.get(k.keyword.toLowerCase())?.bids[k.matchType];
       return { keyword: k.keyword, matchType: k.matchType, bid: typeof b === "number" ? clampBid(b, cap) : null };
     }),
   };
+}
+
+/** 2つ合わせた1日の予算を分ける：マニュアル 6割・オート 4割（100円単位に切り下げ、どちらも100円以上）。合計は決めた額を超えない */
+export function splitBudget(total: number): { manual: number; auto: number } | null {
+  if (!Number.isInteger(total) || total < 200) return null;
+  const manual = Math.max(100, Math.floor((total * 0.6) / 100) * 100);
+  const auto = Math.max(100, Math.floor((total - manual) / 100) * 100);
+  return manual + auto <= total ? { manual, auto } : null;
 }
 
 /** キャンペーン名：呼び名 SPオート 2026-12 */

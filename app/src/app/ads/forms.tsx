@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
-import { approveAction, createDraftAction, discardDraftAction, ratioAction, regenerateAction, rejectAction, type AdsActionState } from "./actions";
+import { approveAction, capAction, createDraftAction, discardDraftAction, ratioAction, regenerateAction, rejectAction, type AdsActionState } from "./actions";
 
 function Message({ state }: { state: AdsActionState }) {
   if (!state) return null;
@@ -64,6 +64,24 @@ export function RatioForm({ pct }: { pct: number }) {
         %
         <button type="submit" disabled={pending} className="inline-flex min-h-9 items-center rounded-md border border-[#cfcfc8] bg-white px-3 text-sm font-medium disabled:opacity-60">
           変える
+        </button>
+      </label>
+      <Message state={s} />
+    </form>
+  );
+}
+
+/** 広告の1日の上限（代表が決める。消せない） */
+export function CapForm({ cap }: { cap: number | null }) {
+  const [s, act, pending] = useActionState(capAction, null);
+  return (
+    <form action={act} className="flex flex-col gap-1.5">
+      <label className="flex flex-wrap items-center gap-2 text-sm">
+        1日の上限
+        <input name="cap" type="number" min={100} step={100} defaultValue={cap ?? 3000} className="w-32 rounded-md border border-[#cfcfc8] px-2 py-1.5 text-right font-mono" />
+        円
+        <button type="submit" disabled={pending} className="inline-flex min-h-9 items-center rounded-md border border-[#cfcfc8] bg-white px-3 text-sm font-medium disabled:opacity-60">
+          {cap === null ? "決める" : "変える"}
         </button>
       </label>
       <Message state={s} />

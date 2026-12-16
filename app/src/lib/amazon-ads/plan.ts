@@ -4,14 +4,16 @@ import { extractJson, numbersFromInput } from "@/lib/ai/claude-calc";
 import { adsConfigFromEnv, type AdsConfig } from "@/lib/amazon-ads/calc";
 import type { Fetch } from "@/lib/amazon-ads/client";
 import { recommendKeywords, saveSpDrafts } from "@/lib/amazon-ads/create";
-import { maxCpc, parsePlanAnswer, PLAN_PROMPT, planInputJson, planNames, planNumbers, type PlanInput } from "@/lib/amazon-ads/plan-calc";
+import { budgetCapStatus } from "@/lib/amazon-ads/cap";
+import { maxCpc, parsePlanAnswer, PLAN_PROMPT, planInputJson, planNames, planNumbers, splitBudget, type PlanInput } from "@/lib/amazon-ads/plan-calc";
 import { targetAcosForSkus } from "@/lib/amazon-ads/proposals";
 import { query } from "@/lib/db";
 import { todayJst } from "@/lib/format";
 
 // 新しい広告の設定を Claude に考えてもらい、SP のオートとマニュアルの下書きを作る（仕様書 F14）。
 //   ・Claude に送るのは出品の機種名・ASIN・おすすめキーワード・売れた検索語句・目標の ACOS だけ（個人情報なし。窓口で伏せ字の確認も通す）
-//   ・Claude が決めるのは言葉（呼び名・キーワード・一致の種類・考えの説明）。予算・入札はプログラムが計算する（ルール5）
+//   ・Claude が決めるのは言葉（呼び名・キーワード・一致の種類・考えの説明）。入札はプログラムが計算する（ルール5）
+//   ・1日の予算は代表が決めた2つの合計を、マニュアル 6割・オート 4割に分ける。広告の1日の上限を超えるなら作らない（ルール4）
 //   ・作るのは下書きまで。Amazon に作るのは代表が「承認して作成」を押したとき（ルール4）
 
 export type PlanResult = { ok: true; message: string; draftIds: number[] } | { ok: false; message: string };
@@ -19,11 +21,23 @@ export type PlanResult = { ok: true; message: string; draftIds: number[] } | { o
 export async function planWithClaude(
   userId: number,
   listingIds: number[],
+  totalBudget: number,
   deps: { config?: AdsConfig | null; f?: Fetch; claudeFetch?: typeof fetch; env?: Record<string, string | undefined>; now?: Date } = {},
 ): Promise<PlanResult> {
   const env = deps.env ?? process.env;
   const now = deps.now ?? new Date();
   if (!claudeReady(env)) return { ok: false, message: "この環境では Claude API を使えません（本番だけ）。" };
+  const split = splitBudget(totalBudget);
+  if (!split) return { ok: false, message: "2つ合わせた1日の予算は 200円以上の整数にしてください。" };
+  // 広告の1日の上限（ルール4）：配信中の合計と、まだ作っていない下書きの予算を足しても超えないこと
+  const cs = await budgetCapStatus();
+  if (cs.cap !== null && cs.used + cs.drafts + split.manual + split.auto > cs.cap) {
+    const room = Math.max(0, cs.cap - cs.used - cs.drafts);
+    return {
+      ok: false,
+      message: `広告の1日の上限 ${cs.cap.toLocaleString("ja-JP")}円を超えます（配信中 ${cs.used.toLocaleString("ja-JP")}円・承認待ちの下書き ${cs.drafts.toLocaleString("ja-JP")}円。残り ${room.toLocaleString("ja-JP")}円）。`,
+    };
+  }
   const listings = await query<{ id: number; sku_id: number; code: string; name: string; asin: string; fulfillment: string }>(
     `SELECT l.id::int AS id, l.sku_id::int AS sku_id, s.code, s.name, l.asin, l.fulfillment
        FROM core.amazon_listings l JOIN core.skus s ON s.id = l.sku_id WHERE l.id = ANY($1::bigint[]) AND l.active`,
@@ -71,13 +85,13 @@ export async function planWithClaude(
   const names = planNames(answer.label, todayJst(now).slice(0, 7));
   const capText = cap === null ? "1クリックの上限：実績が少ないので付けていません" : `1クリックの上限：${cap}円（直近30日の平均の注文額 × 注文率 × 目標の ACOS）`;
   const saved = await saveSpDrafts(userId, [
-    { targeting: "auto", name: names.auto, listingId: listingIds[0], listingIds, dailyBudget: nums.dailyBudget, defaultBid: nums.defaultBid, keywords: [], aiNote: note, aiCallId: r.aiCallId },
-    { targeting: "manual", name: names.manual, listingId: listingIds[0], listingIds, dailyBudget: nums.dailyBudget, defaultBid: nums.defaultBid, keywords: nums.keywords, aiNote: note, aiCallId: r.aiCallId },
+    { targeting: "auto", name: names.auto, listingId: listingIds[0], listingIds, dailyBudget: split.auto, defaultBid: nums.defaultBid, keywords: [], aiNote: note, aiCallId: r.aiCallId },
+    { targeting: "manual", name: names.manual, listingId: listingIds[0], listingIds, dailyBudget: split.manual, defaultBid: nums.defaultBid, keywords: nums.keywords, aiNote: note, aiCallId: r.aiCallId },
   ]);
   if (!saved.ok) return saved;
   return {
     ok: true,
     draftIds: saved.ids,
-    message: `Claude の案で下書きを2つ作りました（キーワード ${nums.keywords.length}個）。入札 ${nums.defaultBid}円・1日の予算 ${nums.dailyBudget}円はプログラムで計算しました（${capText}）。中身を確かめて「承認して作成」を押すと Amazon に作ります。`,
+    message: `Claude の案で下書きを2つ作りました（キーワード ${nums.keywords.length}個）。入札 ${nums.defaultBid}円はプログラムで計算し（${capText}）、1日の予算はマニュアル ${split.manual}円・オート ${split.auto}円に分けました。中身を確かめて「承認して作成」を押すと Amazon に作ります。`,
   };
 }
