@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 
 // Gmail（Google Workspace の仕入れ用のアドレス）を読むための OAuth と API の呼び出し。DB を使わないので、そのままテストできる。
-//   ・ログインと同じ Google の OAuth クライアントを使い、gmail.readonly（読むだけ）を頼む。会社のドメインのアカウントだけ
+//   ・ログインと同じ Google の OAuth クライアントを使い、gmail.readonly（読む）と gmail.send（受信箱の返信を送る）を頼む。会社のドメインのアカウントだけ
 //   ・リフレッシュトークンは ZERO-BIT が暗号化して保存する（鍵は GMAIL_TOKEN_KEY。Secret Manager）
 //   ・トークン・メールの本文はログやエラーの文に出さない
 
@@ -9,6 +9,8 @@ export const GOOGLE_AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/aut
 export const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 export const GMAIL_API = "https://gmail.googleapis.com/gmail/v1/users/me";
 export const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
+/** 受信箱の返信を送る許可（人が「承認して送る」を押したときだけ使う） */
+export const GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
 export const GMAIL_STATE_COOKIE = "zb_gmail_state";
 
 export type Fetch = typeof fetch;
@@ -60,13 +62,13 @@ export function newGmailStart(): GmailStart {
   return { state: r(), verifier: r() };
 }
 
-/** 同意の画面の URL：読むだけの権限、オフライン（リフレッシュトークンをもらう）、毎回同意を出す */
+/** 同意の画面の URL：読む・送る権限、オフライン（リフレッシュトークンをもらう）、毎回同意を出す */
 export function gmailAuthorizeUrl(config: GmailConfig, start: GmailStart): string {
   const params = new URLSearchParams({
     client_id: config.clientId,
     redirect_uri: gmailRedirectUri(config),
     response_type: "code",
-    scope: `${GMAIL_SCOPE} email`,
+    scope: `${GMAIL_SCOPE} ${GMAIL_SEND_SCOPE} email`,
     access_type: "offline",
     prompt: "consent",
     include_granted_scopes: "false",
@@ -124,7 +126,8 @@ export async function exchangeGmailCode(config: GmailConfig, code: string, start
   if (typeof b.scope !== "string" || !b.scope.split(" ").includes(GMAIL_SCOPE)) {
     throw new GmailError("メールを読む権限が許可されませんでした（同意の画面ですべてにチェックを入れてください）。", null);
   }
-  return { accessToken: b.access_token, refreshToken: b.refresh_token };
+  // 送信の許可は、外してもよい（そのときは受信箱から送れない）
+  return { accessToken: b.access_token, refreshToken: b.refresh_token, canSend: b.scope.split(" ").includes(GMAIL_SEND_SCOPE) };
 }
 
 /** リフレッシュトークンからアクセストークンを取る（1時間）。新しいリフレッシュトークンが来れば返す */
@@ -136,7 +139,7 @@ export async function refreshGmailToken(config: GmailConfig, refreshToken: strin
 
 /** Gmail を読む（GET だけ） */
 export async function gmailGet(accessToken: string, path: string, query: Record<string, string>, f: Fetch = fetch): Promise<unknown> {
-  if (!/^\/(profile|messages(\/[0-9a-f]{8,32})?)$/.test(path)) throw new GmailError("Gmail の呼び先の形がちがいます。", null);
+  if (!/^\/(profile|messages(\/[0-9a-f]{8,32})?|settings\/sendAs)$/.test(path)) throw new GmailError("Gmail の呼び先の形がちがいます。", null);
   const qs = new URLSearchParams(query).toString();
   let res: Response;
   try {
@@ -160,4 +163,40 @@ export async function gmailGet(accessToken: string, path: string, query: Record<
  */
 export function newMailQuery(days: number, to: string | null = null): string {
   return `newer_than:${days}d -in:sent -in:drafts -in:spam -in:trash${to ? ` to:${to}` : ""}`;
+}
+
+/**
+ * メールを送る（受信箱の返信。人が「承認して送る」を押したときだけ呼ぶ。ルール4）。raw は MIME の文字列。
+ * 送れたら Gmail のメッセージの ID を返す。Gmail に断られたとき（4xx・5xx）は sent: false、つながらず分からないときは例外
+ */
+export async function gmailSend(
+  accessToken: string,
+  raw: string,
+  threadId: string | null,
+  f: Fetch = fetch,
+): Promise<{ sent: true; id: string } | { sent: false; status: number; message: string }> {
+  let res: Response;
+  try {
+    res = await f(`${GMAIL_API}/messages/send`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ raw: Buffer.from(raw, "utf8").toString("base64url"), ...(threadId ? { threadId } : {}) }),
+      cache: "no-store",
+    });
+  } catch {
+    throw new GmailError("Gmail につながりませんでした（送れたか分かりません）。", null);
+  }
+  if (!res.ok) {
+    const message =
+      res.status === 403
+        ? "Gmail に断られました（送信の許可がありません。設定 → Gmail でつなぎ直してください）。"
+        : res.status === 401
+          ? "Gmail のつなぎ直しが要ります。"
+          : `Gmail が送信を受け付けませんでした（${res.status}）。`;
+    return { sent: false, status: res.status, message };
+  }
+  const b = (await res.json().catch(() => ({}))) as { id?: unknown };
+  const id = typeof b.id === "string" ? b.id : "";
+  if (!/^[0-9a-f]{8,32}$/.test(id)) throw new GmailError("Gmail の返事から送ったメールの ID が読めませんでした。", null);
+  return { sent: true, id };
 }

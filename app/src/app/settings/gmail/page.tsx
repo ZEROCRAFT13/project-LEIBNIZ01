@@ -110,6 +110,14 @@ async function Gmail({ searchParams }: { searchParams: PageProps<"/settings/gmai
               <dd>
                 {conn.connectedBy}（{ymdHm(conn.connectedAt)}）
               </dd>
+              <dt className="text-stone-600">受信箱の返信</dt>
+              <dd>
+                {conn.canSend ? (
+                  <Tag tone="green">送れる</Tag>
+                ) : (
+                  <span className="text-[#7a2e05]">送信の許可がありません。受信箱から返信を送るには「Gmail につなぎ直す」を押し、同意の画面ですべてにチェックを入れてください。</span>
+                )}
+              </dd>
               {conn.lastError && (
                 <>
                   <dt className="text-stone-600">最後のエラー</dt>
