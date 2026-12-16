@@ -18,7 +18,7 @@ export type LedgerSummary = {
     priced: number;
     linked: number;
   }[];
-  categories: { key: string; name: string; partCategory: string; parts: { id: number; name: string; code: string; estCost: number | null; active: boolean; used: number }[] }[];
+  categories: { key: string; name: string; partCategory: string; parts: { id: number; name: string; code: string; estCost: number | null; active: boolean; used: number; models: number }[] }[];
 };
 
 export async function getLedgerSummary(): Promise<LedgerSummary> {
@@ -37,9 +37,10 @@ export async function getLedgerSummary(): Promise<LedgerSummary> {
          FROM core.listing_series s ORDER BY s.sort_order, s.id`,
     ),
     query<{ key: string; name: string; part_category: string }>(`SELECT key, name, part_category FROM core.listing_categories ORDER BY sort_order, key`),
-    query<{ id: number; category_key: string; name: string; code: string; est_cost: string | null; active: boolean; used: number }>(
+    query<{ id: number; category_key: string; name: string; code: string; est_cost: string | null; active: boolean; used: number; models: number }>(
       `SELECT p.id::int AS id, p.category_key, p.name, p.code, p.est_cost, p.active,
-              ((SELECT count(*) FROM core.listing_child_parts x WHERE x.listing_part_id = p.id) + (SELECT count(*) FROM core.listing_series_fixed f WHERE f.listing_part_id = p.id))::int AS used
+              ((SELECT count(*) FROM core.listing_child_parts x WHERE x.listing_part_id = p.id) + (SELECT count(*) FROM core.listing_series_fixed f WHERE f.listing_part_id = p.id))::int AS used,
+              (SELECT count(*)::int FROM core.listing_part_models m WHERE m.listing_part_id = p.id) AS models
          FROM core.listing_parts p ORDER BY p.sort_order, p.id`,
     ),
   ]);
@@ -53,7 +54,7 @@ export async function getLedgerSummary(): Promise<LedgerSummary> {
       partCategory: k.part_category,
       parts: parts
         .filter((p) => p.category_key === k.key)
-        .map((p) => ({ id: p.id, name: p.name, code: p.code, estCost: p.est_cost === null ? null : Number(p.est_cost), active: p.active, used: p.used })),
+        .map((p) => ({ id: p.id, name: p.name, code: p.code, estCost: p.est_cost === null ? null : Number(p.est_cost), active: p.active, used: p.used, models: p.models })),
     })),
   };
 }

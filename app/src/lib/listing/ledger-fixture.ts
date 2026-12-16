@@ -24,7 +24,7 @@ export function ledgerBackup(over: { seriesName?: string; extraChild?: boolean; 
     id: `${x}${id}`,
     sel: { [`${x}aC`]: `${x}bk`, [`${x}aG`]: `${x}${gpu}`, [`${x}aP`]: `${x}c57`, [`${x}aR`]: `${x}r16`, [`${x}aS`]: `${x}s1` },
     q: { [`${x}aR`]: 2 },
-    sku: `DUMMY-${id.toUpperCase()}`,
+    sku: `DM${x.toUpperCase()}-${id.toUpperCase()}`,
     asin: "",
     live: false,
     enabled: true,
