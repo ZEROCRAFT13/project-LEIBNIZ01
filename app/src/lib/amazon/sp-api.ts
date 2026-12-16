@@ -1,4 +1,5 @@
 import "server-only";
+import { parseCatalogSearch, type CatalogItem } from "@/lib/amazon/catalog-calc";
 import { JP_MARKETPLACE_ID, type ApiOrder } from "@/lib/amazon/orders-map";
 
 // SP-API への接続（Login with Amazon でアクセストークンを取り、日本＝極東の窓口に問い合わせる）。
@@ -55,6 +56,11 @@ export type FbaInventoryItem = {
     };
     unfulfillableQuantity?: { totalUnfulfillableQuantity?: number };
   };
+};
+
+export type CatalogApi = {
+  /** カタログを言葉で探す（日本のマーケットプレイス。1回で最大20件。読むだけ） */
+  searchCatalog(keywords: string): Promise<CatalogItem[]>;
 };
 
 export type FbaInventoryApi = {
@@ -174,6 +180,7 @@ export function createSpApi(
   ShipConfirmApi &
   FbaInventoryApi &
   ListingQtyApi &
+  CatalogApi &
   ReportsApi &
   FinanceApi & {
     getAccessToken(): Promise<string>;
@@ -312,6 +319,10 @@ export function createSpApi(
         if (!next) return out;
       }
       throw new SpApiError("FBA の在庫のページが多すぎます。", null, null);
+    },
+    async searchCatalog(keywords) {
+      const q = new URLSearchParams({ marketplaceIds: JP_MARKETPLACE_ID, keywords, keywordsLocale: "ja_JP", includedData: "summaries", pageSize: "20" });
+      return parseCatalogSearch(await get("/catalog/2022-04-01/items", q));
     },
     async getListing(sellerId, sellerSku) {
       const q = new URLSearchParams({ marketplaceIds: JP_MARKETPLACE_ID, includedData: "summaries,fulfillmentAvailability" });

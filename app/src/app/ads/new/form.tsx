@@ -2,7 +2,14 @@
 
 import { startTransition, useActionState, useState } from "react";
 import { planAction, recommendAction, saveDraftAction, sbAssetsAction } from "../actions";
-import { LOOKBACKS, MATCH_LABEL, SB_LIMITS, SD_TARGET_LABEL, SP_TARGETING_NAME, assetValue, type MatchType, type SdTargetKind } from "@/lib/amazon-ads/create-calc";
+import { LOOKBACKS, MATCH_LABEL, SB_LIMITS, SD_TARGET_LABEL, SP_TARGETING_NAME, assetValue, type MatchType, type SdTargetKind, type SpTargeting } from "@/lib/amazon-ads/create-calc";
+import { splitBudgetBy } from "@/lib/amazon-ads/plan-calc";
+
+const PLAN_KINDS: { kind: SpTargeting; label: string; weight: number }[] = [
+  { kind: "auto", label: "オート", weight: 30 },
+  { kind: "manual", label: "マニュアル（キーワード）", weight: 50 },
+  { kind: "product", label: "商品ターゲティング", weight: 20 },
+];
 import { ProductTargetsSection } from "./product-targets";
 
 type Listing = { id: number; skuCode: string; skuName: string; sellerSku: string; asin: string; fulfillment: string };
@@ -47,6 +54,13 @@ export function NewCampaignForm({ listings, month, capRoom }: { listings: Listin
   const [rec, recAction, recPending] = useActionState(recommendAction, null);
   const [plan, planRun, planPending] = useActionState(planAction, null);
   const [planTotal, setPlanTotal] = useState<string>(String(capRoom !== null ? Math.max(200, Math.min(1500, Math.floor(capRoom / 100) * 100)) : 1500));
+  const [planKinds, setPlanKinds] = useState<Record<SpTargeting, { on: boolean; weight: string }>>({
+    auto: { on: true, weight: "30" },
+    manual: { on: true, weight: "50" },
+    product: { on: true, weight: "20" },
+  });
+  const planWeights = Object.fromEntries(PLAN_KINDS.filter((p) => planKinds[p.kind].on).map((p) => [p.kind, Number(planKinds[p.kind].weight)]));
+  const planSplit = splitBudgetBy(Number(planTotal), planWeights);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [recMatch, setRecMatch] = useState<MatchType>("EXACT");
   const addPicked = () => {
@@ -133,29 +147,64 @@ export function NewCampaignForm({ listings, month, capRoom }: { listings: Listin
         </fieldset>
       )}
 
-      {(kind === "auto" || kind === "manual") && (
-        <section className="flex flex-col gap-2 rounded-lg border border-[#c9d6f5] bg-[#f3f6fd] px-4 py-3 text-sm">
+      {(kind === "auto" || kind === "manual" || kind === "product") && (
+        <section className="flex flex-col gap-3 rounded-lg border border-[#c9d6f5] bg-[#f3f6fd] px-4 py-3 text-sm">
+          <fieldset className="flex flex-col gap-1.5">
+            <legend className="mb-1 text-xs font-bold">まとめて作る種類と、予算の割合</legend>
+            {PLAN_KINDS.map((p) => (
+              <div key={p.kind} className="flex flex-wrap items-center gap-2">
+                <label className="flex w-52 items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={planKinds[p.kind].on}
+                    onChange={(e) => setPlanKinds((cur) => ({ ...cur, [p.kind]: { ...cur[p.kind], on: e.target.checked } }))}
+                  />
+                  {p.label}
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  aria-label={`${p.label}の割合`}
+                  disabled={!planKinds[p.kind].on}
+                  value={planKinds[p.kind].weight}
+                  onChange={(e) => setPlanKinds((cur) => ({ ...cur, [p.kind]: { ...cur[p.kind], weight: e.target.value } }))}
+                  className={`${input} w-20 text-right font-mono disabled:opacity-50`}
+                />
+                <span className="w-24 text-right font-mono text-xs text-stone-700">
+                  {planKinds[p.kind].on && planSplit?.[p.kind] !== undefined ? `${planSplit[p.kind]!.toLocaleString("ja-JP")}円` : "—"}
+                </span>
+              </div>
+            ))}
+          </fieldset>
           <div className="flex flex-wrap items-end gap-3">
             <label className="flex flex-col gap-1">
-              <span className="text-xs font-bold">2つ合わせた1日の予算（円）</span>
-              <input type="number" min={200} step={100} value={planTotal} onChange={(e) => setPlanTotal(e.target.value)} className={`${input} w-36 text-right font-mono`} />
+              <span className="text-xs font-bold">合わせた1日の予算（円）</span>
+              <input type="number" min={100} step={100} value={planTotal} onChange={(e) => setPlanTotal(e.target.value)} className={`${input} w-36 text-right font-mono`} />
             </label>
             <button
               type="button"
-              disabled={planPending || chosen.length === 0}
+              disabled={planPending || chosen.length === 0 || !planSplit}
               onClick={() => {
                 const fd = new FormData();
                 for (const id of chosen) fd.append("listingId", id);
                 fd.set("totalBudget", planTotal);
+                for (const p of PLAN_KINDS) {
+                  if (!planKinds[p.kind].on) continue;
+                  fd.append("planKind", p.kind);
+                  fd.set(`planWeight_${p.kind}`, planKinds[p.kind].weight);
+                }
                 startTransition(() => planRun(fd));
               }}
               className="inline-flex min-h-10 items-center rounded-md border border-blue-800 bg-blue-800 px-4 text-sm font-medium text-white disabled:opacity-60"
             >
-              {planPending ? "Claude が考えています…（30秒ほど）" : "Claude に設定を考えてもらう（オートとマニュアル）"}
+              {planPending ? "Claude が考えています…（30秒〜1分ほど）" : "Claude に設定を考えてもらう（選んだ種類をまとめて）"}
             </button>
           </div>
           <p className="text-xs leading-5 text-stone-700">
-            選んだ出品で、SP のオートとマニュアルの下書きを2つ作ります。Claude が決めるのは名前・キーワードと一致の種類・考えの説明です。入札は Amazon のおすすめ入札と目標の ACOS からプログラムで計算し、予算は上の額をマニュアル 6割・オート 4割に分けます。下の欄は使いません。作った下書きは「広告の運用」で確かめて承認します。
+            選んだ出品で、チェックした種類の SP の下書きをまとめて作ります。Claude が決めるのは名前・キーワードと一致の種類、商品ターゲティングで狙うカテゴリ・競合の商品・自社の機種、考えの説明です。
+            競合の商品は、Amazon のカタログ（SP-API）で見つかった実在の商品の中から選びます。入札は Amazon のおすすめ入札と目標の ACOS からプログラムで計算し、予算は上の額を割合で分けます（100円単位。端数は割合のいちばん大きい種類へ）。
+            下の欄は使いません。作った下書きは「広告の運用」で確かめて承認します。
             {capRoom !== null && ` 広告の1日の上限の残り：${capRoom.toLocaleString("ja-JP")}円（承認待ちの下書きを含めて）。`}
           </p>
           {plan && !plan.ok && (
