@@ -10,9 +10,11 @@ import { getAiOverall } from "@/lib/amazon-ads/ai-notes";
 import { CLAUDE_MODEL } from "@/lib/ai/claude-calc";
 import { requireAds } from "@/lib/auth/session";
 import { ymdHm } from "@/lib/format";
-import { DecideButtons, RatioForm, RegenerateButton } from "./forms";
+import { DecideButtons, DraftButtons, RatioForm, RegenerateButton } from "./forms";
+import { listDrafts } from "@/lib/amazon-ads/create";
+import { MATCH_LABEL } from "@/lib/amazon-ads/create-calc";
 
-export const metadata: Metadata = { title: "広告の変更案 | ZERO-BIT" };
+export const metadata: Metadata = { title: "広告の運用 | ZERO-BIT" };
 
 // 広告の変更案（仕様書 F14）。プログラムが決まりで作った案を、代表が1件ずつ承認して反映・見送りする。
 // 承認するまで広告は何も変わらない（ルール4）。
@@ -43,11 +45,11 @@ const STATUS: Record<ProposalRow["status"], { label: string; tone: "blue" | "gra
 
 async function Ads() {
   await requireAds("/ads");
-  const [open, recent, ratio, terms, overall] = await Promise.all([listOpenProposals(), listRecentDecisions(), getTargetRatioPct(), topSearchTerms(), getAiOverall()]);
+  const [open, recent, ratio, terms, overall, drafts] = await Promise.all([listOpenProposals(), listRecentDecisions(), getTargetRatioPct(), topSearchTerms(), getAiOverall(), listDrafts()]);
   return (
     <>
       <header className="flex flex-col gap-2">
-        <h1 className="text-2xl font-bold">広告の変更案</h1>
+        <h1 className="text-2xl font-bold">広告の運用</h1>
         <p className="text-sm leading-7 text-stone-700">
           実績と在庫から、プログラムが決まりで案を作ります（1日1回、広告の実績を読んだあと）。「承認して反映」を押すまで、広告は何も変わりません。予算・停止・再開はキャンペーンの実績と在庫から、入札・キーワードの追加と除外はキーワードと検索語句ごとの14日の実績から作ります。
         </p>
@@ -98,6 +100,50 @@ async function Ads() {
                 )}
                 {p.error && <p className="text-sm text-[#8a1c12]">前回の反映のエラー：{p.error}</p>}
                 <DecideButtons id={p.id} label={`${p.campaignName}：${change(p)}`} />
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section id="drafts" aria-labelledby="drafts-h" className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="drafts-h" className="text-lg font-bold">
+            新しい広告（下書き） {drafts.open.length}件
+          </h2>
+          <Link href="/ads/new" className="inline-flex min-h-9 items-center rounded-md border border-[#cfcfc8] bg-white px-3.5 text-sm font-medium text-stone-900 no-underline">
+            新しい広告を作る
+          </Link>
+        </div>
+        {drafts.open.length === 0 ? (
+          <p className="text-sm text-stone-600">下書きはありません。</p>
+        ) : (
+          <ul className="flex flex-col gap-3">
+            {drafts.open.map((d) => (
+              <li key={d.id} className="flex flex-col gap-2.5 rounded-lg border border-stone-300 bg-white px-5 py-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Tag tone={d.status === "failed" ? "red" : "amber"}>{d.status === "failed" ? "作るのに失敗" : "承認待ち"}</Tag>
+                  <span className="font-mono text-xs text-stone-600">SP {d.targeting === "auto" ? "オート" : "マニュアル"}</span>
+                  <span className="font-medium">{d.name}</span>
+                </div>
+                <div className="text-sm text-stone-700">
+                  機種 <span className="font-mono">{d.skuCode}</span>（{d.sellerSku}・{d.asin}）・1日の予算 {yen(d.dailyBudget)}・入札 {yen(d.defaultBid)}
+                </div>
+                {d.keywords.length > 0 && (
+                  <details className="text-sm">
+                    <summary className="cursor-pointer text-stone-700">キーワード {d.keywords.length}件</summary>
+                    <ul className="mt-1 flex flex-col gap-0.5 pl-4 font-mono text-xs">
+                      {d.keywords.map((k, i) => (
+                        <li key={i}>
+                          {k.keyword}・{MATCH_LABEL[k.matchType]}・{yen(k.bid ?? d.defaultBid)}
+                          {d.keywordsDone.includes(`${k.matchType}:${k.keyword}`) && <span className="ml-1 text-green-800">作成済み</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+                {d.error && <p className="text-sm text-[#8a1c12]">前回のエラー：{d.error}</p>}
+                <DraftButtons id={d.id} label={d.name} retry={d.status === "failed"} canDiscard={d.status === "draft" || d.campaignId === null} />
               </li>
             ))}
           </ul>
