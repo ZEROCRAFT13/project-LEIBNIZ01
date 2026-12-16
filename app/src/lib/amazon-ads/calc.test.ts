@@ -83,3 +83,38 @@ describe("Amazon 広告 API", () => {
     expect(breakevenAcosPct(-1, 400000)).toBeNull();
   });
 });
+
+import { normState, parseSdTargets, parseV1Campaigns, productsIn, structureDue } from "@/lib/amazon-ads/structure-calc";
+
+describe("広告の中身の読み取り", () => {
+  it("SB の広告（componentCreative の奥）からも ASIN を拾う。ASIN の形でないものは拾わない", () => {
+    const creative = { componentCreative: { components: [{ products: [{ productId: "B0TESTBBB2", productIdType: "ASIN" }, { productId: "B0TESTCCC3", productIdType: "ASIN" }] }], headline: "B0は文字" } };
+    expect(productsIn(creative)).toEqual({ asins: ["B0TESTBBB2", "B0TESTCCC3"], sellerSkus: [] });
+  });
+
+  it("状態は大文字にそろえ、知らない状態・ID の形がちがうものは捨てる", () => {
+    expect(normState("paused")).toBe("PAUSED");
+    expect(normState("PENDING")).toBeNull();
+    expect(parseV1Campaigns([{ campaignId: "abc", name: "x", state: "ENABLED" }, { campaignId: "1", name: "x", state: "ENABLED", budgets: [] }], "sb")).toEqual({
+      rows: [{ campaignId: "1", name: "x", state: "ENABLED", dailyBudget: null, deliveryStatus: null, targeting: null, costType: null }],
+      skipped: 1,
+    });
+  });
+
+  it("SD のターゲット：オーディエンス・カテゴリは式を文字にして残す", () => {
+    const r = parseSdTargets([
+      { targetId: 1, adGroupId: 2, campaignId: 3, state: "enabled", expression: [{ type: "views", value: [{ type: "exactProduct" }] }] },
+      { targetId: 4, adGroupId: 2, campaignId: 3, state: "enabled", expression: [{ type: "asinCategorySameAs", value: "12345" }] },
+      { targetId: 5, adGroupId: 2, campaignId: 3, state: "enabled", expression: [] },
+    ]);
+    expect(r.rows.map((x) => x.targetType)).toEqual(["audience", "category"]);
+    expect(r.skipped).toBe(1);
+  });
+
+  it("中身は6時間おきに読み直す", () => {
+    const now = new Date("2026-12-16T12:00:00Z");
+    expect(structureDue(null, now)).toBe(true);
+    expect(structureDue(new Date("2026-12-16T09:00:00Z"), now)).toBe(false);
+    expect(structureDue(new Date("2026-12-16T06:00:00Z"), now)).toBe(true);
+  });
+});

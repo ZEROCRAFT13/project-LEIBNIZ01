@@ -19,12 +19,24 @@ export async function adMonths(months: string[]): Promise<AdMonth[]> {
   return months.map((m) => rows.find((r) => r.month === m) ?? { month: m, impressions: 0, clicks: 0, cost: 0, sales: 0, orders: 0, units: 0 });
 }
 
-export type AdCampaignRow = AdTotals & { campaignId: string; adProduct: AdProduct; name: string; state: string | null; dailyBudget: number | null } & ReturnType<typeof adRatios>;
+export type AdCampaignRow = AdTotals & {
+  campaignId: string;
+  adProduct: AdProduct;
+  name: string;
+  state: string | null;
+  dailyBudget: number | null;
+  targeting: "auto" | "manual" | null;
+  /** 広告している ASIN から分かった機種（出品の登録から） */
+  skus: string[];
+} & ReturnType<typeof adRatios>;
 
 /** その月のキャンペーンごとの数字（広告費の多い順） */
 export async function adCampaignsForMonth(month: string): Promise<AdCampaignRow[]> {
-  const rows = await query<AdTotals & { campaignId: string; adProduct: AdProduct; name: string; state: string | null; dailyBudget: number | null }>(
-    `SELECT c.campaign_id AS "campaignId", c.ad_product AS "adProduct", c.name, c.state, c.daily_budget AS "dailyBudget",
+  const rows = await query<AdTotals & { campaignId: string; adProduct: AdProduct; name: string; state: string | null; dailyBudget: number | null; targeting: "auto" | "manual" | null; skus: string[] }>(
+    `SELECT c.campaign_id AS "campaignId", c.ad_product AS "adProduct", c.name, c.state, c.daily_budget AS "dailyBudget", c.targeting,
+            coalesce((SELECT array_agg(DISTINCT s.code ORDER BY s.code)
+                        FROM core.ad_ads a JOIN core.amazon_listings l ON l.asin = ANY(a.asins) JOIN core.skus s ON s.id = l.sku_id
+                       WHERE a.campaign_id = c.campaign_id AND a.state <> 'ARCHIVED'), '{}') AS skus,
             sum(d.impressions)::int AS impressions, sum(d.clicks)::int AS clicks, sum(d.cost)::bigint AS cost,
             sum(d.sales)::bigint AS sales, sum(d.orders)::int AS orders
        FROM core.ad_campaign_daily d JOIN core.ad_campaigns c ON c.campaign_id = d.campaign_id
@@ -41,10 +53,17 @@ export async function adLatestDate(): Promise<string | null> {
   return r?.d ?? null;
 }
 
-/** 最後の読み込みで、頼めなかった広告の種類（SB・SD を使っていないときなど）と理由 */
-export async function adsUnavailable(): Promise<{ product: AdProduct; error: string }[]> {
-  const [r] = await query<{ u: { product: AdProduct; error: string }[] | null }>(
+/** 最後の読み込みで読めなかったもの：実績のレポート（種類ごと）と、広告の中身（種類ごと、または全体のエラー） */
+export async function adsUnavailable(): Promise<{ product: AdProduct | null; what: "実績" | "中身"; error: string }[]> {
+  const [rep] = await query<{ u: { product: AdProduct; error: string }[] | null }>(
     `SELECT summary->'unavailable' AS u FROM core.integration_runs WHERE kind = 'amazon_ads' AND ok ORDER BY id DESC LIMIT 1`,
   );
-  return Array.isArray(r?.u) ? r.u : [];
+  const [st] = await query<{ s: { unavailable?: { product: AdProduct; error: string }[]; error?: string } | null }>(
+    `SELECT summary->'structure' AS s FROM core.integration_runs WHERE kind = 'amazon_ads' AND ok AND summary ? 'structure' ORDER BY id DESC LIMIT 1`,
+  );
+  const out: { product: AdProduct | null; what: "実績" | "中身"; error: string }[] = [];
+  for (const u of Array.isArray(rep?.u) ? rep.u : []) out.push({ product: u.product, what: "実績", error: u.error });
+  if (typeof st?.s?.error === "string") out.push({ product: null, what: "中身", error: st.s.error });
+  for (const u of Array.isArray(st?.s?.unavailable) ? st.s.unavailable : []) out.push({ product: u.product, what: "中身", error: u.error });
+  return out;
 }

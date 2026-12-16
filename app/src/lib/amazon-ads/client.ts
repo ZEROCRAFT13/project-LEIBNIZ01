@@ -53,15 +53,33 @@ export async function refreshAdsToken(config: AdsConfig, refreshToken: string, f
 
 type Call = { accessToken: string; clientId: string; profileId?: string };
 
-async function adsFetch(call: Call, method: "GET" | "POST", path: string, body: unknown, headers: Record<string, string>, f: Fetch): Promise<unknown> {
-  if (!/^\/(v2\/profiles|reporting\/reports(\/[A-Za-z0-9-]{8,80})?)$/.test(path)) throw new AdsError("広告 API の呼び先の形がちがいます。", null);
+/** 呼んでよい先（読むだけのもの）。これ以外には送らない */
+const ALLOWED_PATHS = [
+  /^\/v2\/profiles$/,
+  /^\/reporting\/reports(\/[A-Za-z0-9-]{8,80})?$/,
+  /^\/adsApi\/v1\/query\/(campaigns|adGroups|ads|targets)$/,
+  /^\/sd\/(campaigns|adGroups|productAds|targets)$/,
+];
+
+async function adsFetch(
+  call: Call,
+  method: "GET" | "POST",
+  path: string,
+  body: unknown,
+  headers: Record<string, string>,
+  f: Fetch,
+  opts: { v1?: boolean; query?: Record<string, string> } = {},
+): Promise<unknown> {
+  if (!ALLOWED_PATHS.some((re) => re.test(path))) throw new AdsError("広告 API の呼び先の形がちがいます。", null);
+  const qs = opts.query ? `?${new URLSearchParams(opts.query)}` : "";
   let res: Response;
   try {
-    res = await f(`${ADS_API}${path}`, {
+    res = await f(`${ADS_API}${path}${qs}`, {
       method,
       headers: {
         Authorization: `Bearer ${call.accessToken}`,
-        "Amazon-Advertising-API-ClientId": call.clientId,
+        // Ads API v1 は ClientId の見出しの名前が変わった（Amazon-Ads-ClientId）
+        ...(opts.v1 ? { "Amazon-Ads-ClientId": call.clientId, "Content-Type": "application/json" } : { "Amazon-Advertising-API-ClientId": call.clientId }),
         ...(call.profileId ? { "Amazon-Advertising-API-Scope": call.profileId } : {}),
         ...headers,
       },
@@ -125,4 +143,18 @@ export async function downloadReport(url: string, f: Fetch = fetch): Promise<unk
   } catch {
     throw new AdsError("レポートの形が JSON ではありませんでした。", null);
   }
+}
+
+/** Ads API v1 の query（SP・SB の中身を読む）。1ページぶんの返事 */
+export async function queryV1(call: Call, resource: "campaigns" | "adGroups" | "ads" | "targets", body: Record<string, unknown>, f: Fetch = fetch): Promise<Record<string, unknown>> {
+  const r = await adsFetch(call, "POST", `/adsApi/v1/query/${resource}`, body, {}, f, { v1: true });
+  return r && typeof r === "object" ? (r as Record<string, unknown>) : {};
+}
+
+/** 従来の SD の一覧（配信中・一時停止）。1ページぶん */
+export async function listSd(call: Call, resource: "campaigns" | "adGroups" | "productAds" | "targets", startIndex: number, count: number, f: Fetch = fetch): Promise<unknown[]> {
+  const r = await adsFetch(call, "GET", `/sd/${resource}`, undefined, { Accept: "application/json" }, f, {
+    query: { startIndex: String(startIndex), count: String(count), stateFilter: "enabled,paused" },
+  });
+  return Array.isArray(r) ? r : [];
 }
