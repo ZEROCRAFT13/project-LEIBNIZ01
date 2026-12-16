@@ -5,7 +5,8 @@ import { GmailError, gmailGet, gmailSend, type Fetch, type GmailConfig } from "@
 import { getGmailAccess } from "@/lib/gmail/connection";
 import { decryptPii, encryptPii } from "@/lib/pii/crypto";
 import { piiKeys, withPiiActor } from "@/lib/pii/db";
-import { buildReplyMime, canSendAs, metadataHeaders, newMessageId, normalizeReplyBody, replySubject, replyTarget, threadHeaders } from "@/lib/pii/reply-calc";
+import { getSignatures } from "@/lib/inbox-settings";
+import { buildReplyMime, canSendAs, metadataHeaders, newMessageId, normalizeReplyBody, replySubject, replyTarget, threadHeaders, withSignature } from "@/lib/pii/reply-calc";
 
 // 受信箱（F2）の返信。下書きを書き、人が「承認して送る」を押したときだけ Gmail で送る（ルール4）。
 //   ・Gmail は受け取ったアドレスから、同じスレッドに返す。Amazon の購入者メッセージは、通知メールの中継アドレスへ登録アドレスから返す
@@ -107,8 +108,10 @@ export async function sendReply(
   const mailbox = d.mailbox?.toLowerCase() ?? "";
   if (!inboxAddresses.includes(mailbox)) return { ok: false, message: "この会話のあて先は、受信箱のアドレスではないので送れません。" };
   if (!d.last_in || !/^[0-9a-f]{8,32}$/.test(d.last_in)) return { ok: false, message: "返信するメールが見つかりません。" };
-  const body = normalizeReplyBody(decryptPii(keys, d.body_enc));
-  if (!body) return { ok: false, message: "返信の本文が読めませんでした。" };
+  const draftBody = normalizeReplyBody(decryptPii(keys, d.body_enc));
+  if (!draftBody) return { ok: false, message: "返信の本文が読めませんでした。" };
+  const signatures = await getSignatures();
+  const signature = d.channel === "amazon" ? signatures.amazon : signatures.gmail;
   const replyId = Number(d.reply_id);
 
   const [conn] = await query<{ can_send: boolean }>(`SELECT can_send FROM core.gmail_connections WHERE status <> 'disconnected'`);
@@ -117,18 +120,23 @@ export async function sendReply(
   const access = await getGmailAccess(config, actor, f);
   if (!access.ok) return { ok: false, message: access.error };
 
-  // 2. 承認を残し、送るメールの Message-ID を決める（前に決めてあればそれを使う）
+  // 2. 署名を付けた本文で承認を残し、送るメールの Message-ID を決める（前に決めてあればそれを使う。送り直しは本文もそのまま）
   const claim = await withPiiActor(actor, async (c) => {
     const [cur] = (
       await c.query<{ status: string; rfc: string | null }>(`SELECT status, rfc822_message_id AS rfc FROM core.messages WHERE id = $1 FOR UPDATE`, [replyId])
     ).rows;
     if (!cur || !["draft", "approved"].includes(cur.status)) return null;
+    let finalBody = draftBody;
+    if (cur.status === "draft") {
+      finalBody = withSignature(draftBody, signature);
+      if (finalBody !== draftBody) await c.query(`UPDATE pii.message_bodies SET body_enc = $2 WHERE message_id = $1`, [replyId, encryptPii(keys, finalBody)]);
+    }
     const rfc = cur.rfc ?? newMessageId(config.domain, deps.random ?? randomBytes(12).toString("hex"), now);
     await c.query(
       `UPDATE core.messages SET status = 'approved', approved_by = $2, approved_at = now(), rfc822_message_id = $3, send_error = NULL WHERE id = $1`,
       [replyId, userId, rfc],
     );
-    return { rfc, wasApproved: cur.status === "approved" };
+    return { rfc, wasApproved: cur.status === "approved", body: finalBody };
   });
   if (!claim) return { ok: false, message: "この返信はもう送った・破棄したようです。画面を読み直してください。" };
 
@@ -184,7 +192,7 @@ export async function sendReply(
       inReplyTo: thread.inReplyTo,
       references: thread.references,
       date: now,
-      body,
+      body: claim.body,
     });
     // 5. 送る
     posted = true;

@@ -70,3 +70,21 @@ describe("返信メールの組み立て", () => {
     });
   });
 });
+
+describe("署名", async () => {
+  const { checkSignature, withSignature } = await import("./reply-calc");
+  it("署名を付ける。もう付いていれば付けない。空なら付けない", () => {
+    expect(withSignature("本文です。", "――\nテスト店")).toBe("本文です。\n\n――\nテスト店");
+    expect(withSignature("本文です。\n\n――\nテスト店\n", "――\nテスト店")).toBe("本文です。\n\n――\nテスト店\n");
+    expect(withSignature("本文です。", "  ")).toBe("本文です。");
+  });
+  it("Amazon 用には URL・メールアドレス・電話番号を書けない。500文字まで", () => {
+    expect(checkSignature("――\nテスト店\nsupport@example.jp", "gmail")).toEqual({ ok: true, value: "――\nテスト店\nsupport@example.jp" });
+    expect(checkSignature("テスト店 support@example.jp", "amazon")).toMatchObject({ ok: false });
+    expect(checkSignature("テスト店 https://example.jp", "amazon")).toMatchObject({ ok: false });
+    expect(checkSignature("テスト店 03-1234-5678", "amazon")).toMatchObject({ ok: false });
+    expect(checkSignature("――\nテスト店 サポート", "amazon")).toMatchObject({ ok: true });
+    expect(checkSignature("あ".repeat(501), "gmail")).toMatchObject({ ok: false });
+    expect(checkSignature("", "gmail")).toEqual({ ok: true, value: "" });
+  });
+});

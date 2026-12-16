@@ -8,6 +8,7 @@ import { decryptPii, encryptPii, hashPii } from "@/lib/pii/crypto";
 import { endPiiPool, piiKeys, piiQuery, withPiiActor } from "@/lib/pii/db";
 import { getConversation } from "@/lib/pii/inbox";
 import { discardReplyDraft, saveReplyDraft, sendReply } from "@/lib/pii/reply";
+import { getSignatures, saveSignatures } from "@/lib/inbox-settings";
 
 const config = gmailConfigFromEnv({ GOOGLE_CLIENT_ID: "cid", GOOGLE_CLIENT_SECRET: "cs", GMAIL_TOKEN_KEY: randomBytes(32).toString("base64"), AUTH_ALLOWED_DOMAIN: "zerobit.example" })!;
 const INBOX = ["info@zerobit.example", "support@zerobit.example"];
@@ -148,5 +149,23 @@ describe("受信箱の返信", () => {
     await saveGmailConnection(owner, config, "refresh-dummy", "info@zerobit.example", false);
     expect(await sendReply(actor, id2, { config, inboxAddresses: INBOX, f: fake })).toMatchObject({ ok: false, message: expect.stringContaining("送信の許可") });
     await saveGmailConnection(owner, config, "refresh-dummy", "info@zerobit.example", true);
+  });
+
+  it("送るときに、チャネルの署名を最後に付けて送り、送った本文にも残す（二重には付けない）", async () => {
+    sent = [];
+    expect(await saveSignatures(actor, { gmail: "――\nテスト店\nsupport@zerobit.example", amazon: "――\nテスト店 サポート" })).toMatchObject({ ok: true });
+    expect(await saveSignatures(actor, { gmail: "", amazon: "テスト店 https://example.jp" })).toMatchObject({ ok: false });
+    expect(await getSignatures()).toEqual({ gmail: "――\nテスト店\nsupport@zerobit.example", amazon: "――\nテスト店 サポート" });
+    const id = await makeConversation("3b00000000000006", "support@zerobit.example");
+    await saveReplyDraft(actor, id, "テスト様\n確認しました。");
+    expect(await sendReply(actor, id, { config, inboxAddresses: INBOX, f: fake })).toMatchObject({ ok: true });
+    const body = Buffer.from(sent[0].raw.split("\r\n\r\n")[1].replace(/\r\n/g, ""), "base64").toString("utf8");
+    expect(body).toBe("テスト様\r\n確認しました。\r\n\r\n――\r\nテスト店 サポート"); // Amazon 用（連絡先なし）
+    expect((await getConversation(id))?.messages.at(-1)?.text).toBe("テスト様\n確認しました。\n\n――\nテスト店 サポート");
+    const id2 = await makeConversation("3b00000000000007", "support@zerobit.example");
+    await saveReplyDraft(actor, id2, "テスト様\n了解です。\n\n――\nテスト店 サポート");
+    await sendReply(actor, id2, { config, inboxAddresses: INBOX, f: fake });
+    expect((await getConversation(id2))?.messages.at(-1)?.text).toBe("テスト様\n了解です。\n\n――\nテスト店 サポート");
+    await saveSignatures(actor, { gmail: "", amazon: "" });
   });
 });

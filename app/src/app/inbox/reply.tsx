@@ -17,6 +17,7 @@ export function ReplyBox({
   draft,
   canSend,
   canAskAi,
+  signature,
   aiJob,
 }: {
   id: number;
@@ -25,6 +26,7 @@ export function ReplyBox({
   draft: { status: "draft" | "approved"; text: string; sendError: string | null; byAi: boolean } | null;
   canSend: boolean;
   canAskAi: boolean;
+  signature: string;
   aiJob: { status: "queued" | "claimed" | "done" | "failed"; error: string | null; stale: boolean } | null;
 }) {
   const [text, setText] = useState(draft?.text ?? "");
@@ -84,6 +86,16 @@ export function ReplyBox({
           placeholder="お客様への返信を書きます。保存しても、「承認して送る」を押すまでは送りません。"
         />
       </label>
+      {signature.trim() ? (
+        <details className="text-xs text-stone-600">
+          <summary className="cursor-pointer">送るときに、最後に署名を付けます（<a href="/settings/inbox">設定 → 受信箱</a>）</summary>
+          <div className="mt-1 whitespace-pre-line rounded border border-stone-200 bg-stone-50 p-2 font-mono leading-5">{signature}</div>
+        </details>
+      ) : (
+        <p className="text-xs text-stone-600">
+          署名は付きません。<a href="/settings/inbox">設定 → 受信箱</a> で決めると、送るときに最後に付けます。
+        </p>
+      )}
       <p className="text-xs text-stone-600">
         差出人 <span className="font-mono">{from}</span> → {toLabel}。同じスレッドに返信します。
       </p>
