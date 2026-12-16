@@ -16,7 +16,7 @@ import { PacingStartForm, PacingStopButton } from "./pacing";
 import { ymdHm } from "@/lib/format";
 import { CapForm, DecideButtons, DraftButtons, RatioForm, RegenerateButton } from "./forms";
 import { listDrafts } from "@/lib/amazon-ads/create";
-import { MATCH_LABEL, SB_FORMAT_LABEL, SD_TACTIC_LABEL, sdTargetKey, sdTargetText } from "@/lib/amazon-ads/create-calc";
+import { MATCH_LABEL, SB_FORMAT_LABEL, SD_TACTIC_LABEL, SP_MATCH_LABEL, SP_SOURCE_LABEL, SP_TARGETING_NAME, sdTargetKey, sdTargetText, spTargetKey } from "@/lib/amazon-ads/create-calc";
 
 export const metadata: Metadata = { title: "広告の運用" };
 
@@ -162,7 +162,7 @@ async function Ads() {
                       ? SB_FORMAT_LABEL[d.sbFormat]
                       : d.adProduct === "sd" && d.tactic
                         ? `SD ${SD_TACTIC_LABEL[d.tactic]}`
-                        : `SP ${d.targeting === "auto" ? "オート" : "マニュアル"}`}
+                        : `SP ${d.targeting === "product" ? "商品ターゲティング" : SP_TARGETING_NAME[d.targeting]}`}
                   </span>
                   <span className="font-medium">{d.name}</span>
                   {d.byAi && <Tag tone="blue">Claude の案</Tag>}
@@ -218,6 +218,33 @@ async function Ads() {
                         <li key={i}>
                           {k.keyword}・{MATCH_LABEL[k.matchType]}・{yen(k.bid ?? d.defaultBid)}
                           {d.keywordsDone.includes(`${k.matchType}:${k.keyword}`) && <span className="ml-1 text-green-800">作成済み</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+                {d.spTargets.length > 0 && (
+                  <details className="text-sm">
+                    <summary className="cursor-pointer text-stone-700">
+                      狙う先 {d.spTargets.length}件（カテゴリ {d.spTargets.filter((t) => t.type === "category").length}・商品 {d.spTargets.filter((t) => t.type === "asin").length}）
+                    </summary>
+                    <ul className="mt-1 flex flex-col gap-0.5 pl-4 text-xs">
+                      {d.spTargets.map((t) => (
+                        <li key={spTargetKey(t)}>
+                          <span className="mr-1 rounded bg-stone-200 px-1">{SP_SOURCE_LABEL[t.source]}</span>
+                          {t.type === "asin" ? (
+                            <>
+                              <a href={`https://www.amazon.co.jp/dp/${t.id}`} target="_blank" rel="noreferrer" className="font-mono text-blue-800 hover:underline">
+                                {t.id}
+                              </a>
+                              ・{SP_MATCH_LABEL[t.matchType]}
+                            </>
+                          ) : (
+                            <>カテゴリ {t.label || t.id}</>
+                          )}
+                          ・{yen(t.bid ?? d.defaultBid)}
+                          {t.type === "asin" && t.label && <span className="ml-1 text-stone-500">{t.label}</span>}
+                          {d.targetsDone.includes(spTargetKey(t)) && <span className="ml-1 text-green-800">作成済み</span>}
                         </li>
                       ))}
                     </ul>

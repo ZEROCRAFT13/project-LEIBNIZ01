@@ -60,6 +60,8 @@ const ALLOWED_PATHS = [
   /^\/adsApi\/v1\/query\/(campaigns|adGroups|ads|targets)$/,
   /^\/sd\/(campaigns|adGroups|productAds|targets)$/,
   /^\/sp\/targets\/keywords\/recommendations$/,
+  /^\/sp\/targets\/products\/recommendations$/,
+  /^\/sp\/targets\/categories\/recommendations$/,
   /^\/brands$/,
   /^\/sp\/campaigns\/budget\/usage$/,
   /^\/assets\/search$/,
@@ -215,6 +217,23 @@ export async function keywordRecommendations(call: Call, body: unknown, f: Fetch
     { "Content-Type": "application/vnd.spkeywordsrecommendation.v5+json", Accept: "application/vnd.spkeywordsrecommendation.v5+json" },
     f,
   );
+}
+
+/** SP の商品ターゲティングのおすすめの商品（ASIN から。読むだけ）。従来の SP の API（v3） */
+export async function productRecommendations(call: Call, body: unknown, f: Fetch = fetch): Promise<unknown> {
+  return adsFetch(
+    call,
+    "POST",
+    "/sp/targets/products/recommendations",
+    body,
+    { "Content-Type": "application/vnd.spproductrecommendation.v3+json", Accept: "application/vnd.spproductrecommendationresponse.asins.v3+json" },
+    f,
+  );
+}
+
+/** SP の商品ターゲティングのおすすめのカテゴリ（ASIN から。読むだけ）。従来の SP の API（v3） */
+export async function categoryRecommendations(call: Call, body: unknown, f: Fetch = fetch): Promise<unknown> {
+  return adsFetch(call, "POST", "/sp/targets/categories/recommendations", body, { "Content-Type": "application/vnd.spproducttargeting.v3+json", Accept: "application/json" }, f);
 }
 
 /** SD のキャンペーン・広告グループ・広告・ターゲットを作る（承認した下書きの作成だけが呼ぶ）。従来の SD の API */

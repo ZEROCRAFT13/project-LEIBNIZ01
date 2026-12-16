@@ -45,8 +45,11 @@ export function parseKeywordLines(text: string): { ok: true; keywords: DraftKeyw
   return { ok: true, keywords: out };
 }
 
-/** listingIds：広告する出品（SKU）。1つのキャンペーンに複数入れられる（バリエーションの子など）。listingId は最初のもの */
-export type DraftInput = { targeting: "auto" | "manual"; name: string; listingId: number; listingIds: number[]; dailyBudget: number; defaultBid: number; keywords: DraftKeyword[] };
+/** SP の狙い方：オート・マニュアル（キーワード）・商品ターゲティング（ASIN・カテゴリ） */
+export type SpTargeting = "auto" | "manual" | "product";
+
+/** listingIds：広告する出品（SKU）。1つのキャンペーンに複数入れられる（バリエーションの子など）。listingId は最初のもの。spTargets は商品ターゲティングだけ */
+export type DraftInput = { targeting: SpTargeting; name: string; listingId: number; listingIds: number[]; dailyBudget: number; defaultBid: number; keywords: DraftKeyword[]; spTargets?: SpTarget[] };
 
 /** 広告する出品の並び（重なりは1つに）。空・多すぎる・形のちがうものは null */
 export function parseListingIds(v: unknown[]): number[] | null {
@@ -68,11 +71,12 @@ export function parseDraftForm(f: {
   dailyBudget: unknown;
   defaultBid: unknown;
   keywords: unknown;
+  targets?: unknown;
 }):
   | { ok: true; value: DraftInput }
   | { ok: false; message: string } {
-  const targeting = f.targeting === "auto" || f.targeting === "manual" ? f.targeting : null;
-  if (!targeting) return { ok: false, message: "オートかマニュアルを選んでください。" };
+  const targeting = f.targeting === "auto" || f.targeting === "manual" || f.targeting === "product" ? f.targeting : null;
+  if (!targeting) return { ok: false, message: "オート・マニュアル・商品ターゲティングのどれかを選んでください。" };
   const name = typeof f.name === "string" ? f.name.normalize("NFKC").replace(/\s+/g, " ").trim() : "";
   if (!name || name.length > LIMITS.nameMax) return { ok: false, message: `キャンペーン名は1〜${LIMITS.nameMax}文字にしてください。` };
   const listingIds = parseListingIds(f.listingIds && f.listingIds.length > 0 ? f.listingIds : [f.listingId]);
@@ -89,20 +93,29 @@ export function parseDraftForm(f: {
     if (k.keywords.length === 0) return { ok: false, message: "マニュアルにはキーワードを1つ以上入れてください。" };
     keywords = k.keywords;
   }
+  if (targeting === "product") {
+    const t = parseSpTargetLines(typeof f.targets === "string" ? f.targets : "");
+    if (!t.ok) return t;
+    if (t.targets.length === 0) return { ok: false, message: "商品ターゲティングには、狙う ASIN かカテゴリを1つ以上入れてください。" };
+    return { ok: true, value: { targeting, name, listingId, listingIds, dailyBudget, defaultBid, keywords, spTargets: t.targets } };
+  }
   return { ok: true, value: { targeting, name, listingId, listingIds, dailyBudget, defaultBid, keywords } };
 }
 
 /** 名前の決まった形（初期値）：機種 SPオート 2026-12 */
-export function defaultCampaignName(skuCode: string, targeting: "auto" | "manual", today: string): string {
-  return `${skuCode} SP${targeting === "auto" ? "オート" : "マニュアル"} ${today.slice(0, 7)}`;
+export function defaultCampaignName(skuCode: string, targeting: SpTargeting, today: string): string {
+  return `${skuCode} SP${SP_TARGETING_NAME[targeting]} ${today.slice(0, 7)}`;
 }
+
+/** キャンペーン名に入れる呼び名 */
+export const SP_TARGETING_NAME: Record<SpTargeting, string> = { auto: "オート", manual: "マニュアル", product: "商品" };
 
 // ---------- Ads API v1 に送る中身 ----------
 
 const SP = "SPONSORED_PRODUCTS";
 
 /** キャンペーン：オートは Amazon にターゲットを作らせる（autoCreateTargets）。開始は今 */
-export function createCampaignBody(d: { name: string; targeting: "auto" | "manual"; dailyBudget: number }, now: Date) {
+export function createCampaignBody(d: { name: string; targeting: SpTargeting; dailyBudget: number }, now: Date) {
   return {
     campaigns: [
       {
@@ -217,6 +230,148 @@ export function parseKeywordRecs(body: unknown): KeywordRec[] {
     }
   }
   return out;
+}
+
+// ---------- SP の商品ターゲティング（ASIN・カテゴリを狙うマニュアル。Ads API v1） ----------
+//   ・ASIN：その商品だけ（PRODUCT_EXACT）か、似た商品まで広げる（PRODUCT_SIMILAR）
+//   ・カテゴリ：Amazon のカテゴリ ID（おすすめのカテゴリから選ぶ）
+//   ・source：どこから来た狙う先か（amazon＝Amazon のおすすめ、own＝自社のほかの機種、competitor＝競合、manual＝手で入れた）
+
+export type SpProductMatch = "PRODUCT_EXACT" | "PRODUCT_SIMILAR";
+export const SP_MATCH_LABEL: Record<SpProductMatch, string> = { PRODUCT_EXACT: "その商品だけ", PRODUCT_SIMILAR: "似た商品にも広げる" };
+export type SpTargetSource = "amazon" | "own" | "competitor" | "manual";
+export const SP_SOURCE_LABEL: Record<SpTargetSource, string> = { amazon: "おすすめ", own: "自社", competitor: "競合", manual: "手入力" };
+export type SpTarget =
+  | { type: "asin"; id: string; matchType: SpProductMatch; label: string; source: SpTargetSource; bid: number | null }
+  | { type: "category"; id: string; label: string; source: SpTargetSource; bid: number | null };
+export const SP_TARGET_LIMITS = { max: 200, labelMax: 100 } as const;
+
+const SP_ASIN_RE = /^B0[0-9A-Z]{8}$/;
+const SOURCE_WORDS: Record<string, SpTargetSource> = { おすすめ: "amazon", 自社: "own", 競合: "competitor", 手入力: "manual" };
+const SIMILAR_WORDS = new Set(["広げる", "拡張", "似た商品", "similar", "expanded"]);
+const EXACT_WORDS = new Set(["その商品だけ", "完全", "exact"]);
+
+/** 同じ狙う先かを見分ける鍵（やり直しで二重に作らないため） */
+export const spTargetKey = (t: SpTarget) => (t.type === "asin" ? `asin:${t.matchType}:${t.id}` : `category:${t.id}`);
+
+/** 狙う先の1行の書き方（画面がおすすめから入れるときにも使う） */
+export function spTargetLine(t: SpTarget): string {
+  const head = t.type === "asin" ? t.id : `カテゴリ:${t.id}`;
+  const parts = [head];
+  if (t.type === "asin" && t.matchType === "PRODUCT_SIMILAR") parts.push("広げる");
+  if (t.bid !== null) parts.push(String(t.bid));
+  const label = `[${SP_SOURCE_LABEL[t.source]}] ${t.label}`.trim();
+  parts.push(label.replace(/[,，\t]/g, " "));
+  return parts.join(", ");
+}
+
+/**
+ * 狙う先の欄を読む。1行に1つ：
+ *   「B0XXXXXXXX, 広げる（なくてよい）, 入札（なくてよい）, [おすすめ] メモ（なくてよい）」
+ *   「カテゴリ:123456789, 入札（なくてよい）, [おすすめ] カテゴリ名（なくてよい）」
+ * 「広げる」を書くと似た商品まで、書かなければその商品だけ。メモの頭の [おすすめ]・[自社]・[競合] はどこから来たか
+ */
+export function parseSpTargetLines(text: string): { ok: true; targets: SpTarget[] } | { ok: false; message: string } {
+  const out: SpTarget[] = [];
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  for (const [i, line] of lines.entries()) {
+    const parts = line.split(/[,，\t]/).map((p) => p.normalize("NFKC").trim());
+    const head = parts[0].replace(/\s+/g, "");
+    const cat = /^(?:カテゴリ|category):(\d{1,20})$/i.exec(head);
+    const asin = head.toUpperCase();
+    if (!cat && !SP_ASIN_RE.test(asin)) return { ok: false, message: `${i + 1}行目：ASIN（B0…の10文字）か「カテゴリ:番号」で書いてください。` };
+    let matchType: SpProductMatch = "PRODUCT_EXACT";
+    let bid: number | null = null;
+    let label = "";
+    for (const p of parts.slice(1)) {
+      if (!p) continue;
+      const low = p.toLowerCase();
+      if (/^\d+$/.test(p.replace(/[円\s]/g, ""))) {
+        bid = intIn(p, LIMITS.bidMin, LIMITS.bidMax);
+        if (bid === null) return { ok: false, message: `${i + 1}行目：入札は ${LIMITS.bidMin}〜${LIMITS.bidMax.toLocaleString("ja-JP")}円の整数にしてください。` };
+      } else if (SIMILAR_WORDS.has(low)) {
+        if (cat) return { ok: false, message: `${i + 1}行目：「広げる」は ASIN にだけ付けられます。` };
+        matchType = "PRODUCT_SIMILAR";
+      } else if (EXACT_WORDS.has(low)) matchType = "PRODUCT_EXACT";
+      else if (!label) label = p;
+      else return { ok: false, message: `${i + 1}行目：書き方がちがいます（コンマで区切るのは「広げる」・入札・メモだけ）。` };
+    }
+    let source: SpTargetSource = "manual";
+    const m = /^\[([^\]]{1,6})\]\s*/.exec(label);
+    if (m && SOURCE_WORDS[m[1]]) {
+      source = SOURCE_WORDS[m[1]];
+      label = label.slice(m[0].length);
+    }
+    label = label.replace(/\s+/g, " ").trim().slice(0, SP_TARGET_LIMITS.labelMax);
+    const t: SpTarget = cat ? { type: "category", id: cat[1], label, source, bid } : { type: "asin", id: asin, matchType, label, source, bid };
+    if (out.some((x) => spTargetKey(x) === spTargetKey(t))) return { ok: false, message: `${i + 1}行目：同じ狙う先が重なっています。` };
+    out.push(t);
+  }
+  if (out.length > SP_TARGET_LIMITS.max) return { ok: false, message: `狙う先は${SP_TARGET_LIMITS.max}件までです。` };
+  return { ok: true, targets: out };
+}
+
+/** 広告する商品そのものは狙えない（自分のページに自分の広告）。重なった ASIN */
+export function selfTargets(targets: SpTarget[], advertisedAsins: string[]): string[] {
+  const own = new Set(advertisedAsins.map((a) => a.toUpperCase()));
+  return targets.filter((t) => t.type === "asin" && own.has(t.id)).map((t) => t.id);
+}
+
+export function createProductTargetsBody(adGroupId: string, targets: SpTarget[], defaultBid: number) {
+  return {
+    targets: targets.map((t) => ({
+      adGroupId,
+      adProduct: SP,
+      negative: false,
+      state: "ENABLED",
+      targetType: t.type === "asin" ? "PRODUCT" : "PRODUCT_CATEGORY",
+      bid: { bid: t.bid ?? defaultBid },
+      targetDetails:
+        t.type === "asin"
+          ? { productTarget: { matchType: t.matchType, product: { productId: t.id }, productIdType: "ASIN" } }
+          : { productCategoryTarget: { productCategoryRefinement: { productCategoryRefinement: { productCategoryId: t.id } } } },
+    })),
+  };
+}
+
+/** おすすめの商品（ASIN）を頼む中身（従来の SP の API v3）。広告する商品の ASIN（最初の20件まで） */
+export function productRecRequest(asins: string[]) {
+  return { adAsins: [...new Set(asins)].slice(0, LIMITS.recAsinsMax), count: 50, locale: "ja_JP" };
+}
+
+export type ProductRec = { asin: string; theme: string };
+export function parseProductRecs(body: unknown): ProductRec[] {
+  const list = (body as { recommendations?: unknown } | null)?.recommendations;
+  const out: ProductRec[] = [];
+  for (const x of Array.isArray(list) ? list : []) {
+    const o = (x ?? {}) as { recommendedAsin?: unknown; themes?: unknown };
+    const asin = typeof o.recommendedAsin === "string" ? o.recommendedAsin.toUpperCase() : "";
+    if (!SP_ASIN_RE.test(asin) || out.some((r) => r.asin === asin)) continue;
+    const theme = Array.isArray(o.themes) && typeof o.themes[0] === "string" ? o.themes[0].slice(0, 80) : "";
+    out.push({ asin, theme });
+    if (out.length >= 50) break;
+  }
+  return out;
+}
+
+/** おすすめのカテゴリを頼む中身（従来の SP の API v3） */
+export function categoryRecRequest(asins: string[]) {
+  return { asins: [...new Set(asins)].slice(0, LIMITS.recAsinsMax), includeAncestor: false };
+}
+
+export type CategoryRec = { id: string; name: string; path: string };
+/** 返事を読む。狙えないカテゴリは落とし、深い（細かい）ものから並べる */
+export function parseCategoryRecs(body: unknown): CategoryRec[] {
+  const list = (body as { categories?: unknown } | null)?.categories;
+  const out: CategoryRec[] = [];
+  for (const x of Array.isArray(list) ? list : []) {
+    const o = (x ?? {}) as { id?: unknown; name?: unknown; path?: unknown; canBeTargeted?: unknown };
+    const id = typeof o.id === "string" || typeof o.id === "number" ? String(o.id) : "";
+    if (!/^\d{1,20}$/.test(id) || o.canBeTargeted === false || out.some((c) => c.id === id)) continue;
+    out.push({ id, name: typeof o.name === "string" ? o.name.slice(0, 100) : id, path: typeof o.path === "string" ? o.path.slice(0, 300) : "" });
+  }
+  const depth = (c: CategoryRec) => c.path.split("/").filter(Boolean).length;
+  return out.sort((a, b) => depth(b) - depth(a)).slice(0, 30);
 }
 
 // ---------- SD（スポンサーディスプレイ。従来の SD の API） ----------

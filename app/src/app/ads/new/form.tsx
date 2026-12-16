@@ -2,11 +2,12 @@
 
 import { startTransition, useActionState, useState } from "react";
 import { planAction, recommendAction, saveDraftAction, sbAssetsAction } from "../actions";
-import { LOOKBACKS, MATCH_LABEL, SB_LIMITS, SD_TARGET_LABEL, assetValue, type MatchType, type SdTargetKind } from "@/lib/amazon-ads/create-calc";
+import { LOOKBACKS, MATCH_LABEL, SB_LIMITS, SD_TARGET_LABEL, SP_TARGETING_NAME, assetValue, type MatchType, type SdTargetKind } from "@/lib/amazon-ads/create-calc";
+import { ProductTargetsSection } from "./product-targets";
 
 type Listing = { id: number; skuCode: string; skuName: string; sellerSku: string; asin: string; fulfillment: string };
 
-type Kind = "auto" | "manual" | "T00020" | "T00030" | "sb_video" | "sb_brand_video" | "sb_collection_manual" | "sb_collection_auto" | "sb_spotlight";
+type Kind = "auto" | "manual" | "product" | "T00020" | "T00030" | "sb_video" | "sb_brand_video" | "sb_collection_manual" | "sb_collection_auto" | "sb_spotlight";
 const SB_NAME: Partial<Record<Kind, string>> = {
   sb_video: "SB動画",
   sb_brand_video: "SBブランド動画",
@@ -21,7 +22,8 @@ const input = "rounded-md border border-[#cfcfc8] bg-white px-3 py-2 text-sm";
 export function NewCampaignForm({ listings, month, capRoom }: { listings: Listing[]; month: string; capRoom: number | null }) {
   const [state, action, pending] = useActionState(saveDraftAction, null);
   const [kind, setKind] = useState<Kind>("auto");
-  const targeting = kind === "auto" ? "auto" : "manual";
+  const targeting = kind === "auto" ? "auto" : kind === "product" ? "product" : "manual";
+  const [targets, setTargets] = useState("");
   const isSd = kind === "T00020" || kind === "T00030";
   const isSb = kind.startsWith("sb_");
   const isSbVideo = kind === "sb_video" || kind === "sb_brand_video";
@@ -40,7 +42,7 @@ export function NewCampaignForm({ listings, month, capRoom }: { listings: Listin
     ? `${sku} ${SB_NAME[kind]} ${month}`
     : isSd
       ? `${sku} SD ${kind === "T00020" ? "商品" : "オーディエンス"} ${month}`
-      : `${sku} SP${targeting === "auto" ? "オート" : "マニュアル"} ${month}`;
+      : `${sku} SP${SP_TARGETING_NAME[targeting]} ${month}`;
   const [keywords, setKeywords] = useState("");
   const [rec, recAction, recPending] = useActionState(recommendAction, null);
   const [plan, planRun, planPending] = useActionState(planAction, null);
@@ -73,6 +75,7 @@ export function NewCampaignForm({ listings, month, capRoom }: { listings: Listin
             [
               ["auto", "SP オート（Amazon が検索語句・商品を選ぶ）"],
               ["manual", "SP マニュアル（キーワードを自分で決める）"],
+              ["product", "SP 商品ターゲティング（狙う商品・カテゴリを自分で決める。商品ページなどに出す）"],
               ["T00020", "SD 商品ターゲティング（似ている商品・指定した商品のページに出す）"],
               ["T00030", "SD オーディエンス（商品を見た人・買った人に出す）"],
               ["sb_video", "SB 動画（検索結果に動画を出す。見た人は商品ページへ）"],
@@ -177,10 +180,18 @@ export function NewCampaignForm({ listings, month, capRoom }: { listings: Listin
           <span className="font-bold">入札（円）</span>
           <input name="defaultBid" type="number" min={2} step={1} defaultValue={50} className={`${input} w-28 text-right font-mono`} />
           <span className="text-xs text-stone-600">
-            {isSd ? "ターゲットに使う額（クリック課金）" : targeting === "auto" ? "オートのターゲットに使う額" : "キーワードで入札を書かなかったときの額"}
+            {isSd
+              ? "ターゲットに使う額（クリック課金）"
+              : targeting === "auto"
+                ? "オートのターゲットに使う額"
+                : targeting === "product"
+                  ? "狙う先で入札を書かなかったときの額"
+                  : "キーワードで入札を書かなかったときの額"}
           </span>
         </label>
       </div>
+
+      {kind === "product" && <ProductTargetsSection chosen={chosen} value={targets} onChange={setTargets} />}
 
       {kind === "T00020" && (
         <fieldset className="flex flex-col gap-2 text-sm">
