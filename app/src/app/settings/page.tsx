@@ -81,6 +81,15 @@ async function SettingsMenu() {
       </li>
       <li>
         <Link
+          href="/settings/inbox"
+          className="flex flex-col gap-1 rounded-lg border border-stone-300 bg-white p-5 hover:border-blue-700"
+        >
+          <span className="font-bold">受信箱</span>
+          <span className="text-sm text-stone-600">返信の署名（メール用・Amazon 用）</span>
+        </Link>
+      </li>
+      <li>
+        <Link
           href="/settings/amazon-ads"
           className="flex flex-col gap-1 rounded-lg border border-stone-300 bg-white p-5 hover:border-blue-700"
         >

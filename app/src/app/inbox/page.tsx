@@ -18,6 +18,7 @@ import {
 import { gmailThreadUrl, STATUS_ACTIONS, statusView, type ConversationStatus } from "@/lib/pii/inbox-calc";
 import { getGmailConnection } from "@/lib/gmail/connection";
 import { replyDraftJob, type ReplyDraftJob } from "@/lib/ai/gateway";
+import { getSignatures, type Signatures } from "@/lib/inbox-settings";
 import { setStatusAction } from "./actions";
 import { ReplyBox } from "./reply";
 
@@ -91,7 +92,12 @@ async function Inbox({ searchParams }: { searchParams: PageProps<"/inbox">["sear
   const mailbox = p.ch === "gmail" && !spam && p.box !== "all" ? p.box : null;
   const list = p.ch === "line" ? [] : await listInbox({ channel: p.ch, mailbox, spam });
   const curId = p.id ?? list[0]?.id ?? null;
-  const [cur, gmail, aiJob] = await Promise.all([curId ? getConversation(curId) : null, getGmailConnection(), curId ? replyDraftJob(curId) : null]);
+  const [cur, gmail, aiJob, signatures] = await Promise.all([
+    curId ? getConversation(curId) : null,
+    getGmailConnection(),
+    curId ? replyDraftJob(curId) : null,
+    getSignatures(),
+  ]);
   const canSend = gmail?.status === "active" && gmail.canSend;
   const now = new Date();
 
@@ -141,7 +147,7 @@ async function Inbox({ searchParams }: { searchParams: PageProps<"/inbox">["sear
       ) : (
         <div className="flex flex-wrap items-stretch gap-4">
           <ConversationList list={list} p={p} curId={cur?.id ?? null} now={now} />
-          {cur ? <ConversationView c={cur} now={now} canSend={canSend} aiJob={aiJob} /> : <p className="flex-[999_1_440px] text-sm text-stone-600">会話が見つかりません。</p>}
+          {cur ? <ConversationView c={cur} now={now} canSend={canSend} aiJob={aiJob} signatures={signatures} /> : <p className="flex-[999_1_440px] text-sm text-stone-600">会話が見つかりません。</p>}
           {cur && <ContextPanel c={cur} />}
         </div>
       )}
@@ -215,7 +221,19 @@ function ConversationList({ list, p, curId, now }: { list: InboxRow[]; p: Params
   );
 }
 
-function ConversationView({ c, now, canSend, aiJob }: { c: ConversationDetail; now: Date; canSend: boolean; aiJob: ReplyDraftJob | null }) {
+function ConversationView({
+  c,
+  now,
+  canSend,
+  aiJob,
+  signatures,
+}: {
+  c: ConversationDetail;
+  now: Date;
+  canSend: boolean;
+  aiJob: ReplyDraftJob | null;
+  signatures: Signatures;
+}) {
   const st = statusView(c.status, c.replyDueAt, now);
   const gmail = gmailThreadUrl(c.threadId);
   return (
@@ -265,6 +283,7 @@ function ConversationView({ c, now, canSend, aiJob }: { c: ConversationDetail; n
             draft={c.draft}
             canSend={canSend}
             canAskAi={c.status === "needs_reply"}
+            signature={c.channel === "amazon" ? signatures.amazon : signatures.gmail}
             aiJob={aiJob ? { status: aiJob.status, error: aiJob.error, stale: aiJob.status === "queued" && now.getTime() - aiJob.at.getTime() > 3 * 60_000 } : null}
           />
         )}

@@ -126,3 +126,25 @@ export function metadataHeaders(msg: unknown): { from: string; replyTo: string; 
       .trim();
   return { from: get("from"), replyTo: get("reply-to"), messageId: get("message-id"), references: get("references") };
 }
+
+// ---------- 署名 ----------
+
+export const SIGNATURE_MAX_CHARS = 500;
+
+/** 署名を整える。空なら ""。長すぎる・Amazon 用に連絡先があるときは理由 */
+export function checkSignature(text: unknown, channel: "gmail" | "amazon"): { ok: true; value: string } | { ok: false; message: string } {
+  const t = typeof text === "string" ? (normalizeReplyBody(text) ?? "") : "";
+  if (t.length > SIGNATURE_MAX_CHARS) return { ok: false, message: `署名は${SIGNATURE_MAX_CHARS}文字までです。` };
+  if (channel === "amazon" && (/https?:\/\/|www\./i.test(t) || /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i.test(t) || /\d{2,4}-\d{2,4}-\d{3,4}/.test(t)))
+    return { ok: false, message: "Amazon 用の署名には、URL・メールアドレス・電話番号を書けません（Amazon の決まり）。" };
+  return { ok: true, value: t };
+}
+
+/** 本文の最後に署名を付ける（もう付いていれば付けない） */
+export function withSignature(body: string, signature: string): string {
+  const sig = signature.trim();
+  if (!sig) return body;
+  const squash = (s: string) => s.replace(/\s+/g, "");
+  if (squash(body).endsWith(squash(sig))) return body;
+  return `${body.replace(/\s+$/, "")}\n\n${sig}`;
+}
