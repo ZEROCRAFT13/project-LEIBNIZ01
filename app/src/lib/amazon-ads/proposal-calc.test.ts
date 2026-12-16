@@ -67,3 +67,53 @@ describe("広告 API に送る中身と返事", () => {
     expect(updateResult("sd", null)).toMatchObject({ ok: false });
   });
 });
+
+import { bidProposal, createdTargetId, createKeywordBody, harvestProposal, negativeProposal, normKeyword, targetBidBody } from "@/lib/amazon-ads/proposal-calc";
+
+describe("入札の案", () => {
+  const b = { bid: 80, clicks: 20, orders: 2, cost: 4000, sales: 10000, targetPct: 21.8, label: "キーワード「x」" };
+  it("ACOS が目標の1.1倍を超えたら目標に合う入札まで下げる（一度に3割まで）", () => {
+    expect(bidProposal(b)!.proposed).toBe(56); // 80×21.8/40=43.6 より 3割までの 56
+    expect(bidProposal({ ...b, sales: 16000 })!.proposed).toBe(70); // ACOS 25% → 80×21.8/25=69.8
+    expect(bidProposal({ ...b, sales: 18000 })).toBeNull(); // ACOS 22.2% は目標の1.1倍（24%）以内
+  });
+  it("ACOS が目標の7割より低ければ15%上げる。クリックが少なければ何もしない", () => {
+    expect(bidProposal({ ...b, cost: 1000, sales: 100000 })!.proposed).toBe(92);
+    expect(bidProposal({ ...b, clicks: 9, cost: 1000, sales: 100000 })).toBeNull();
+  });
+  it("クリック15回以上・注文0件・広告費2,000円以上なら3割下げる（最低2円）", () => {
+    const p = bidProposal({ ...b, clicks: 16, orders: 0, sales: 0, cost: 2100 })!;
+    expect(p.proposed).toBe(56);
+    expect(p.reason).toContain("注文がありません");
+    expect(bidProposal({ ...b, bid: 2, clicks: 16, orders: 0, sales: 0, cost: 2100 })).toBeNull();
+  });
+});
+
+describe("キーワードの追加・除外の案", () => {
+  const t = { term: "ゲーミングpc 白", clicks: 20, orders: 3, cost: 2000, sales: 300000, targetPct: 21.8 };
+  it("注文2件以上・ACOS が目標以下なら、クリック単価の1.1倍の入札で完全一致を足す", () => {
+    expect(harvestProposal(t)).toMatchObject({ bid: 110 });
+    expect(harvestProposal({ ...t, orders: 1 })).toBeNull();
+    expect(harvestProposal({ ...t, sales: 5000 })).toBeNull();
+    expect(harvestProposal({ ...t, term: "B0ABCDEFGH" })).toBeNull();
+  });
+  it("クリック10回以上・注文0件・広告費1,500円以上なら除外。ASIN は除外の案にしない", () => {
+    const n = { term: "中古 pc", clicks: 12, orders: 0, cost: 1600, sales: 0, targetPct: 21.8 };
+    expect(negativeProposal(n)?.reason).toContain("中古 pc");
+    expect(negativeProposal({ ...n, cost: 1400 })).toBeNull();
+    expect(negativeProposal({ ...n, term: "b0abcdefgh" })).toBeNull();
+  });
+  it("キーワードの比べ方は全角・大文字・空白をそろえる", () => {
+    expect(normKeyword("  ゲーミングＰＣ　 白 ")).toBe("ゲーミングpc 白");
+  });
+  it("送る中身：入札は v1 / SD、キーワードは完全一致（除外には入札を付けない）", () => {
+    expect(targetBidBody("sp", "91301", 56)).toEqual({ targets: [{ targetId: "91301", bid: { bid: 56 } }] });
+    expect(targetBidBody("sd", "92301", 21)).toEqual([{ targetId: 92301, bid: 21 }]);
+    expect(createKeywordBody("sp", "91201", "中古 pc", true, null)).toEqual({
+      targets: [{ adGroupId: "91201", adProduct: "SPONSORED_PRODUCTS", negative: true, state: "ENABLED", targetType: "KEYWORD", targetDetails: { keywordTarget: { keyword: "中古 pc", matchType: "EXACT" } } }],
+    });
+    expect((createKeywordBody("sb", "1", "x", false, 110) as { targets: { bid: unknown; adProduct: string }[] }).targets[0]).toMatchObject({ bid: { bid: 110 }, adProduct: "SPONSORED_BRANDS" });
+    expect(createdTargetId({ success: [{ index: 0, target: { targetId: "91399" } }] })).toBe("91399");
+    expect(createdTargetId({ success: [] })).toBeNull();
+  });
+});
