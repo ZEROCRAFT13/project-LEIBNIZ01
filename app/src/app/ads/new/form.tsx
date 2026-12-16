@@ -1,7 +1,7 @@
 "use client";
 
 import { startTransition, useActionState, useState } from "react";
-import { recommendAction, saveDraftAction, sbAssetsAction } from "../actions";
+import { planAction, recommendAction, saveDraftAction, sbAssetsAction } from "../actions";
 import { LOOKBACKS, MATCH_LABEL, SB_LIMITS, SD_TARGET_LABEL, assetValue, type MatchType, type SdTargetKind } from "@/lib/amazon-ads/create-calc";
 
 type Listing = { id: number; skuCode: string; skuName: string; sellerSku: string; asin: string; fulfillment: string };
@@ -43,6 +43,7 @@ export function NewCampaignForm({ listings, month }: { listings: Listing[]; mont
       : `${sku} SP${targeting === "auto" ? "オート" : "マニュアル"} ${month}`;
   const [keywords, setKeywords] = useState("");
   const [rec, recAction, recPending] = useActionState(recommendAction, null);
+  const [plan, planRun, planPending] = useActionState(planAction, null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [recMatch, setRecMatch] = useState<MatchType>("EXACT");
   const addPicked = () => {
@@ -126,6 +127,33 @@ export function NewCampaignForm({ listings, month }: { listings: Listing[]; mont
             親 ASIN には広告を出せないので、バリエーション（子）の出品を選びます。選んだ出品はすべて同じキャンペーン・広告グループに入ります。
           </span>
         </fieldset>
+      )}
+
+      {(kind === "auto" || kind === "manual") && (
+        <section className="flex flex-col gap-2 rounded-lg border border-[#c9d6f5] bg-[#f3f6fd] px-4 py-3 text-sm">
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              disabled={planPending || chosen.length === 0}
+              onClick={() => {
+                const fd = new FormData();
+                for (const id of chosen) fd.append("listingId", id);
+                startTransition(() => planRun(fd));
+              }}
+              className="inline-flex min-h-10 items-center rounded-md border border-blue-800 bg-blue-800 px-4 text-sm font-medium text-white disabled:opacity-60"
+            >
+              {planPending ? "Claude が考えています…（30秒ほど）" : "Claude に設定を考えてもらう（オートとマニュアル）"}
+            </button>
+          </div>
+          <p className="text-xs leading-5 text-stone-700">
+            選んだ出品で、SP のオートとマニュアルの下書きを2つ作ります。Claude が決めるのは名前・キーワードと一致の種類・考えの説明です。入札と1日の予算は、Amazon のおすすめ入札と目標の ACOS からプログラムで計算します。下の欄は使いません。作った下書きは「広告の運用」で確かめて承認します。
+          </p>
+          {plan && !plan.ok && (
+            <p role="alert" className="text-[#8a1c12]">
+              {plan.message}
+            </p>
+          )}
+        </section>
       )}
 
       <label className="flex flex-col gap-1.5 text-sm">
