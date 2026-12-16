@@ -144,7 +144,7 @@ export type ConversationDetail = {
   subject: string;
   messages: InboxMessage[];
   /** 書きかけの返信（下書き・送る途中）。送った返信は messages に入る */
-  draft: { id: number; status: "draft" | "approved"; text: string; sendError: string | null } | null;
+  draft: { id: number; status: "draft" | "approved"; text: string; sendError: string | null; byAi: boolean } | null;
   unit: { mgmtNo: string; skuCode: string; skuName: string; status: string; shippedAt: Date | null; warrantyMonths: number } | null;
   order: { orderNo: string; isFba: boolean; orderedAt: Date; deliveredAt: Date | null; status: string; skus: string[] } | null;
   history: number;
@@ -225,7 +225,13 @@ export async function getConversation(id: number): Promise<ConversationDetail | 
     draft: (() => {
       const r = msgs.find((m) => m.direction === "out" && (m.status === "draft" || m.status === "approved"));
       return r
-        ? { id: Number(r.id), status: r.status as "draft" | "approved", text: decryptPii(keys, body.get(Number(r.id))) ?? "", sendError: r.send_error }
+        ? {
+            id: Number(r.id),
+            status: r.status as "draft" | "approved",
+            text: decryptPii(keys, body.get(Number(r.id))) ?? "",
+            sendError: r.send_error,
+            byAi: r.author_kind === "ai_draft",
+          }
         : null;
     })(),
     unit: u ? { mgmtNo: u.mgmt_no, skuCode: u.code, skuName: u.name, status: u.status, shippedAt: u.shipped_at, warrantyMonths: u.warranty_months } : null,

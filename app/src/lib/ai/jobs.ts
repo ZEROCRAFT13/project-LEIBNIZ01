@@ -18,6 +18,7 @@ import { insertDraft } from "@/lib/purchase-drafts";
 import { applyWaitingMailEvents } from "@/lib/purchase-mail-events";
 import { todayJst } from "@/lib/format";
 import { loadFile } from "@/lib/storage";
+import { replyDraftJob } from "@/lib/pii/reply-draft-job";
 
 export type Prompt = { name: string; version: number; body: string };
 
@@ -39,6 +40,8 @@ export type JobKind = {
   build(c: PoolClient, job: { subjectType: string; subjectId: number }): Promise<BuiltJob | { error: string }>;
   /** 出力を確かめて、残す結果（個人情報なし）を返す。形がちがえば null */
   accept(c: PoolClient, job: { subjectType: string; subjectId: number }, output: unknown): Promise<Record<string, unknown> | null>;
+  /** 呼び出しの記録（core.ai_calls）ができたあとに、結果と記録をひもづける（なくてよい） */
+  linkCall?(c: PoolClient, job: { subjectType: string; subjectId: number }, result: Record<string, unknown>, callId: number): Promise<void>;
 };
 
 // ---------- 動作確認（ping）：決まったダミーの問い合わせを分類させる ----------
@@ -293,7 +296,7 @@ const readOrderMail: JobKind = {
   },
 };
 
-export const JOB_KINDS: Record<string, JobKind> = { ping, read_document: readDocument, read_order_mail: readOrderMail };
+export const JOB_KINDS: Record<string, JobKind> = { ping, read_document: readDocument, read_order_mail: readOrderMail, draft_reply: replyDraftJob };
 
 export function supportedKinds(): string[] {
   return Object.keys(JOB_KINDS);

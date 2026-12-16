@@ -1,7 +1,8 @@
 "use client";
 
-import { startTransition, useActionState, useState } from "react";
-import { discardReplyAction, saveReplyAction, sendReplyAction, type ReplyState } from "./actions";
+import { useRouter } from "next/navigation";
+import { startTransition, useActionState, useEffect, useState } from "react";
+import { discardReplyAction, requestDraftAction, saveReplyAction, sendReplyAction, type ReplyState } from "./actions";
 
 const btn = "inline-flex min-h-9 items-center rounded-md border px-3.5 text-sm font-medium disabled:opacity-60";
 
@@ -15,20 +16,35 @@ export function ReplyBox({
   toLabel,
   draft,
   canSend,
+  canAskAi,
+  aiJob,
 }: {
   id: number;
   from: string;
   toLabel: string;
-  draft: { status: "draft" | "approved"; text: string; sendError: string | null } | null;
+  draft: { status: "draft" | "approved"; text: string; sendError: string | null; byAi: boolean } | null;
   canSend: boolean;
+  canAskAi: boolean;
+  aiJob: { status: "queued" | "claimed" | "done" | "failed"; error: string | null; stale: boolean } | null;
 }) {
   const [text, setText] = useState(draft?.text ?? "");
   const [confirming, setConfirming] = useState(false);
   const [saved, saveAction, saving] = useActionState(saveReplyAction, null);
   const [sent, sendAction, sending] = useActionState(sendReplyAction, null);
   const [discarded, discardAction, discarding] = useActionState(discardReplyAction, null);
+  const [asked, askAction, asking] = useActionState(requestDraftAction, null);
   const resume = draft?.status === "approved";
-  const busy = saving || sending || discarding;
+  const busy = saving || sending || discarding || asking;
+  const aiWorking = !draft && (aiJob?.status === "queued" || aiJob?.status === "claimed");
+  const router = useRouter();
+  // ローカルLLMが下書きを作っているあいだは、5秒ごとに読み直す（できたら返信の欄に入る）。
+  // 自分で書き始めたら読み直さない（書いた文が消えないように。保存すれば AI の下書きは入らない）
+  const typing = text.trim() !== "";
+  useEffect(() => {
+    if (!aiWorking || typing) return;
+    const t = setInterval(() => router.refresh(), 5000);
+    return () => clearInterval(t);
+  }, [aiWorking, typing, router]);
   const run = (fn: (fd: FormData) => void, extra: Record<string, string> = {}) => {
     const fd = new FormData();
     fd.set("id", String(id));
@@ -36,10 +52,23 @@ export function ReplyBox({
     for (const [k, v] of Object.entries(extra)) fd.set(k, v);
     startTransition(() => fn(fd));
   };
-  const last: ReplyState = sent ?? saved ?? discarded;
+  const last: ReplyState = sent ?? saved ?? discarded ?? (asked && !asked.ok ? asked : null);
 
   return (
     <div className="flex flex-col gap-2">
+      {draft?.byAi && !resume && (
+        <p className="rounded-md bg-[#f3e9d6] px-3 py-2 text-sm text-[#5e4210]">
+          ローカルLLM が作った下書きです。事実（症状・日付・注文）と約束（返金・交換・修理）が正しいかを確かめ、直してから送ってください。
+        </p>
+      )}
+      {aiWorking && (
+        <p className="text-sm text-stone-700">
+          {aiJob?.stale
+            ? "ローカルLLM が仕事を取りに来ていません。サーバーが止まっているかもしれません（設定 → ローカルLLM で様子を見られます）。返信は自分で書けます。"
+            : "ローカルLLM が下書きを作っています（数十秒）。できたら、ここに入ります。"}
+        </p>
+      )}
+      {!draft && aiJob?.status === "failed" && aiJob.error && <p className="text-sm text-stone-600">AI の下書き：{aiJob.error}</p>}
       <label className="flex flex-col gap-1.5 text-sm">
         <span className="font-bold">返信</span>
         <textarea
@@ -98,6 +127,11 @@ export function ReplyBox({
               やめる
             </button>
           </span>
+        )}
+        {!draft && canAskAi && !aiWorking && (
+          <button type="button" disabled={busy} onClick={() => run(askAction)} className={`${btn} border-[#cfcfc8] bg-white text-stone-900`}>
+            {asking ? "頼んでいます…" : "AI に下書きを頼む"}
+          </button>
         )}
         {draft && !resume && (
           <button

@@ -5,6 +5,7 @@ import { requireInbox } from "@/lib/auth/session";
 import { setConversationStatus } from "@/lib/pii/inbox";
 import { inboxSetup } from "@/lib/pii/inbox-import";
 import { discardReplyDraft, saveReplyDraft, sendReply } from "@/lib/pii/reply";
+import { enqueueReplyDraft } from "@/lib/ai/gateway";
 import type { ConversationStatus } from "@/lib/pii/inbox-calc";
 
 // 受信箱の操作。代表・サポート担当だけ。お客様に送るのは「承認して送る」を押したときだけ（ルール4）
@@ -53,6 +54,14 @@ export async function sendReplyAction(_prev: ReplyState, formData: FormData): Pr
   }
   const setup = inboxSetup();
   const r = await sendReply(actor, id, setup.ok ? { config: setup.config, inboxAddresses: setup.addresses } : { config: null, inboxAddresses: null });
+  refresh();
+  return r;
+}
+
+/** ローカルLLMに返信の下書きを頼む（下書きは返信の欄に入るだけ。送らない） */
+export async function requestDraftAction(_prev: ReplyState, formData: FormData): Promise<ReplyState> {
+  const viewer = await requireInbox("/inbox");
+  const r = await enqueueReplyDraft({ kind: "user", userId: viewer.user.id }, convId(formData));
   refresh();
   return r;
 }
