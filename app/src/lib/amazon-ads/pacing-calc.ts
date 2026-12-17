@@ -93,6 +93,15 @@ export function parseBudgetUsage(body: unknown): { campaignId: string; usagePct:
   return out;
 }
 
+/**
+ * 今日の使った額（目安）＝ 1日の予算 × 使い具合（%）。円の整数（四捨五入）。
+ * 予算は読んだときの Amazon の予算（なければ写しの予算）。どちらもなければ null
+ */
+export function spendFromUsage(usagePct: number | null, budget: number | null): number | null {
+  if (usagePct === null || !Number.isFinite(usagePct) || usagePct < 0 || budget === null || !Number.isFinite(budget) || budget < 0) return null;
+  return Math.round((budget * usagePct) / 100);
+}
+
 /** ルールの入力を確かめる（画面から） */
 export function parsePacingForm(f: { peakStart: unknown; peakEnd: unknown; minPct: unknown; maxPct: unknown; campaignIds: unknown[] }):
   | { ok: true; value: { peakStart: number; peakEnd: number; minPct: number; maxPct: number; campaignIds: string[] } }

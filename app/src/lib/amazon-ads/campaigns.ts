@@ -5,6 +5,7 @@ import { AdsError, archiveCampaign, updateCampaign, type Fetch } from "@/lib/ama
 import { getAdsAccess } from "@/lib/amazon-ads/connection";
 import { campaignArchiveBody, campaignName, campaignUpdateBody, updateResult } from "@/lib/amazon-ads/proposal-calc";
 import { activeRule } from "@/lib/amazon-ads/pacing";
+import { spendFromUsage } from "@/lib/amazon-ads/pacing-calc";
 import { query, withActor, type Actor } from "@/lib/db";
 import { addDays } from "@/lib/fba-restock-calc";
 import { todayJst } from "@/lib/format";
@@ -27,25 +28,51 @@ export type CampaignRow = {
   sales7: number;
   /** 時間帯の自動運用の対象か */
   paced: boolean;
+  /** 今日（日本時間）の予算の使い具合（%）と使った額の目安（円）。今日まだ読んでいなければ null */
+  todayUsagePct: number | null;
+  todaySpend: number | null;
+  usageAt: Date | null;
 };
 
 export async function listCampaigns(now: Date = new Date()): Promise<CampaignRow[]> {
   const since = addDays(todayJst(now), -7);
   const [rows, rule] = await Promise.all([
-    query<{ campaignId: string; adProduct: AdProduct; name: string; state: string | null; dailyBudget: number | null; targeting: string | null; cost7: number; sales7: number }>(
+    query<{
+      campaignId: string;
+      adProduct: AdProduct;
+      name: string;
+      state: string | null;
+      dailyBudget: number | null;
+      targeting: string | null;
+      cost7: number;
+      sales7: number;
+      usagePct: number | null;
+      usageBudget: number | null;
+      usageAt: Date | null;
+    }>(
       `SELECT c.campaign_id AS "campaignId", c.ad_product AS "adProduct", c.name, upper(coalesce(c.state, '')) AS state, c.daily_budget::int AS "dailyBudget", c.targeting,
-              coalesce(sum(d.cost), 0)::int AS cost7, coalesce(sum(d.sales), 0)::int AS sales7
+              (SELECT coalesce(sum(d.cost), 0)::int FROM core.ad_campaign_daily d WHERE d.campaign_id = c.campaign_id AND d.metric_date >= $1::date) AS cost7,
+              (SELECT coalesce(sum(d.sales), 0)::int FROM core.ad_campaign_daily d WHERE d.campaign_id = c.campaign_id AND d.metric_date >= $1::date) AS sales7,
+              u.usage_pct::float AS "usagePct", u.budget AS "usageBudget", u.captured_at AS "usageAt"
          FROM core.ad_campaigns c
-         LEFT JOIN core.ad_campaign_daily d ON d.campaign_id = c.campaign_id AND d.metric_date >= $1::date
+         LEFT JOIN LATERAL (SELECT usage_pct, budget, captured_at FROM core.ad_budget_usage b
+                             WHERE b.campaign_id = c.campaign_id AND b.captured_at >= ($2::date::timestamp AT TIME ZONE 'Asia/Tokyo')
+                             ORDER BY captured_at DESC LIMIT 1) u ON true
         WHERE upper(coalesce(c.state, '')) <> 'ARCHIVED'
-        GROUP BY c.campaign_id
         ORDER BY upper(coalesce(c.state, '')) = 'ENABLED' DESC, c.ad_product, c.name`,
-      [since],
+      [since, todayJst(now)],
     ),
     activeRule(),
   ]);
   const paced = new Set(rule?.campaignIds ?? []);
-  return rows.map((r) => ({ ...r, state: r.state ?? "", paced: paced.has(r.campaignId) }));
+  return rows.map(({ usagePct, usageBudget, usageAt, ...r }) => ({
+    ...r,
+    state: r.state ?? "",
+    paced: paced.has(r.campaignId),
+    todayUsagePct: usagePct,
+    todaySpend: spendFromUsage(usagePct, usageBudget ?? r.dailyBudget),
+    usageAt,
+  }));
 }
 
 export type CampaignChange = { kind: "rename"; name: unknown } | { kind: "budget"; value: unknown } | { kind: "pause" } | { kind: "resume" } | { kind: "archive" };
