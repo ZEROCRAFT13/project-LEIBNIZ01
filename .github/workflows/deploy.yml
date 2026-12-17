@@ -1,7 +1,9 @@
 # テストして、検証環境・本番環境に反映する
-#   main に入ったら … テスト → 検証環境（staging）に自動で反映
-#   本番（production）… Actions の画面で「Run workflow」→ target に production を選んで手で動かす。
-#                       GitHub の Environment「production」で承認者を決めておくと、承認してから動く
+#   main に入ったら … テスト → 検証環境（staging）に自動で反映。
+#                     リポジトリの変数 BRAND2_AUTO_DEPLOY = true なら、ブランド2の検証（brand2-staging）にも反映
+#   本番（production・brand2-production）… Actions の画面で「Run workflow」→ target を選んで手で動かす。
+#                       GitHub の Environment で承認者を決めておくと、承認してから動く
+#   行き先の名前が production で終わるものを本番として扱う（反映の前のバックアップ・SP-API・広告・Claude の鍵）
 # Google Cloud へは鍵を置かずに入る（Workload Identity。infra/setup.sh で設定）。値は Environment の Variables に入れる
 name: 反映
 
@@ -13,18 +15,34 @@ on:
       target:
         description: 反映する先
         type: choice
-        options: [staging, production]
+        options: [staging, production, brand2-staging, brand2-production]
         default: production
 
 permissions:
   contents: read
   id-token: write
 
-concurrency:
-  group: deploy-${{ github.event_name == 'workflow_dispatch' && inputs.target || 'staging' }}
-  cancel-in-progress: false
-
 jobs:
+  targets:
+    name: 反映する先を決める
+    runs-on: ubuntu-24.04
+    outputs:
+      list: ${{ steps.pick.outputs.list }}
+    steps:
+      - id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+          PICKED: ${{ inputs.target }}
+          BRAND2_AUTO: ${{ vars.BRAND2_AUTO_DEPLOY }}
+        run: |
+          if [ "$EVENT" = workflow_dispatch ]; then
+            echo "list=[\"$PICKED\"]" >> "$GITHUB_OUTPUT"
+          elif [ "$BRAND2_AUTO" = true ]; then
+            echo 'list=["staging","brand2-staging"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'list=["staging"]' >> "$GITHUB_OUTPUT"
+          fi
+
   test:
     name: テスト
     runs-on: ubuntu-24.04
@@ -58,13 +76,22 @@ jobs:
       - run: npm run build
 
   deploy:
-    name: 反映（${{ github.event_name == 'workflow_dispatch' && inputs.target || 'staging' }}）
-    needs: test
+    name: 反映（${{ matrix.target }}）
+    needs: [test, targets]
     runs-on: ubuntu-24.04
-    environment: ${{ github.event_name == 'workflow_dispatch' && inputs.target || 'staging' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.targets.outputs.list) }}
+    environment: ${{ matrix.target }}
+    concurrency:
+      group: deploy-${{ matrix.target }}
+      cancel-in-progress: false
     env:
       REGION: asia-northeast1
-      TARGET: ${{ github.event_name == 'workflow_dispatch' && inputs.target || 'staging' }}
+      TARGET: ${{ matrix.target }}
+      # 本番として扱うか（production・brand2-production）
+      IS_PROD: ${{ endsWith(matrix.target, 'production') }}
       IMAGE: asia-northeast1-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/zerobit/app:${{ github.sha }}
       BACKUP_IMAGE: asia-northeast1-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/zerobit/backup:${{ github.sha }}
       # バックアップは infra/setup.sh で大阪の置き場所を作り、Variables に ZB_BACKUP_BUCKET・GCP_BACKUP_SA を入れてから動く
@@ -80,6 +107,23 @@ jobs:
       # 個人情報の窓口（受信箱）。infra/setup.sh で鍵とパスワードを作ってから、変数 PII_ENABLED を true にする
       PII_ON: ${{ vars.PII_ENABLED == 'true' }}
     steps:
+      - name: この Environment の Variables を確かめる（環境の取り違えを防ぐ）
+        env:
+          PROJECT: ${{ vars.GCP_PROJECT_ID }}
+          DOMAIN: ${{ vars.ZB_DOMAIN }}
+          BRAND: ${{ vars.ZB_BRAND_NAME }}
+        run: |
+          if [ -z "$PROJECT" ] || [ -z "$DOMAIN" ]; then
+            echo "::error::Environment「$TARGET」の Variables（GCP_PROJECT_ID・ZB_DOMAIN など）がまだ入っていません。docs/deploy.md を見てください"
+            exit 1
+          fi
+          case "$TARGET" in
+            brand2-*)
+              if [ -z "$BRAND" ]; then echo "::error::ブランド2の環境には ZB_BRAND_NAME が要ります（ZERO-BIT の表示のまま反映しない）"; exit 1; fi ;;
+            *)
+              if [ -n "$BRAND" ]; then echo "::error::ZERO-BIT の環境に ZB_BRAND_NAME が入っています。Environment を取り違えていないか確かめてください"; exit 1; fi ;;
+          esac
+          echo "反映する先：$TARGET（プロジェクト $PROJECT・https://$DOMAIN・本番として扱う：$IS_PROD）"
       - uses: actions/checkout@v4
       - uses: google-github-actions/auth@v2
         with:
@@ -102,7 +146,7 @@ jobs:
           fi
 
       - name: 本番は、反映の前にデータベースのバックアップを取る
-        if: env.TARGET == 'production'
+        if: env.IS_PROD == 'true'
         run: gcloud sql backups create --instance=zerobit-db --description="反映の前 ${GITHUB_SHA::7}" --project="${{ vars.GCP_PROJECT_ID }}"
 
       - name: マイグレーション（まだ流していないものだけ）
@@ -119,7 +163,7 @@ jobs:
       - name: 画面を反映する
         run: |
           SECRETS="DATABASE_URL=database-url:latest,GOOGLE_CLIENT_ID=google-client-id:latest,GOOGLE_CLIENT_SECRET=google-client-secret:latest,ZB_JOB_SECRET=zb-job-secret:latest"
-          if [ "$TARGET" = production ]; then
+          if [ "$IS_PROD" = true ]; then
             SECRETS="$SECRETS,SP_API_CLIENT_ID=sp-api-client-id:latest,SP_API_CLIENT_SECRET=sp-api-client-secret:latest,SP_API_REFRESH_TOKEN=sp-api-refresh-token:latest"
           fi
           if [ "$FREEE_ON" = true ]; then
@@ -131,10 +175,10 @@ jobs:
           if [ "$PII_ON" = true ]; then
             SECRETS="$SECRETS,DATABASE_URL_PII=database-url-pii:latest,PII_ENC_KEY=pii-enc-key:latest,PII_HASH_KEY=pii-hash-key:latest"
           fi
-          if [ "$TARGET" = production ] && [ "$CLAUDE_ON" = true ]; then
+          if [ "$IS_PROD" = true ] && [ "$CLAUDE_ON" = true ]; then
             SECRETS="$SECRETS,ANTHROPIC_API_KEY=anthropic-api-key:latest"
           fi
-          if [ "$TARGET" = production ] && [ "$ADS_ON" = true ]; then
+          if [ "$IS_PROD" = true ] && [ "$ADS_ON" = true ]; then
             SECRETS="$SECRETS,ADS_CLIENT_ID=ads-client-id:latest,ADS_CLIENT_SECRET=ads-client-secret:latest,ADS_TOKEN_KEY=ads-token-key:latest"
           fi
           # 問い合わせ用のアドレスはコンマで区切られていても空白にする（--set-env-vars はコンマで区切るので）
