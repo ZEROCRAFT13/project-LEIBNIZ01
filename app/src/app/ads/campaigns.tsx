@@ -1,7 +1,7 @@
 "use client";
 
 import { startTransition, useActionState, useState } from "react";
-import { campaignAction } from "./actions";
+import { campaignAction, readUsageAction } from "./actions";
 
 // キャンペーンを直す（名前・1日の予算・停止・再開・削除）。押したときに広告 API で変わる
 
@@ -23,7 +23,7 @@ export function CampaignEditor({ c }: { c: { campaignId: string; name: string; s
   return (
     <details className="text-sm">
       <summary className="cursor-pointer text-blue-800">変える</summary>
-      <div className="mt-2 flex w-[26rem] max-w-full flex-col gap-2 rounded-md border border-stone-300 bg-stone-50 px-3 py-2">
+      <div className="mt-2 flex w-[24rem] max-w-full flex-col gap-2 rounded-md border border-stone-300 bg-stone-50 px-3 py-2">
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -77,5 +77,27 @@ export function CampaignEditor({ c }: { c: { campaignId: string; name: string; s
         )}
       </div>
     </details>
+  );
+}
+
+/** 今の予算の使い具合を読む（読むだけ） */
+export function ReadUsageButton() {
+  const [s, act, pending] = useActionState(readUsageAction, null);
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <button
+        type="button"
+        disabled={pending}
+        onClick={() => startTransition(() => act())}
+        className={`${btn} border-stone-400 bg-white`}
+      >
+        {pending ? "読んでいます…" : "今の使い具合を読む"}
+      </button>
+      {s && (
+        <span role={s.ok ? "status" : "alert"} className={`text-xs ${s.ok ? "text-green-900" : "text-[#8a1c12]"}`}>
+          {s.message}
+        </span>
+      )}
+    </div>
   );
 }

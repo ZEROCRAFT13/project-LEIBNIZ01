@@ -1,6 +1,6 @@
 // 広告の自動運用の決め方（DB・通信なし。数字は作ったダミー）
 import { describe, expect, it } from "vitest";
-import { basePct, expectedUsagePct, jstHourMinute, pacedBid, pacingDecision, parseBudgetUsage, parsePacingForm, periodOf } from "./pacing-calc";
+import { spendFromUsage, basePct, expectedUsagePct, jstHourMinute, pacedBid, pacingDecision, parseBudgetUsage, parsePacingForm, periodOf } from "./pacing-calc";
 
 const rule = { peakStart: 17, peakEnd: 23, minPct: 50, maxPct: 150, maxBid: null };
 
@@ -65,3 +65,16 @@ describe("読む・確かめる", () => {
     expect(parsePacingForm({ peakStart: "17", peakEnd: "23", minPct: "50", maxPct: "150", campaignIds: [] })).toMatchObject({ ok: false });
   });
 });
+
+describe("今日の使った額（目安）", () => {
+  it("1日の予算 × 使い具合（%）。円の整数に四捨五入。足りなければ null", () => {
+    expect(spendFromUsage(42.5, 1500)).toBe(638); // 637.5 → 638
+    expect(spendFromUsage(0, 1000)).toBe(0);
+    expect(spendFromUsage(103.2, 1000)).toBe(1032); // 予算を少し超えることもある
+    expect(spendFromUsage(null, 1000)).toBeNull();
+    expect(spendFromUsage(50, null)).toBeNull();
+    expect(spendFromUsage(-1, 1000)).toBeNull();
+    expect(spendFromUsage(Number.NaN, 1000)).toBeNull();
+  });
+});
+

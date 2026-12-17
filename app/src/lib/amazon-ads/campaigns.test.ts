@@ -23,12 +23,19 @@ const fake = (async (input: string | URL, init?: RequestInit) => {
     return json({ success: [{ index: 0 }], error: [] }, 207);
   }
   if (url.pathname === "/sd/campaigns" && init?.method === "PUT") return json([{ code: "SUCCESS" }]);
+  if (url.pathname.endsWith("/campaigns/budget/usage")) {
+    const ids = (JSON.parse(String(init?.body)).campaignIds as string[]) ?? [];
+    if (url.pathname.startsWith("/sb/")) return json({ message: "テストの失敗" }, 500);
+    return json({ success: ids.map((campaignId, index) => ({ campaignId, index, budget: campaignId === USAGE_SP ? 2000 : 1000, budgetUsagePercent: 25.5 })), error: [] }, 207);
+  }
   return json({}, 404);
 }) as unknown as typeof fetch;
 
 let owner = 0;
 const SP = "9100001";
 const SD = "9100002";
+const USAGE_SP = "9100003";
+const USAGE_SB = "9100004";
 const row = async (id: string) => (await query<{ name: string; state: string; daily_budget: number }>(`SELECT name, state, daily_budget::int AS daily_budget FROM core.ad_campaigns WHERE campaign_id = $1`, [id]))[0];
 
 beforeAll(async () => {
@@ -109,4 +116,28 @@ describe("キャンペーンを画面で直す", () => {
     expect(await changeCampaign(owner, SP, { kind: "rename", name: "x" }, config, fake)).toMatchObject({ ok: false, message: "削除したキャンペーンは変えられません。" });
     expect(await changeCampaign(owner, "9199999", { kind: "pause" }, config, fake)).toMatchObject({ ok: false, message: "そのキャンペーンはありません。" });
   });
+
+  it("今日の使った額：今日（日本時間）に読んだ使い具合 × 予算。昨日の分は使わない。「今の使い具合を読む」は SP・SB・SD を読み、読めない種類は伝える", async () => {
+    const { readBudgetUsageNow } = await import("@/lib/amazon-ads/pacing");
+    await getPool().query(
+      `INSERT INTO core.ad_campaigns (campaign_id, ad_product, name, state, daily_budget, targeting) VALUES
+         ($1, 'sp', 'テスト 使い具合 SP', 'ENABLED', 2000, 'manual'), ($2, 'sb', 'テスト 使い具合 SB', 'ENABLED', 900, NULL)
+       ON CONFLICT (campaign_id) DO NOTHING`,
+      [USAGE_SP, USAGE_SB],
+    );
+    const now = new Date("2026-12-17T05:30:00Z"); // 日本時間 14:30
+    // 昨日（日本時間）の値は今日の額にしない
+    await getPool().query(`INSERT INTO core.ad_budget_usage (campaign_id, captured_at, usage_pct, budget) VALUES ($1, '2026-12-16T14:30:00Z', 90, 2000)`, [USAGE_SP]);
+    let c = (await listCampaigns(now)).find((x) => x.campaignId === USAGE_SP)!;
+    expect(c).toMatchObject({ todayUsagePct: null, todaySpend: null });
+    calls.length = 0;
+    const r = await readBudgetUsageNow(owner, config, fake, now);
+    expect(r).toMatchObject({ ok: true, message: expect.stringContaining("SB は読めませんでした") });
+    expect(calls.map((x) => x.path)).toEqual(expect.arrayContaining(["/sp/campaigns/budget/usage", "/sb/campaigns/budget/usage", "/sd/campaigns/budget/usage"]));
+    c = (await listCampaigns(now)).find((x) => x.campaignId === USAGE_SP)!;
+    expect(c).toMatchObject({ todayUsagePct: 25.5, todaySpend: 510 }); // 2,000円 × 25.5%
+    expect((await listCampaigns(now)).find((x) => x.campaignId === USAGE_SB)!.todaySpend).toBeNull();
+    expect(await readBudgetUsageNow(owner, null, fake, now)).toMatchObject({ ok: false });
+  });
 });
+

@@ -1,7 +1,7 @@
 import "server-only";
 import { adsConfigFromEnv, type AdsConfig } from "@/lib/amazon-ads/calc";
 import { budgetCapStatus } from "@/lib/amazon-ads/cap";
-import { AdsError, spBudgetUsage, updateTargets, type Fetch } from "@/lib/amazon-ads/client";
+import { AdsError, budgetUsage, updateTargets, type Fetch } from "@/lib/amazon-ads/client";
 import { getAdsAccess } from "@/lib/amazon-ads/connection";
 import { jstHourMinute, pacedBid, pacingDecision, parseBudgetUsage, type PacingRule } from "@/lib/amazon-ads/pacing-calc";
 import { maxCpc } from "@/lib/amazon-ads/plan-calc";
@@ -11,7 +11,7 @@ import { query, withActor, type Actor } from "@/lib/db";
 import { todayJst } from "@/lib/format";
 
 // 広告の自動運用（仕様書 F14、CLAUDE.md ルール4の例外）。毎時（Cloud Scheduler）動く：
-//   1. SP の配信中のキャンペーンの、今日の予算の使い具合を読んで残す（読むだけ。時間ごとの広告費の使われ方のデータ）
+//   1. 配信中のキャンペーン（SP・SB・SD）の、今日の予算の使い具合を読んで残す（読むだけ。時間ごとの広告費の使われ方・今日の使った額の目安）
 //   2. 代表が承認した運用ルールがあれば、対象のキャンペーンの入札を、時間帯と使い具合から決めた割合に変える
 //      ・入札は基本の入札（ルールを始めたときの入札）の min_pct〜max_pct。1クリックの上限も超えない。止めない
 //      ・予算の額は変えない（1日の上限は超えない）。1日の上限が決まっていなければ動かさない
@@ -21,6 +21,69 @@ const SYSTEM: Actor = { kind: "system" };
 const KIND = "amazon_ads_hourly";
 
 type ActiveRule = PacingRule & { id: number; campaignIds: string[] };
+
+type UsageCall = { accessToken: string; clientId: string; profileId: string };
+
+/** 配信中のキャンペーン（SP・SB・SD）の予算の使い具合を読み、残す。読めた件数と、SP の読めた値を返す */
+async function captureBudgetUsage(
+  call: UsageCall,
+  actor: Actor,
+  now: Date,
+  f: Fetch,
+): Promise<{ usage: Map<string, number>; read: number; spErrors: number; otherErrors: string[]; reauth: string | null }> {
+  const campaigns = await query<{ campaign_id: string; ad_product: "sp" | "sb" | "sd" }>(
+    `SELECT campaign_id, ad_product FROM core.ad_campaigns WHERE upper(state) = 'ENABLED' ORDER BY ad_product, campaign_id`,
+  );
+  const usage = new Map<string, number>();
+  const at = new Date(Math.floor(now.getTime() / 60_000) * 60_000);
+  const out = { usage, read: 0, spErrors: 0, otherErrors: [] as string[], reauth: null as string | null };
+  for (const product of ["sp", "sb", "sd"] as const) {
+    const list = campaigns.filter((c) => c.ad_product === product);
+    for (let i = 0; i < list.length; i += 100) {
+      const ids = list.slice(i, i + 100).map((c) => c.campaign_id);
+      try {
+        const rows = parseBudgetUsage(await budgetUsage(call, product, ids, f)).filter((r) => ids.includes(r.campaignId));
+        await withActor(actor, async (c) => {
+          for (const r of rows) {
+            await c.query(`INSERT INTO core.ad_budget_usage (campaign_id, captured_at, usage_pct, budget) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`, [
+              r.campaignId,
+              at,
+              r.usagePct,
+              r.budget,
+            ]);
+            if (product === "sp") usage.set(r.campaignId, r.usagePct);
+          }
+        });
+        out.read += rows.length;
+      } catch (e) {
+        if (e instanceof AdsError && e.needsReauth) return { ...out, reauth: e.message };
+        if (product === "sp") out.spErrors += 1;
+        else if (!out.otherErrors.includes(product.toUpperCase())) out.otherErrors.push(product.toUpperCase());
+      }
+    }
+  }
+  return out;
+}
+
+/** 今の予算の使い具合を読む（画面の「今の使い具合を読む」。読むだけで、広告は変えない） */
+export async function readBudgetUsageNow(
+  userId: number,
+  config: AdsConfig | null = adsConfigFromEnv(),
+  f: Fetch = fetch,
+  now: Date = new Date(),
+): Promise<{ ok: boolean; message: string }> {
+  if (!config) return { ok: false, message: "この環境では広告 API を使えません（本番だけ）。" };
+  const actor: Actor = { kind: "user", userId };
+  const access = await getAdsAccess(config, actor, f);
+  if (!access.ok) return { ok: false, message: access.error };
+  if (!access.profileId) return { ok: false, message: "広告のプロフィール（ストア）を選んでいません。設定 → Amazon 広告で選んでください。" };
+  const r = await captureBudgetUsage({ accessToken: access.accessToken, clientId: config.clientId, profileId: access.profileId }, actor, now, f);
+  if (r.reauth) return { ok: false, message: r.reauth };
+  const failed = [...(r.spErrors ? ["SP"] : []), ...r.otherErrors];
+  return failed.length
+    ? { ok: r.read > 0, message: `${r.read}件を読みました。${failed.join("・")} は読めませんでした（少し待ってからやり直してください）。` }
+    : { ok: true, message: `${r.read}件の使い具合を読みました。` };
+}
 
 export async function activeRule(): Promise<ActiveRule | null> {
   const [r] = await query<{ id: number; peak_start_hour: number; peak_end_hour: number; min_pct: number; max_pct: number; max_bid: number | null; ids: string[] }>(
@@ -52,29 +115,13 @@ export async function runAdsHourly(config: AdsConfig | null = adsConfigFromEnv()
   if (!access.profileId) return finish(true, null);
   const call = { accessToken: access.accessToken, clientId: config.clientId, profileId: access.profileId };
 
-  // 1. 予算の使い具合を読んで残す
-  const campaigns = await query<{ campaign_id: string }>(`SELECT campaign_id FROM core.ad_campaigns WHERE ad_product = 'sp' AND upper(state) = 'ENABLED' ORDER BY campaign_id`);
-  const usage = new Map<string, number>();
-  const at = new Date(Math.floor(now.getTime() / 60_000) * 60_000);
-  for (let i = 0; i < campaigns.length; i += 100) {
-    const ids = campaigns.slice(i, i + 100).map((c) => c.campaign_id);
-    try {
-      const rows = parseBudgetUsage(await spBudgetUsage(call, ids, f)).filter((r) => ids.includes(r.campaignId));
-      await withActor(SYSTEM, async (c) => {
-        for (const r of rows) {
-          await c.query(
-            `INSERT INTO core.ad_budget_usage (campaign_id, captured_at, usage_pct, budget) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
-            [r.campaignId, at, r.usagePct, r.budget],
-          );
-          usage.set(r.campaignId, r.usagePct);
-        }
-      });
-      summary.usageRead += rows.length;
-    } catch (e) {
-      summary.errors += 1;
-      if (e instanceof AdsError && e.needsReauth) return finish(false, e.message);
-    }
-  }
+  // 1. 予算の使い具合を読んで残す（SP は自動運用に使う。SB・SD は読めなくても毎時の処理は失敗にしない）
+  const cap1 = await captureBudgetUsage(call, SYSTEM, now, f);
+  if (cap1.reauth) return finish(false, cap1.reauth);
+  const usage = cap1.usage;
+  summary.usageRead += cap1.read;
+  summary.errors += cap1.spErrors;
+  if (cap1.otherErrors.length) summary.note = `予算の使い具合を読めなかった：${cap1.otherErrors.join("、")}`;
 
   // 2. 承認した運用ルールがあれば、入札を変える
   const rule = await activeRule();

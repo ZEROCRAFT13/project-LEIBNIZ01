@@ -63,7 +63,7 @@ const ALLOWED_PATHS = [
   /^\/sp\/targets\/products\/recommendations$/,
   /^\/sp\/targets\/categories\/recommendations$/,
   /^\/brands$/,
-  /^\/sp\/campaigns\/budget\/usage$/,
+  /^\/(sp|sb|sd)\/campaigns\/budget\/usage$/,
   /^\/assets\/search$/,
 ];
 
@@ -265,14 +265,13 @@ export async function searchAssets(call: Call, body: unknown, f: Fetch = fetch):
   );
 }
 
+/** キャンペーンの、今日の予算の使い具合（読むだけ。100件まで）。SP・SB・SD それぞれの窓口 */
+export async function budgetUsage(call: Call, product: "sp" | "sb" | "sd", campaignIds: string[], f: Fetch = fetch): Promise<unknown> {
+  const type = product === "sd" ? "application/json" : `application/vnd.${product}campaignbudgetusage.v1+json`;
+  return adsFetch(call, "POST", `/${product}/campaigns/budget/usage`, { campaignIds: campaignIds.slice(0, 100) }, { "Content-Type": type, Accept: type }, f);
+}
+
 /** SP のキャンペーンの、今日の予算の使い具合（読むだけ。100件まで） */
 export async function spBudgetUsage(call: Call, campaignIds: string[], f: Fetch = fetch): Promise<unknown> {
-  return adsFetch(
-    call,
-    "POST",
-    "/sp/campaigns/budget/usage",
-    { campaignIds: campaignIds.slice(0, 100) },
-    { "Content-Type": "application/vnd.spcampaignbudgetusage.v1+json", Accept: "application/vnd.spcampaignbudgetusage.v1+json" },
-    f,
-  );
+  return budgetUsage(call, "sp", campaignIds, f);
 }

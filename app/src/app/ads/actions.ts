@@ -10,7 +10,7 @@ import { parseDraftForm, parseListingIds, parseSbForm, parseSdForm } from "@/lib
 import { redirect } from "next/navigation";
 import { planWithClaude } from "@/lib/amazon-ads/plan";
 import { setBudgetCap } from "@/lib/amazon-ads/cap";
-import { startPacing, stopPacing } from "@/lib/amazon-ads/pacing";
+import { readBudgetUsageNow, startPacing, stopPacing } from "@/lib/amazon-ads/pacing";
 import { changeCampaign, type CampaignChange } from "@/lib/amazon-ads/campaigns";
 import { parsePacingForm } from "@/lib/amazon-ads/pacing-calc";
 
@@ -29,6 +29,14 @@ export async function approveAction(_prev: AdsActionState, formData: FormData): 
   const id = idOf(formData);
   if (!id) return { ok: false, message: "案が見つかりません。" };
   const r = await approveProposal(viewer.user.id, id);
+  refresh();
+  return r;
+}
+
+/** 今の予算の使い具合を読む（読むだけ。広告は変えない） */
+export async function readUsageAction(): Promise<AdsActionState> {
+  const viewer = await requireAds("/ads");
+  const r = await readBudgetUsageNow(viewer.user.id);
   refresh();
   return r;
 }
