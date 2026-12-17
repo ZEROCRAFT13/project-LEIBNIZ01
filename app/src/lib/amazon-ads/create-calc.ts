@@ -123,6 +123,8 @@ export function createCampaignBody(d: { name: string; targeting: SpTargeting; da
         name: d.name,
         state: "ENABLED",
         marketplaceScope: "SINGLE_MARKETPLACE",
+        // 配信する国（Amazon.co.jp）。Amazon は countries か marketplaceId のどちらかを求める
+        countries: ["JP"],
         startDateTime: now.toISOString().replace(/\.\d{3}Z$/, "Z"),
         autoCreationSettings: { autoCreateTargets: d.targeting === "auto" },
         budgets: [{ budgetType: "MONETARY", recurrenceTimePeriod: "DAILY", budgetValue: { monetaryBudgetValue: { monetaryBudget: { value: d.dailyBudget } } } }],
@@ -643,6 +645,8 @@ export function sbCampaignBody(d: { name: string; dailyBudget: number; brandEnti
         state: "ENABLED",
         costType: "CPC",
         marketplaceScope: "SINGLE_MARKETPLACE",
+        // 配信する国（Amazon.co.jp）。Amazon は countries か marketplaceId のどちらかを求める
+        countries: ["JP"],
         startDateTime: now.toISOString().replace(/\.\d{3}Z$/, "Z"),
         brandId: d.brandEntityId,
         budgets: [{ budgetType: "MONETARY", recurrenceTimePeriod: "DAILY", budgetValue: { monetaryBudgetValue: { monetaryBudget: { value: d.dailyBudget } } } }],

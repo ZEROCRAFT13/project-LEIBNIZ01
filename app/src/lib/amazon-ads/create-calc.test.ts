@@ -61,6 +61,7 @@ describe("Ads API v1 に送る中身と返事", () => {
           name: "テスト",
           state: "ENABLED",
           marketplaceScope: "SINGLE_MARKETPLACE",
+          countries: ["JP"],
           startDateTime: "2026-12-16T03:04:05Z",
           autoCreationSettings: { autoCreateTargets: true },
           budgets: [{ budgetType: "MONETARY", recurrenceTimePeriod: "DAILY", budgetValue: { monetaryBudgetValue: { monetaryBudget: { value: 1000 } } } }],
@@ -189,7 +190,7 @@ describe("SB（動画）の下書きと送る中身", () => {
     expect(sbCampaignBody({ name: "x", dailyBudget: 2000, brandEntityId: "ENTITY1TEST" }, new Date("2026-12-16T03:04:05.678Z"))).toEqual({
       campaigns: [
         {
-          adProduct: "SPONSORED_BRANDS", name: "x", state: "ENABLED", costType: "CPC", marketplaceScope: "SINGLE_MARKETPLACE",
+          adProduct: "SPONSORED_BRANDS", name: "x", state: "ENABLED", costType: "CPC", marketplaceScope: "SINGLE_MARKETPLACE", countries: ["JP"],
           startDateTime: "2026-12-16T03:04:05Z", brandId: "ENTITY1TEST",
           budgets: [{ budgetType: "MONETARY", recurrenceTimePeriod: "DAILY", budgetValue: { monetaryBudgetValue: { monetaryBudget: { value: 2000 } } } }],
         },
