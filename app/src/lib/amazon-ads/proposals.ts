@@ -368,27 +368,30 @@ export type ProposalRow = {
   decidedAt: Date | null;
   decidedBy: string | null;
   error: string | null;
+  /** rule＝プログラムの案、manual＝代表が画面で変えた */
+  origin: "rule" | "manual";
+  newName: string | null;
 };
 
 const SELECT_ROWS = `SELECT p.id, p.kind, p.ad_product AS "adProduct", p.campaign_id AS "campaignId", c.name AS "campaignName",
         p.current_value AS "currentValue", p.proposed_value AS "proposedValue", p.reason, p.status, p.created_at AS "createdAt",
         p.keyword, p.match_type AS "matchType", p.ai_note AS "aiNote", p.target_id AS "targetId", t.expression AS "targetText", t.match_type AS "targetMatch", g.name AS "adGroupName",
-        p.decided_at AS "decidedAt", u.display_name AS "decidedBy", p.error
+        p.decided_at AS "decidedAt", u.display_name AS "decidedBy", p.error, p.origin, p.new_name AS "newName"
    FROM core.ad_change_proposals p JOIN core.ad_campaigns c ON c.campaign_id = p.campaign_id
    LEFT JOIN core.ad_targets t ON t.target_id = p.target_id
    LEFT JOIN core.ad_groups g ON g.ad_group_id = p.ad_group_id
    LEFT JOIN core.users u ON u.id = p.decided_by`;
 
 export async function listOpenProposals(): Promise<ProposalRow[]> {
-  return query<ProposalRow>(`${SELECT_ROWS} WHERE p.status IN ('proposed', 'failed') ORDER BY p.status = 'failed' DESC, p.kind, p.id`);
+  return query<ProposalRow>(`${SELECT_ROWS} WHERE p.status IN ('proposed', 'failed') AND p.origin = 'rule' ORDER BY p.status = 'failed' DESC, p.kind, p.id`);
 }
 
 export async function listRecentDecisions(limit = 30): Promise<ProposalRow[]> {
-  return query<ProposalRow>(`${SELECT_ROWS} WHERE p.status IN ('applied', 'rejected', 'expired') ORDER BY coalesce(p.decided_at, p.created_at) DESC LIMIT $1`, [limit]);
+  return query<ProposalRow>(`${SELECT_ROWS} WHERE (p.status IN ('applied', 'rejected', 'expired') OR p.origin = 'manual') ORDER BY coalesce(p.decided_at, p.created_at) DESC LIMIT $1`, [limit]);
 }
 
 export async function countOpenProposals(): Promise<number> {
-  const [r] = await query<{ n: number }>(`SELECT count(*)::int AS n FROM core.ad_change_proposals WHERE status IN ('proposed', 'failed')`);
+  const [r] = await query<{ n: number }>(`SELECT count(*)::int AS n FROM core.ad_change_proposals WHERE status IN ('proposed', 'failed') AND origin = 'rule'`);
   return r?.n ?? 0;
 }
 
@@ -429,8 +432,9 @@ export async function approveProposal(
     target_state: string | null;
     target_bid: number | null;
     group_keywords: { e: string; neg: boolean; m: string | null }[] | null;
+    origin: string;
   }>(
-    `SELECT p.kind, p.ad_product, p.campaign_id, p.ad_group_id, p.target_id, p.keyword, p.current_value, p.proposed_value, p.status,
+    `SELECT p.origin, p.kind, p.ad_product, p.campaign_id, p.ad_group_id, p.target_id, p.keyword, p.current_value, p.proposed_value, p.status,
             upper(c.state) AS state, c.daily_budget::int AS daily_budget, t.state AS target_state, t.bid AS target_bid,
             (SELECT json_agg(json_build_object('e', k.expression, 'neg', k.negative, 'm', k.match_type)) FROM core.ad_targets k
               WHERE k.target_type = 'keyword' AND k.state <> 'ARCHIVED' AND (k.ad_group_id = p.ad_group_id OR (k.negative AND k.campaign_id = p.campaign_id AND k.level = 'campaign'))) AS group_keywords
@@ -439,7 +443,7 @@ export async function approveProposal(
       WHERE p.id = $1`,
     [id],
   );
-  if (!p || !["proposed", "failed"].includes(p.status)) return { ok: false, message: "この案はもう決まっています。画面を読み直してください。" };
+  if (!p || !["proposed", "failed"].includes(p.status) || p.origin !== "rule") return { ok: false, message: "この案はもう決まっています。画面を読み直してください。" };
   if (!config) return { ok: false, message: "この環境では広告 API を使えません（本番だけ）。" };
 
   const kw = p.keyword ? normKeyword(p.keyword) : "";

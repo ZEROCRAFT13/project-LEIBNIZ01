@@ -5,6 +5,8 @@ import { Loading, Tag } from "@/components/ui";
 import { AD_PRODUCT_LABEL } from "@/lib/amazon-ads/calc";
 import { proposalChangeText } from "@/lib/amazon-ads/proposal-calc";
 import { getTargetRatioPct, listOpenProposals, listRecentDecisions, type ProposalRow } from "@/lib/amazon-ads/proposals";
+import { listCampaigns, type CampaignRow } from "@/lib/amazon-ads/campaigns";
+import { CampaignEditor } from "./campaigns";
 import { topSearchTerms } from "@/lib/amazon-ads/summary";
 import { getAiOverall } from "@/lib/amazon-ads/ai-notes";
 import { CLAUDE_MODEL } from "@/lib/ai/claude-calc";
@@ -58,7 +60,7 @@ async function Ads() {
     listDrafts(),
     budgetCapStatus(),
   ]);
-  const pacing = await pacingView();
+  const [pacing, campaigns] = await Promise.all([pacingView(), listCampaigns()]);
   const nowHour = jstHourMinute(new Date()).hour;
   return (
     <>
@@ -86,6 +88,8 @@ async function Ads() {
         </div>
         <CapForm cap={cs.cap} />
       </section>
+
+      <CampaignsSection campaigns={campaigns} />
 
       <PacingSection v={pacing} capSet={cs.cap !== null} nowHour={nowHour} />
 
@@ -270,7 +274,7 @@ async function Ads() {
 
       <section aria-labelledby="recent-h" className="flex flex-col gap-3">
         <h2 id="recent-h" className="text-lg font-bold">
-          最近決まった案
+          最近決まった案・変えたこと
         </h2>
         {recent.length === 0 ? (
           <p className="text-sm text-stone-600">まだありません。</p>
@@ -296,6 +300,8 @@ async function Ads() {
                     <td className="px-4 py-2">
                       <Tag tone={STATUS[p.status].tone}>{STATUS[p.status].label}</Tag>
                       {p.decidedBy && <span className="ml-2 text-xs text-stone-600">{p.decidedBy}</span>}
+                      {p.origin === "manual" && <span className="ml-2 text-xs text-stone-600">（画面で直接）</span>}
+                      {p.status === "failed" && p.error && <span className="block text-xs text-[#8a1c12]">{p.error}</span>}
                     </td>
                   </tr>
                 ))}
@@ -362,6 +368,78 @@ async function Ads() {
   );
 }
 
+const STATE_TAG: Record<string, { label: string; tone: "blue" | "gray" | "red" | "amber" }> = {
+  ENABLED: { label: "配信中", tone: "blue" },
+  PAUSED: { label: "一時停止", tone: "gray" },
+};
+const TARGETING_LABEL: Record<string, string> = { auto: "オート", manual: "マニュアル" };
+
+/** キャンペーンの一覧（アーカイブしたものは出さない）。名前・1日の予算・停止・再開・削除を代表が直せる */
+function CampaignsSection({ campaigns }: { campaigns: CampaignRow[] }) {
+  const enabled = campaigns.filter((c) => c.state === "ENABLED").length;
+  return (
+    <section aria-labelledby="campaigns-h" className="flex flex-col gap-3 rounded-lg border border-stone-300 bg-white px-5 py-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="campaigns-h" className="text-lg font-bold">
+          キャンペーン
+        </h2>
+        <span className="text-sm text-stone-600">
+          配信中 {enabled}件・一時停止 {campaigns.length - enabled}件
+        </span>
+      </div>
+      <p className="text-xs leading-5 text-stone-600">
+        Amazon の広告の写し（毎日の読み込みで更新）。「変える」で名前・1日の予算・一時停止・再開・削除ができます。押すとすぐ Amazon に反映し、「最近決まった案」に残ります。予算を上げる・再開するときは、広告の1日の上限を超えません。
+      </p>
+      {campaigns.length === 0 ? (
+        <p className="text-sm text-stone-600">キャンペーンはまだありません。</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[52rem] text-sm">
+            <thead className="text-left text-stone-600">
+              <tr className="border-b border-stone-300">
+                <th className="py-1.5 pr-3 font-medium">状態</th>
+                <th className="py-1.5 pr-3 font-medium">キャンペーン</th>
+                <th className="py-1.5 pr-3 text-right font-medium whitespace-nowrap">1日の予算</th>
+                <th className="py-1.5 pr-3 text-right font-medium whitespace-nowrap">7日の広告費</th>
+                <th className="py-1.5 pr-3 text-right font-medium whitespace-nowrap">7日の売上</th>
+                <th className="py-1.5 pr-3 text-right font-medium whitespace-nowrap">ACOS</th>
+                <th className="py-1.5 font-medium">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {campaigns.map((c) => {
+                const tag = STATE_TAG[c.state] ?? { label: c.state || "不明", tone: "amber" as const };
+                return (
+                  <tr key={c.campaignId} className="border-b border-stone-100 align-top last:border-0">
+                    <td className="py-2 pr-3 whitespace-nowrap">
+                      <Tag tone={tag.tone}>{tag.label}</Tag>
+                    </td>
+                    <td className="py-2 pr-3">
+                      <span className="mr-1 font-mono text-xs text-stone-600">
+                        {AD_PRODUCT_LABEL[c.adProduct]}
+                        {c.adProduct === "sp" && c.targeting && TARGETING_LABEL[c.targeting] ? ` ${TARGETING_LABEL[c.targeting]}` : ""}
+                      </span>
+                      {c.name}
+                      {c.paced && <span className="ml-2 rounded bg-blue-100 px-1.5 text-xs text-blue-900">時間帯の自動運用</span>}
+                    </td>
+                    <td className="py-2 pr-3 text-right font-mono whitespace-nowrap">{yen(c.dailyBudget)}</td>
+                    <td className="py-2 pr-3 text-right font-mono whitespace-nowrap">{yen(c.cost7)}</td>
+                    <td className="py-2 pr-3 text-right font-mono whitespace-nowrap">{yen(c.sales7)}</td>
+                    <td className="py-2 pr-3 text-right font-mono whitespace-nowrap">{c.sales7 > 0 ? `${Math.round((c.cost7 / c.sales7) * 1000) / 10}%` : "—"}</td>
+                    <td className="py-2">
+                      <CampaignEditor c={c} />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
 /** 時間帯の自動運用（代表が承認したルールの範囲で、毎時入札を変える。CLAUDE.md ルール4の例外） */
 function PacingSection({ v, capSet, nowHour }: { v: PacingView; capSet: boolean; nowHour: number }) {
   const hours = Array.from({ length: 24 }, (_, h) => h);
@@ -371,7 +449,7 @@ function PacingSection({ v, capSet, nowHour }: { v: PacingView; capSet: boolean;
         <h2 id="pacing-h" className="text-lg font-bold">
           時間帯の自動運用
         </h2>
-        {v.rule ? <Tag tone="blue">動いています</Tag> : <Tag tone="gray">止まっています</Tag>}
+        {v.rule ? <Tag tone="blue">自動運用中（{v.rule.campaignIds.length}件）</Tag> : <Tag tone="gray">自動運用：まだ始めていません</Tag>}
       </div>
       {v.rule ? (
         <>

@@ -70,6 +70,7 @@ const ALLOWED_PATHS = [
 /** 広告を変える呼び先（承認した変更案の反映だけが使う） */
 const WRITE_PATHS: { method: "POST" | "PUT"; path: RegExp }[] = [
   { method: "POST", path: /^\/adsApi\/v1\/update\/campaigns$/ },
+  { method: "POST", path: /^\/adsApi\/v1\/delete\/campaigns$/ },
   { method: "PUT", path: /^\/sd\/campaigns$/ },
   { method: "POST", path: /^\/adsApi\/v1\/(update|create)\/targets$/ },
   { method: "POST", path: /^\/adsApi\/v1\/create\/(campaigns|adGroups|ads)$/ },
@@ -189,6 +190,12 @@ export async function listSd(call: Call, resource: "campaigns" | "adGroups" | "p
 export async function updateCampaign(call: Call, product: "sp" | "sb" | "sd", body: unknown, f: Fetch = fetch): Promise<unknown> {
   if (product === "sd") return adsFetch(call, "PUT", "/sd/campaigns", body, { "Content-Type": "application/json", Accept: "application/json" }, f, { write: true });
   return adsFetch(call, "POST", "/adsApi/v1/update/campaigns", body, {}, f, { v1: true, write: true });
+}
+
+/** キャンペーンを削除する（Amazon ではアーカイブ。代表が画面で決めたときだけ呼ぶ）。SP・SB は v1 の delete、SD は従来の PUT */
+export async function archiveCampaign(call: Call, product: "sp" | "sb" | "sd", body: unknown, f: Fetch = fetch): Promise<unknown> {
+  if (product === "sd") return adsFetch(call, "PUT", "/sd/campaigns", body, { "Content-Type": "application/json", Accept: "application/json" }, f, { write: true });
+  return adsFetch(call, "POST", "/adsApi/v1/delete/campaigns", body, {}, f, { v1: true, write: true });
 }
 
 /** ターゲットの入札を変える（承認した変更案の反映だけが呼ぶ）。SP・SB は v1 の update、SD は従来の PUT */

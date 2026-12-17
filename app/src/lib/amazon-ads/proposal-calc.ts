@@ -98,7 +98,7 @@ export function stockProposal(i: StockInput): { kind: "pause" | "resume"; reason
   return null;
 }
 
-export type ProposalKind = "budget" | "pause" | "resume" | "bid" | "keyword_add" | "keyword_negative";
+export type ProposalKind = "budget" | "pause" | "resume" | "bid" | "keyword_add" | "keyword_negative" | "rename" | "archive";
 export const PROPOSAL_KIND_LABEL: Record<ProposalKind, string> = {
   budget: "1日の予算",
   pause: "停止",
@@ -106,21 +106,40 @@ export const PROPOSAL_KIND_LABEL: Record<ProposalKind, string> = {
   bid: "入札",
   keyword_add: "キーワードの追加",
   keyword_negative: "キーワードの除外",
+  rename: "名前",
+  archive: "削除",
 };
 
 /** 広告 API に送る中身（キャンペーンの予算・状態の変更）。SP・SB は Ads API v1、SD は従来の API */
-export function campaignUpdateBody(product: AdProduct, campaignId: string, change: { dailyBudget?: number; state?: "ENABLED" | "PAUSED" }): unknown {
+export function campaignUpdateBody(product: AdProduct, campaignId: string, change: { dailyBudget?: number; state?: "ENABLED" | "PAUSED"; name?: string }): unknown {
   if (product === "sd") {
     const row: Record<string, unknown> = { campaignId: Number(campaignId) };
     if (change.dailyBudget !== undefined) row.budget = change.dailyBudget;
     if (change.state) row.state = change.state.toLowerCase();
+    if (change.name !== undefined) row.name = change.name;
     return [row];
   }
   const row: Record<string, unknown> = { campaignId };
   if (change.dailyBudget !== undefined)
     row.budgets = [{ budgetType: "MONETARY", recurrenceTimePeriod: "DAILY", budgetValue: { monetaryBudgetValue: { monetaryBudget: { value: change.dailyBudget } } } }];
   if (change.state) row.state = change.state;
+  if (change.name !== undefined) row.name = change.name;
   return { campaigns: [row] };
+}
+
+/** キャンペーンの削除（Amazon ではアーカイブ。元に戻せない）。SP・SB は v1 の delete、SD は従来の PUT で state を archived に */
+export function campaignArchiveBody(product: AdProduct, campaignId: string): unknown {
+  if (product === "sd") return [{ campaignId: Number(campaignId), state: "archived" }];
+  return { campaignIds: [campaignId] };
+}
+
+export const CAMPAIGN_NAME_MAX = 128;
+/** キャンペーン名を確かめる（空白をそろえ、制御文字を落とす。1〜128文字） */
+export function campaignName(v: unknown): { ok: true; name: string } | { ok: false; message: string } {
+  const name = (typeof v === "string" ? v : "").normalize("NFKC").replace(/[\u0000-\u001f\u007f]/g, "").replace(/\s+/g, " ").trim();
+  if (!name) return { ok: false, message: "名前を入れてください。" };
+  if (name.length > CAMPAIGN_NAME_MAX) return { ok: false, message: `名前は${CAMPAIGN_NAME_MAX}文字までです。` };
+  return { ok: true, name };
 }
 
 /** 広告 API の返事が成功か（v1 は 207 の success/error、SD は [{code}]）。失敗なら理由 */
@@ -235,8 +254,11 @@ export function proposalChangeText(p: {
   targetText: string | null;
   targetMatch: string | null;
   adGroupName: string | null;
+  newName?: string | null;
 }): string {
   const y = (n: number | null) => (n === null ? "—" : yen(n));
+  if (p.kind === "rename") return `名前を「${p.newName ?? ""}」に変える`;
+  if (p.kind === "archive") return "キャンペーンを削除する（アーカイブ）";
   if (p.kind === "budget") return `1日の予算 ${y(p.currentValue)} → ${y(p.proposedValue)}`;
   if (p.kind === "pause") return "キャンペーンを止める";
   if (p.kind === "resume") return "キャンペーンを再開する";
