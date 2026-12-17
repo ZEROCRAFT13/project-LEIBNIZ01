@@ -22,7 +22,7 @@ const KIND = "amazon_ads_hourly";
 
 type ActiveRule = PacingRule & { id: number; campaignIds: string[] };
 
-async function activeRule(): Promise<ActiveRule | null> {
+export async function activeRule(): Promise<ActiveRule | null> {
   const [r] = await query<{ id: number; peak_start_hour: number; peak_end_hour: number; min_pct: number; max_pct: number; max_bid: number | null; ids: string[] }>(
     `SELECT r.id::int AS id, r.peak_start_hour, r.peak_end_hour, r.min_pct, r.max_pct, r.max_bid,
             coalesce(array_agg(pc.campaign_id) FILTER (WHERE pc.campaign_id IS NOT NULL), '{}') AS ids

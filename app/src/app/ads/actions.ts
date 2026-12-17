@@ -11,6 +11,7 @@ import { redirect } from "next/navigation";
 import { planWithClaude } from "@/lib/amazon-ads/plan";
 import { setBudgetCap } from "@/lib/amazon-ads/cap";
 import { startPacing, stopPacing } from "@/lib/amazon-ads/pacing";
+import { changeCampaign, type CampaignChange } from "@/lib/amazon-ads/campaigns";
 import { parsePacingForm } from "@/lib/amazon-ads/pacing-calc";
 
 // 広告の変更案の操作。代表だけ（ルール4：広告の変更は人の承認を通す）。
@@ -28,6 +29,26 @@ export async function approveAction(_prev: AdsActionState, formData: FormData): 
   const id = idOf(formData);
   if (!id) return { ok: false, message: "案が見つかりません。" };
   const r = await approveProposal(viewer.user.id, id);
+  refresh();
+  return r;
+}
+
+/** 代表が画面でキャンペーンを直す（名前・1日の予算・停止・再開・削除）。押したときだけ広告 API で変える */
+export async function campaignAction(_prev: AdsActionState, formData: FormData): Promise<AdsActionState> {
+  const viewer = await requireAds("/ads");
+  const campaignId = String(formData.get("campaignId") ?? "");
+  if (!/^[0-9]{1,30}$/.test(campaignId)) return { ok: false, message: "キャンペーンが見つかりません。" };
+  const k = formData.get("kind");
+  const change: CampaignChange | null =
+    k === "rename"
+      ? { kind: "rename", name: formData.get("name") }
+      : k === "budget"
+        ? { kind: "budget", value: formData.get("value") }
+        : k === "pause" || k === "resume" || k === "archive"
+          ? { kind: k }
+          : null;
+  if (!change) return { ok: false, message: "操作が正しくありません。" };
+  const r = await changeCampaign(viewer.user.id, campaignId, change);
   refresh();
   return r;
 }
