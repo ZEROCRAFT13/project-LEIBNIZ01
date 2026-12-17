@@ -346,14 +346,21 @@ ZERO-BIT から freee の明細を読み、仕訳を登録するための接続�
 
 > 使うモデルは `claude-sonnet-5-5`（版まで固定）。広告の補足は1日1回で、費用は1回数円ほどです。
 
-## 別の会社のブランドの環境の表示
+## 別の会社のブランドの環境（ブランド2）
 
-同じコードを、別の会社のブランドの環境（別の Google Cloud のプロジェクト）にも反映できます。その環境の GitHub の Environment の Variables に、次を足します（ZERO-BIT の環境では入れない）。
+同じコードを、別の会社のブランドの環境にも反映できます。データ・鍵・つなぎ先はすべて別で、共有するのはコード・事務所のローカルLLMサーバー・手順だけです。
 
-- `ZB_BRAND_NAME`：画面の左上・ブラウザのタブ・管理番号シールの印字に出す名前（30文字まで。例：ブランドの名前）
-- `ZB_BRAND_LOGO`：`none` にすると、商品画像の既定のロゴ（Zero-Craft）を使わない。ブランドのロゴは「出品台帳 → 素材と共通の文言」に上げて選ぶ
+1. **アカウント**：ブランド2の会社の Workspace の代表のアカウントで、Google Cloud の請求先・プロジェクト2つ（検証・本番）・ログインの OAuth（「内部」。リダイレクト URI はブランド2の URL）を作る。SP-API のアプリ・広告 API・freee のアプリ・Claude Console も、ブランド2の会社で用意する
+2. **`setup.sh`**：Cloud Shell でブランド2のアカウントになっていることを確かめてから（`gcloud config get-value account`）、`bash setup.sh stg ブランド2の検証のプロジェクトID stg.ブランド2のドメイン`、続けて `prod` で本番。バックアップの鍵は「ブランド2」と分かる名前で控える
+3. **GitHub の Environment**：`brand2-staging` と `brand2-production` を作る（`brand2-production` は Required reviewers と main だけ）。Variables は手順7と同じ名前で、ブランド2の値を入れる。さらに次を足す
+   - `ZB_BRAND_NAME`：画面の左上・ブラウザのタブ・管理番号シールの印字に出す名前（30文字まで）。**ブランド2の環境には必ず入れ、ZERO-BIT の環境には入れない**（反映の前に確かめ、取り違えていれば止まる）
+   - `ZB_BRAND_LOGO`：`none` にすると、商品画像の既定のロゴ（Zero-Craft）を使わない。ブランドのロゴは「出品台帳 → 素材と共通の文言」に上げて選ぶ
+4. **反映**：Actions →「反映」→「Run workflow」→ `brand2-staging`、確かめてから `brand2-production`。名前が `production` で終わる行き先は本番として扱う（反映の前のバックアップ・SP-API・広告・Claude の鍵）
+5. **自動の反映**：ブランド2の検証ができたら、**リポジトリの** Variables に `BRAND2_AUTO_DEPLOY` = `true` を足す。main に入ると、`staging` と `brand2-staging` の両方に自動で反映する（本番はどちらも手で）
+6. **最初の代表**：手順9のコマンドに `--project=ブランド2のプロジェクトID` を付けて、ブランド2の代表のアドレスで動かす
+7. **つなぎ先**：手順13〜22をブランド2の URL・アカウントで行う。Variables はすべて `brand2-*` の Environment に入れる。worker は事務所のサーバーに `/etc/zerobit-worker/brand2-production.env` を作り、`sudo systemctl enable --now zerobit-worker@brand2-production`（モデルは ZERO-BIT と同じものに固定する）
 
-画面の題はコンテナを作るときに決まるので、Variables を足したあとはもう一度反映します。環境の作り方（プロジェクト・アカウントの用意）は、別の章にまとめます。
+Variables を足したあとは、もう一度反映します（画面の題はコンテナを作るときに決まるため）。
 
 ## 困ったとき
 
