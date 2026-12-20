@@ -5,7 +5,7 @@ import { CheckFreeeButton, DisconnectFreeeButton } from "@/components/freee/free
 import { Card, Loading, Tag } from "@/components/ui";
 import { requireFinance } from "@/lib/auth/session";
 import { ymdHm } from "@/lib/format";
-import { freeeConfigFromEnv, freeeRedirectUri } from "@/lib/freee/client";
+import { freeeConfigFromEnv, freeeConfigProblem, freeeRedirectUri, shownCompanyId } from "@/lib/freee/client";
 import { getFreeeConnection } from "@/lib/freee/connection";
 import { brandName } from "@/lib/brand";
 
@@ -20,6 +20,9 @@ const ERRORS: Record<string, string> = {
   wrong_company:
     "この環境でつないでよい事業所ではありません（検証はテスト用の事業所、本番は本番の事業所）。freee の画面で正しい事業所を選んでください。つながずに戻りました。",
 };
+
+const BAD_COMPANY_ID =
+  "GitHub の Variables の FREEE_COMPANY_ID の書き方が正しくないため、つなげません。半角の数字だけで書いてください（ハイフン・空白・文字は入れない）。分からなければ空にして反映し、一度つなごうとすると、選んだ事業所の ID が出ます。";
 
 export default function FreeePage({ searchParams }: PageProps<"/settings/freee">) {
   return (
@@ -38,8 +41,15 @@ export default function FreeePage({ searchParams }: PageProps<"/settings/freee">
 async function Connection({ searchParams }: { searchParams: PageProps<"/settings/freee">["searchParams"] }) {
   const [, q] = await Promise.all([requireFinance("/settings/freee"), searchParams]);
   const config = freeeConfigFromEnv();
+  const problem = freeeConfigProblem();
   const conn = await getFreeeConnection();
-  const error = typeof q.error === "string" ? ERRORS[q.error] : undefined;
+  const error =
+    q.error === "not_configured" && problem === "bad_company_id"
+      ? BAD_COMPANY_ID
+      : typeof q.error === "string"
+        ? ERRORS[q.error]
+        : undefined;
+  const chosen = q.error === "wrong_company" ? shownCompanyId(q.chosen) : null;
 
   return (
     <Card title="接続の状態" aside={conn ? `最終更新：${conn.lastRefreshedAt ? ymdHm(conn.lastRefreshedAt) : "—"}` : undefined}>
@@ -52,6 +62,12 @@ async function Connection({ searchParams }: { searchParams: PageProps<"/settings
         {error && (
           <p role="alert" className="rounded-md bg-red-100 px-3 py-2 text-sm text-red-900">
             {error}
+            {chosen && (
+              <>
+                <br />
+                freee で選ばれた事業所：ID {chosen}。これが正しい事業所なら、GitHub の Variables の FREEE_COMPANY_ID をこの番号にして、反映し直してください。
+              </>
+            )}
           </p>
         )}
 
@@ -98,6 +114,8 @@ async function Connection({ searchParams }: { searchParams: PageProps<"/settings
           >
             {conn ? (conn.status === "active" ? "別の事業所につなぎ直す" : "freee につなぎ直す") : "freee に接続"}
           </a>
+        ) : problem === "bad_company_id" ? (
+          <p className="text-sm text-stone-600">{BAD_COMPANY_ID}</p>
         ) : (
           <p className="text-sm text-stone-600">
             この環境には freee の鍵がないため、つなげません。手順は「freee API 連携の手順書」を見てください。
