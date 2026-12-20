@@ -9,7 +9,9 @@ import {
   exchangeFreeeCode,
   freeeAuthorizeUrl,
   freeeConfigFromEnv,
+  freeeConfigProblem,
   FreeeError,
+  shownCompanyId,
   refreshFreeeToken,
 } from "@/lib/freee/client";
 
@@ -44,6 +46,23 @@ describe("設定", () => {
     expect(open.allowedCompanyId).toBeNull();
     expect(companyAllowed(open, 1111)).toBe(true);
     expect(freeeConfigFromEnv({ ...env, FREEE_COMPANY_ID: "ZERO-BIT" })).toBeNull();
+  });
+
+  it("使えない理由：鍵がない・FREEE_COMPANY_ID の書き方が違う（ハイフン入りなど）を分ける", () => {
+    const env = { FREEE_CLIENT_ID: "a", FREEE_CLIENT_SECRET: "b", FREEE_TOKEN_KEY: key.toString("base64") };
+    expect(freeeConfigProblem({ ...env, FREEE_COMPANY_ID: "12977266" })).toBeNull();
+    expect(freeeConfigProblem({ ...env, FREEE_COMPANY_ID: "123-456-7890" })).toBe("bad_company_id");
+    expect(freeeConfigProblem({ ...env, FREEE_COMPANY_ID: "１２３" })).toBe("bad_company_id");
+    expect(freeeConfigProblem({ ...env, FREEE_CLIENT_SECRET: "", FREEE_COMPANY_ID: "123-456" })).toBe("missing_keys");
+    expect(freeeConfigProblem({})).toBe("missing_keys");
+  });
+
+  it("画面に出す事業所 ID は半角数字だけ（15けたまで）", () => {
+    expect(shownCompanyId("12977266")).toBe("12977266");
+    expect(shownCompanyId("<b>1</b>")).toBeNull();
+    expect(shownCompanyId("1234567890123456")).toBeNull();
+    expect(shownCompanyId(["1"])).toBeNull();
+    expect(shownCompanyId(undefined)).toBeNull();
   });
 
   it("同意の画面の URL：事業所を選ばせ、戻り先は /settings/freee/callback", () => {

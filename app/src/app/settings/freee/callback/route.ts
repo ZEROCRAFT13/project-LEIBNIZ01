@@ -30,7 +30,8 @@ export async function GET(request: NextRequest) {
     const tokens = await exchangeFreeeCode(config, code);
     if (!tokens.companyId) return back("error=no_company");
     // 検証は試しの事業所、本番は本番の事業所だけ（FREEE_COMPANY_ID）。違えば保存しない
-    if (!companyAllowed(config, tokens.companyId)) return back("error=wrong_company");
+    // 選ばれた事業所の ID（秘密ではない）を画面に出し、FREEE_COMPANY_ID を正しく直せるようにする
+    if (!companyAllowed(config, tokens.companyId)) return back(`error=wrong_company&chosen=${tokens.companyId}`);
     const name = await getFreeeCompanyName(tokens.accessToken, tokens.companyId);
     await saveFreeeConnection(viewer.user.id, config, tokens, tokens.companyId, name);
   } catch (e) {

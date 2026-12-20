@@ -37,6 +37,21 @@ export function freeeConfigFromEnv(env: Record<string, string | undefined> = pro
   return { clientId, clientSecret, tokenKey, appUrl, allowedCompanyId };
 }
 
+/**
+ * 設定が使えないときの理由（画面で正しく案内するため）。
+ * 鍵が欠けている → "missing_keys"、FREEE_COMPANY_ID の書き方が違う → "bad_company_id"、使える → null
+ */
+export function freeeConfigProblem(env: Record<string, string | undefined> = process.env): "missing_keys" | "bad_company_id" | null {
+  if (freeeConfigFromEnv(env)) return null;
+  const withoutCompany = { ...env, FREEE_COMPANY_ID: "" };
+  return freeeConfigFromEnv(withoutCompany) ? "bad_company_id" : "missing_keys";
+}
+
+/** 画面に出してよい形の事業所 ID（半角数字だけ・15けたまで）。それ以外は null */
+export function shownCompanyId(v: unknown): string | null {
+  return typeof v === "string" && /^\d{1,15}$/.test(v) ? v : null;
+}
+
 export function freeeRedirectUri(config: Pick<FreeeConfig, "appUrl">): string {
   return `${config.appUrl}/settings/freee/callback`;
 }
