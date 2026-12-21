@@ -85,7 +85,10 @@ export type ListingQtyApi = {
 /** レポート（Reports API 2021-06-30）。出品詳細レポートを読むのに使う（読むだけ） */
 export type ReportsApi = {
   /** レポートを頼む。reportId を返す */
-  createReport(reportType: "GET_MERCHANT_LISTINGS_ALL_DATA"): Promise<string>;
+  createReport(
+    reportType: "GET_MERCHANT_LISTINGS_ALL_DATA" | "GET_SALES_AND_TRAFFIC_REPORT",
+    opts?: { dataStartTime: string; dataEndTime: string; reportOptions?: Record<string, string> },
+  ): Promise<string>;
   /** 頼んだレポートの様子。DONE なら reportDocumentId がある */
   getReport(reportId: string): Promise<{ status: string; documentId: string | null }>;
   /** できたレポートの中身（バイト列。gzip なら解いて返す） */
@@ -382,8 +385,10 @@ export function createSpApi(
       }
       throw new SpApiError("取引のページが多すぎます。", null, null);
     },
-    async createReport(reportType) {
-      const body = (await request("POST", "/reports/2021-06-30/reports", null, { reportType, marketplaceIds: [JP_MARKETPLACE_ID] })) as { reportId?: unknown } | null;
+    async createReport(reportType, opts) {
+      const req: Record<string, unknown> = { reportType, marketplaceIds: [JP_MARKETPLACE_ID] };
+      if (opts) Object.assign(req, { dataStartTime: opts.dataStartTime, dataEndTime: opts.dataEndTime }, opts.reportOptions ? { reportOptions: opts.reportOptions } : {});
+      const body = (await request("POST", "/reports/2021-06-30/reports", null, req)) as { reportId?: unknown } | null;
       const id = typeof body?.reportId === "string" ? body.reportId : "";
       if (!/^[0-9A-Za-z_-]{1,64}$/.test(id)) throw new SpApiError("レポートを頼んだ返事が読めません。", null, null);
       return id;

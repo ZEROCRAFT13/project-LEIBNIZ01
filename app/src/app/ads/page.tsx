@@ -9,6 +9,10 @@ import { listCampaigns, type CampaignRow } from "@/lib/amazon-ads/campaigns";
 import { CampaignEditor, ReadUsageButton } from "./campaigns";
 import { topSearchTerms } from "@/lib/amazon-ads/summary";
 import { seriesSummary, type SeriesView } from "@/lib/amazon-ads/series";
+import { getSeriesPolicies, listSkuRoles, type SeriesPolicy, type SkuRoleRow } from "@/lib/amazon-ads/policy";
+import { suggestRatio } from "@/lib/amazon-ads/policy-calc";
+import { requiredClicks } from "@/lib/amazon-ads/judge-calc";
+import { latestDiagnosis, type DiagnosisRow } from "@/lib/amazon-ads/diagnosis";
 import { getAiOverall } from "@/lib/amazon-ads/ai-notes";
 import { CLAUDE_MODEL } from "@/lib/ai/claude-calc";
 import { requireAds } from "@/lib/auth/session";
@@ -17,7 +21,7 @@ import { pacingView, type PacingView } from "@/lib/amazon-ads/pacing";
 import { jstHourMinute, PERIOD_LABEL, periodOf } from "@/lib/amazon-ads/pacing-calc";
 import { PacingStartForm, PacingStopButton } from "./pacing";
 import { ymdHm } from "@/lib/format";
-import { CapForm, DecideButtons, DraftButtons, RatioForm, RegenerateButton } from "./forms";
+import { CapForm, DecideButtons, DraftButtons, RatioForm, RegenerateButton, SeriesPolicyForm, SkuRoleForm } from "./forms";
 import { listDrafts } from "@/lib/amazon-ads/create";
 import { MATCH_LABEL, SB_FORMAT_LABEL, SD_TACTIC_LABEL, SP_MATCH_LABEL, SP_SOURCE_LABEL, SP_TARGETING_NAME, sdTargetKey, sdTargetText, spTargetKey } from "@/lib/amazon-ads/create-calc";
 
@@ -62,6 +66,7 @@ async function Ads() {
     budgetCapStatus(),
   ]);
   const [pacing, campaigns, s30, s90] = await Promise.all([pacingView(), listCampaigns(), seriesSummary(30), seriesSummary(90)]);
+  const [policies, roles, diagnosis] = await Promise.all([getSeriesPolicies(), listSkuRoles(), latestDiagnosis()]);
   const nowHour = jstHourMinute(new Date()).hour;
   return (
     <>
@@ -312,7 +317,9 @@ async function Ads() {
         )}
       </section>
 
-      <SeriesSection s30={s30} s90={s90} />
+      <SeriesSection s30={s30} s90={s90} policies={policies} ratio={ratio} />
+      <DiagnosisSection d={diagnosis} />
+      <RolesSection roles={roles} names={new Map(s90.rows.map((r) => [r.key, r.name]))} />
 
       <section aria-labelledby="terms-h" className="flex flex-col gap-3">
         <h2 id="terms-h" className="text-lg font-bold">
@@ -547,8 +554,9 @@ function PacingSection({ v, capSet, nowHour }: { v: PacingView; capSet: boolean;
 }
 
 /** シリーズ（親 ASIN）ごとの広告費・全体の売上・TACoS（追加設計書 5章）。機種ではなくシリーズで良し悪しを見る */
-function SeriesSection({ s30, s90 }: { s30: SeriesView; s90: SeriesView }) {
+function SeriesSection({ s30, s90, policies, ratio }: { s30: SeriesView; s90: SeriesView; policies: Map<string, SeriesPolicy>; ratio: number }) {
   const tacos90 = new Map(s90.rows.map((r) => [r.key, r.tacosPct]));
+  const r90 = new Map(s90.rows.map((r) => [r.key, r]));
   const yen = (n: number) => `${n.toLocaleString("ja-JP")}円`;
   const p = (v: number | null) => (v === null ? "—" : `${v}%`);
   return (
@@ -579,6 +587,7 @@ function SeriesSection({ s30, s90 }: { s30: SeriesView; s90: SeriesView }) {
                 <th className="px-4 py-2 text-right font-medium">ACOS</th>
                 <th className="px-4 py-2 text-right font-medium">TACoS（30日）</th>
                 <th className="px-4 py-2 text-right font-medium">TACoS（90日）</th>
+                <th className="px-4 py-2 font-medium">方針（TACoS の目標・決めた割合・オートの予算の割合）と案</th>
               </tr>
             </thead>
             <tbody>
@@ -595,6 +604,22 @@ function SeriesSection({ s30, s90 }: { s30: SeriesView; s90: SeriesView }) {
                   <td className="px-4 py-2 text-right">{p(r.acosPct)}</td>
                   <td className="px-4 py-2 text-right font-medium">{p(r.tacosPct)}</td>
                   <td className="px-4 py-2 text-right">{p(tacos90.get(r.key) ?? null)}</td>
+                  <td className="px-4 py-2">
+                    {(() => {
+                      const pol = policies.get(r.key);
+                      const cur = pol?.ratioPct ?? ratio;
+                      const n90 = r90.get(r.key);
+                      const need = requiredClicks({ clicks: n90?.clicks ?? 0, orders: n90?.adOrders ?? 0 }, null).n;
+                      const sug = suggestRatio({ tacosPct: r.tacosPct, targetPct: pol?.tacosTargetPct ?? null, ratioPct: cur, clicks: r.clicks, need });
+                      return (
+                        <div className="flex flex-col gap-1">
+                          {sug && <p className="text-xs leading-5 text-[#1a44b8]">{sug.reason}</p>}
+                          {!pol?.tacosTargetPct && <p className="text-xs text-stone-600">TACoS の目標を決めると、割合の案が出ます（いまの割合 {cur}%）。</p>}
+                          <SeriesPolicyForm seriesKey={r.key} tacos={pol?.tacosTargetPct ?? null} ratio={pol?.ratioPct ?? null} auto={pol?.autoSharePct ?? null} suggested={sug?.proposed ?? null} />
+                        </div>
+                      );
+                    })()}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -602,6 +627,85 @@ function SeriesSection({ s30, s90 }: { s30: SeriesView; s90: SeriesView }) {
         </div>
       )}
       {s30.unknownCost > 0 && <p className="text-xs text-stone-600">シリーズの分からない出品の広告費：{yen(s30.unknownCost)}（機種にひもづいていない出品）</p>}
+    </section>
+  );
+}
+
+/** 週1回の診断：広告かページか（追加設計書 9章。読むだけ） */
+function DiagnosisSection({ d }: { d: { week: string; rows: DiagnosisRow[] } | null }) {
+  const p = (v: number | null | undefined) => (v === null || v === undefined ? "—" : `${v}%`);
+  const n = (v: number | null | undefined) => (v === null || v === undefined ? "—" : v.toLocaleString("ja-JP"));
+  return (
+    <section aria-labelledby="diag-h" className="flex flex-col gap-3">
+      <h2 id="diag-h" className="text-lg font-bold">
+        週1回の診断（広告かページか）
+        {d && <span className="ml-2 text-sm font-normal text-stone-600">{d.week} の週（直近4週とその前の4週）</span>}
+      </h2>
+      {!d ? (
+        <p className="text-sm text-stone-600">毎週月曜に作ります。広告した商品の実績とビジネスレポートがたまると出ます。</p>
+      ) : (
+        <div className="flex flex-col gap-3">
+          {d.rows.map((r) => (
+            <article key={r.seriesKey} className="flex flex-col gap-2 rounded-lg border border-stone-300 bg-white px-4 py-3">
+              <h3 className="font-bold">{r.seriesName}</h3>
+              <p className="text-xs leading-6 text-stone-700 tabular-nums">
+                クリック率 {p(r.metrics.prev.ctrPct)} → {p(r.metrics.now.ctrPct)}　広告の成約率 {p(r.metrics.prev.adCvrPct)} → {p(r.metrics.now.adCvrPct)}　ページ全体の成約率{" "}
+                {p(r.metrics.prev.pageCvrPct)} → {p(r.metrics.now.pageCvrPct)}　広告を除いた流入（目安） {n(r.metrics.prev.organicSessions)} → {n(r.metrics.now.organicSessions)}　TACoS{" "}
+                {p(r.metrics.prev.tacosPct)} → {p(r.metrics.now.tacosPct)}
+                {r.metrics.targetTacosPct !== null && `（目標 ${r.metrics.targetTacosPct}%）`}
+              </p>
+              {(r.adFixes.length > 0 || r.pageFixes.length > 0) && (
+                <div className="grid gap-2 text-sm sm:grid-cols-2">
+                  <div>
+                    <p className="text-xs font-bold text-[#1a44b8]">広告で直すこと（Claude）</p>
+                    <ul className="list-disc pl-5 leading-6">{r.adFixes.map((x, i) => <li key={i}>{x}</li>)}</ul>
+                  </div>
+                  <div>
+                    <p className="text-xs font-bold text-[#1a44b8]">ページで直すこと（Claude）</p>
+                    <ul className="list-disc pl-5 leading-6">{r.pageFixes.map((x, i) => <li key={i}>{x}</li>)}</ul>
+                    <Link href="/listing" className="text-xs underline">出品台帳を開く</Link>
+                  </div>
+                </div>
+              )}
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** 機種の役割（追加設計書 6章）。代表が決める。最初はふつう */
+function RolesSection({ roles, names }: { roles: SkuRoleRow[]; names: Map<string, string> }) {
+  if (roles.length === 0) return null;
+  return (
+    <section aria-labelledby="roles-h" className="flex flex-col gap-3">
+      <h2 id="roles-h" className="text-lg font-bold">機種の役割</h2>
+      <p className="text-sm leading-6 text-stone-700">主力＝マニュアルの主力の広告グループに入れる入口の機種、スペック指名だけ＝その構成を名前で探す人にだけ出す、広告しない＝新しい広告に入れない。最初は「ふつう」です。</p>
+      <div className="overflow-x-auto rounded-lg border border-stone-300 bg-white">
+        <table className="w-full min-w-[48rem] text-sm">
+          <thead className="text-left text-stone-600">
+            <tr className="border-b border-stone-300">
+              <th className="px-4 py-2 font-medium">機種</th>
+              <th className="px-4 py-2 font-medium">シリーズ</th>
+              <th className="px-4 py-2 font-medium">役割</th>
+            </tr>
+          </thead>
+          <tbody>
+            {roles.map((r) => (
+              <tr key={r.skuId} className="border-b border-stone-200 last:border-b-0">
+                <td className="px-4 py-2">
+                  <span className="font-mono text-xs">{r.code}</span> {r.name}
+                </td>
+                <td className="px-4 py-2 text-stone-700">{names.get(r.seriesKey) ?? "—"}</td>
+                <td className="px-4 py-2">
+                  <SkuRoleForm skuId={r.skuId} role={r.role} note={r.note} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </section>
   );
 }
