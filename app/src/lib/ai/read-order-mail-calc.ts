@@ -4,7 +4,7 @@
 //   ・返ってきた値は形と範囲を確かめ、合わない行・値は捨てる。宛名・住所・電話番号らしいものは入れない
 //   ・注文番号・追跡番号は、メールの本文に本当に書いてあるものだけを使う（モデルが作った番号で、別の仕入れを動かさない）
 
-import { checkParsedOrder, normalizeMailText, type ParsedLine, type ParsedOrder } from "@/lib/order-mail";
+import { checkParsedOrder, normalizeMailText, PART_CATEGORIES, type LineHint, type PartCat, type ParsedLine, type ParsedOrder } from "@/lib/order-mail";
 import { CARRIERS, isTrackingNo, normalizeTracking, PAYMENT_METHODS, type Carrier, type PaymentMethod } from "@/lib/purchase-calc";
 import type { MailEvent } from "@/lib/shipping-mail";
 
@@ -21,6 +21,15 @@ export const MAIL_SHOPS: Record<string, { parser: string; supplierName: string }
 /** 決まった形の発送のメールの読み方の名前 → メールのショップ */
 export const SHOP_OF_PARSER: Record<string, string> = Object.fromEntries(Object.entries(MAIL_SHOPS).map(([shop, v]) => [v.parser, shop]));
 
+/** 決まったショップのほか：送り主から作るショップの名前（「?」で始める）。AI が読み、仕入先は自動で作る */
+export const UNKNOWN_SHOP_PREFIX = "?";
+export function shopInfoOf(shop: string, shopName: string | null): { parser: string; supplierName: string } {
+  const known = MAIL_SHOPS[shop];
+  if (known) return known;
+  const fallback = shop.startsWith(UNKNOWN_SHOP_PREFIX) ? shop.slice(1) : shop;
+  return { parser: "ai", supplierName: (shopName || fallback).slice(0, 100) };
+}
+
 export const MAX_MAIL_CHARS = 5000;
 const MAX_LINES = 40;
 const MAX_YEN = 100_000_000;
@@ -30,6 +39,7 @@ export const READ_ORDER_MAIL_FORMAT = {
   type: "object",
   properties: {
     mail_type: { type: "string", enum: ["order", "shipping", "delivered", "other"] },
+    shop_name: { type: ["string", "null"] },
     order_no: { type: ["string", "null"] },
     ordered_on: { type: ["string", "null"] },
     payment: { type: ["string", "null"], enum: [...PAYMENT_METHODS, null] },
@@ -45,8 +55,12 @@ export const READ_ORDER_MAIL_FORMAT = {
           unit_price: { type: ["integer", "null"] },
           line_total: { type: "integer" },
           kind: { type: "string", enum: ["item", "fee"] },
+          is_pc_part: { type: "boolean" },
+          category: { type: "string", enum: [...PART_CATEGORIES] },
+          maker: { type: ["string", "null"] },
+          model_no: { type: ["string", "null"] },
         },
-        required: ["description", "qty", "unit_price", "line_total", "kind"],
+        required: ["description", "qty", "unit_price", "line_total", "kind", "is_pc_part", "category", "maker", "model_no"],
       },
     },
     shipments: {
@@ -62,10 +76,29 @@ export const READ_ORDER_MAIL_FORMAT = {
       },
     },
   },
-  required: ["mail_type", "order_no", "ordered_on", "payment", "total", "tax", "lines", "shipments"],
+  required: ["mail_type", "shop_name", "order_no", "ordered_on", "payment", "total", "tax", "lines", "shipments"],
 } as const;
 
-export const AI_DRAFT_NOTE = "ローカルLLMが読んだ下書きです。商品・数量・金額をメールと見比べてから確定してください。";
+export const AI_DRAFT_NOTE = "AI が読んだ注文です。";
+
+/** 型番の比べ方（全角→半角・大文字・空白と記号を取る） */
+export const modelKey = (s: string) => s.normalize("NFKC").toUpperCase().replace(/[\s\-‐－ー―_./()]/g, "");
+
+/** 明細の見立て（PC の部品か・種類・メーカー・型番）。型番は商品名に書いてあるものだけ。おかしければ null */
+export function parseLineHint(l: Record<string, unknown>, description: string): LineHint | null {
+  if (typeof l.is_pc_part !== "boolean") return null;
+  const category = (PART_CATEGORIES as readonly string[]).includes(l.category as string) ? (l.category as PartCat) : "other";
+  const str = (v: unknown) => (typeof v === "string" ? v.normalize("NFKC").replace(/\s+/g, " ").trim().slice(0, 60) : "");
+  const maker = str(l.maker);
+  let modelNo = str(l.model_no);
+  if (modelNo && (modelKey(modelNo).length < 3 || !modelKey(description).includes(modelKey(modelNo)))) modelNo = "";
+  return {
+    isPart: l.is_pc_part,
+    category,
+    maker: maker && !looksLikePersonalInfo(maker) ? maker : null,
+    modelNo: modelNo || null,
+  };
+}
 
 export type OrderMailReading =
   | { mailType: "order"; order: ParsedOrder; dropped: number }
@@ -122,9 +155,12 @@ export function parseOrderMailReading(
   today: string,
   mailText: string,
 ): OrderMailReading | null {
-  const shopInfo = MAIL_SHOPS[shop];
-  if (!shopInfo || !output || typeof output !== "object") return null;
+  if (!output || typeof output !== "object") return null;
   const o = output as Record<string, unknown>;
+  // ショップの名前：決まったショップはプログラムが決める。ほかは AI が読んだ名前（メールに書いてあるものだけ）か送り主
+  const readName = typeof o.shop_name === "string" ? normalizeMailText(o.shop_name).replace(/\s+/g, " ").trim().slice(0, 100) : "";
+  const shopName = readName && !looksLikePersonalInfo(readName) && mailText.replace(/\s+/g, " ").includes(readName) ? readName : null;
+  const shopInfo = shopInfoOf(shop, shopName);
   if (o.mail_type === "other") return { mailType: "other" };
   if (o.mail_type === "shipping") return shippingReading(o, mailText);
   if (o.mail_type === "delivered") {
@@ -154,12 +190,14 @@ export function parseOrderMailReading(
       dropped += 1;
       continue;
     }
+    const hint = parseLineHint(l, description);
     lines.push({
       description,
       qty: l.qty as number,
       unitPrice: (l.unit_price as number | null) ?? null,
       lineTotal: l.line_total as number,
       kind: l.kind as "item" | "fee",
+      ...(hint ? { hint } : {}),
     });
   }
   if (o.lines.length > MAX_LINES) dropped += o.lines.length - MAX_LINES;

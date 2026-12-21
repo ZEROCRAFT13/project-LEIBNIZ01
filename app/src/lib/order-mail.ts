@@ -15,7 +15,13 @@ export type ParsedLine = {
   kind: "item" | "fee";
   /** 型番の対応を覚える鍵（ショップの商品番号など。なければ商品名を使う） */
   key?: string;
+  /** AI の見立て：PC の部品か・種類・メーカー・型番（後仕入れの自動化。なければ仕分けの仕事で決める） */
+  hint?: LineHint;
 };
+
+export const PART_CATEGORIES = ["cpu", "gpu", "motherboard", "memory", "ssd", "psu", "cooler", "case", "fan", "os", "other"] as const;
+export type PartCat = (typeof PART_CATEGORIES)[number];
+export type LineHint = { isPart: boolean; category: PartCat; maker: string | null; modelNo: string | null };
 
 export type ParsedOrder = {
   parser: string;
@@ -443,6 +449,20 @@ export function looksLikeShopMail(raw: string): string | null {
   const text = normalizeMailText(raw);
   if (!ORDER_WORDS.test(text)) return null;
   return SHOP_MARKERS.find(([, re]) => re.test(text))?.[0] ?? null;
+}
+
+/** 決まったショップでなくても、注文・発送のメールらしいか（AI に読ませるか）。広告・お知らせは読ませない */
+export function looksLikeAnyOrderMail(raw: string): boolean {
+  const text = normalizeMailText(raw);
+  const order = /(ご?注文(内容|番号|の確認|を受け付け|を承り|確定)|ご購入|お買い上げ|発送(の|しました|いたしました|完了)|出荷(の|しました|いたしました|完了)|配達(完了|しました)|お届け(予定|しました))/.test(text);
+  const detail = /(合計|小計|お支払い?金額|金額|数量|追跡番号|お問い?合わせ番号|伝票番号)/.test(text);
+  return order && detail;
+}
+
+/** メールの送り主のドメイン（From の @ より後ろ。決まったショップでないときのショップの名前に使う） */
+export function senderDomain(from: string): string | null {
+  const m = /@([A-Za-z0-9.-]+\.[A-Za-z]{2,})/.exec(from);
+  return m ? m[1].toLowerCase().slice(0, 90) : null;
 }
 
 /** 対応しているショップの一覧（画面の説明用） */

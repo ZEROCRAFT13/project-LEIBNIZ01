@@ -136,12 +136,13 @@ describe("ローカルLLMが読んだ注文確認メール", () => {
     expect(appearsInMail(MAIL, "AB00001111")).toBe(true);
   });
 
-  it("そのほかのメールならそう返す。答えの形がちがう・知らないショップなら null", () => {
+  it("そのほかのメールならそう返す。答えの形がちがえば null。決まったショップでなければ、送り主のショップとして読む", () => {
     expect(parseOrderMailReading({ mail_type: "other" }, "ドスパラ", null, TODAY, MAIL)).toEqual({ mailType: "other" });
     expect(parseOrderMailReading({ mail_type: "returned" }, "ドスパラ", null, TODAY, MAIL)).toBeNull();
     expect(parseOrderMailReading({ mail_type: "order", lines: "x" }, "ドスパラ", null, TODAY, MAIL)).toBeNull();
     expect(parseOrderMailReading("text", "ドスパラ", null, TODAY, MAIL)).toBeNull();
-    expect(parseOrderMailReading(good, "どこかの店", null, TODAY, MAIL)).toBeNull();
+    const unknown = parseOrderMailReading(good, "?shop.example.jp", null, TODAY, MAIL);
+    expect(unknown).toMatchObject({ mailType: "order", order: { parser: "ai", supplierName: "shop.example.jp" } });
   });
 
   it("宛名・住所・電話・メールらしいもの", () => {

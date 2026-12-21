@@ -283,7 +283,7 @@ describe("AIゲートウェイ", () => {
     );
     expect(draft).toMatchObject({ parser: "kojima", supplier_order_no: "KJ-0000-0001", total_amount: 30800 });
     expect(draft.lines.map((l) => l.description)).toEqual(["テスト用 SSD 1TB", "送料"]); // 宛名らしい行は入れない
-    expect(draft.issues[0]).toContain("ローカルLLMが読んだ下書き");
+    expect(draft.issues[0]).toContain("AI が読んだ注文");
     expect(draft.issues.some((i) => i.includes("1行は、形がおかしい"))).toBe(true);
     const job = (await listRecentJobs()).find((j) => j.id === r.job.id)!;
     expect(job.result).toEqual({ mailType: "order", draftId: draft.id, lines: 2, dropped: 1, issues: 1 });
@@ -320,7 +320,7 @@ describe("AIゲートウェイ", () => {
       }),
     );
     const third = (await listGmailLog()).find((l) => l.messageId === "18d00000000000a3")!;
-    expect(third).toMatchObject({ result: "shipping", detail: "ソフマップ：ローカルLLMが読んだ発送の知らせ（1個口）" });
+    expect(third).toMatchObject({ result: "shipping", detail: "ソフマップ：AI が読んだ発送の知らせ（1個口）" });
     const events = await query<{ supplier_name: string; order_no: string; carrier: string; tracking_no: string; by_ai: boolean; status: string }>(
       `SELECT supplier_name, order_no, carrier, tracking_no, by_ai, status FROM core.purchase_mail_events WHERE message_id = '18d00000000000a3'`,
     );

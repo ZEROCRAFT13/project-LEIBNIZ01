@@ -6,8 +6,8 @@ import { gmailConfigFromEnv, gmailGet, newMailQuery, type Fetch, type GmailConfi
 import { getGmailAccess, reportGmailHealth } from "@/lib/gmail/connection";
 import { extractMailText, type GmailPart } from "@/lib/gmail/mime";
 import { todayJst } from "@/lib/format";
-import { SHOP_OF_PARSER } from "@/lib/ai/read-order-mail-calc";
-import { looksLikeShopMail } from "@/lib/order-mail";
+import { SHOP_OF_PARSER, UNKNOWN_SHOP_PREFIX } from "@/lib/ai/read-order-mail-calc";
+import { looksLikeAnyOrderMail, looksLikeShopMail, senderDomain } from "@/lib/order-mail";
 import { createDraftFromMail } from "@/lib/purchase-drafts";
 import { applyWaitingMailEvents } from "@/lib/purchase-mail-events";
 import { parseShippingMail, type MailEvent } from "@/lib/shipping-mail";
@@ -139,14 +139,18 @@ export async function importPurchaseMails(
         } else if (d.message.includes("対応しているショップ")) {
           // 対応しているショップの注文・発送のメールらしいのに読めない → メールの形が変わったかもしれない
           const shop = looksLikeShopMail(text);
-          result = shop ? "error" : "not_order";
+          // 決まったショップでなくても、注文・発送のメールらしければ AI に読ませる（送り主のドメインをショップの名前にする）
+          const domain = !shop && looksLikeAnyOrderMail(text) ? senderDomain(headerOf(msg.payload, "from")) : null;
+          result = shop || domain ? "error" : "not_order";
           detail = shop
             ? `${shop}の注文・発送のメールらしいが読めない（メールの形が変わったかもしれない）`
-            : "注文確認メールではない（対応していないショップ）";
+            : domain
+              ? `${domain} からの注文・発送のメールらしい。AI が読む`
+              : "注文確認メールではない（注文・発送のメールらしくない）";
           if (shop) {
             unreadable.push(shop);
             aiShop = shop;
-          }
+          } else if (domain) aiShop = `${UNKNOWN_SHOP_PREFIX}${domain}`;
         } else {
           result = "error";
           detail = d.message.slice(0, 200);
@@ -282,4 +286,8 @@ export async function listGmailLog(limit = 30): Promise<GmailLogRow[]> {
        FROM core.gmail_messages m ORDER BY m.processed_at DESC LIMIT $1`,
     [limit],
   );
+}
+
+function headerOf(p: GmailPart | undefined, name: string): string {
+  return p?.headers?.find((h) => h.name?.toLowerCase() === name)?.value ?? "";
 }

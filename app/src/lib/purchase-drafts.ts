@@ -90,7 +90,7 @@ export async function insertDraft(
 ): Promise<{ ok: true; id: number } | Extract<DraftResult, { ok: false }>> {
   const supplier = (await c.query<{ id: number }>(`SELECT id FROM core.suppliers WHERE name = $1`, [parsed.supplierName])).rows[0];
   const issues = [...parsed.issues];
-  if (!supplier) issues.push(`仕入先「${parsed.supplierName}」が登録されていません。確定の前に仕入先を選んでください。`);
+  if (!supplier) issues.push(`仕入先「${parsed.supplierName}」が登録されていません（自動で確定するときに作ります）。`);
 
   if (supplier && parsed.orderNo) {
     const dup = (
@@ -106,8 +106,8 @@ export async function insertDraft(
   try {
     const r = await c.query<{ id: number }>(
       `INSERT INTO core.purchase_drafts (source, source_ref, parser, supplier_id, supplier_order_no, ordered_on,
-                                         payment_method, total_amount, tax_amount, lines, issues, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
+                                         payment_method, total_amount, tax_amount, lines, issues, created_by, supplier_name)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
       [
         sourceKind,
         sourceRef,
@@ -121,6 +121,7 @@ export async function insertDraft(
         JSON.stringify(lines),
         issues,
         actorId,
+        parsed.supplierName.slice(0, 100) || null,
       ],
     );
     await c.query("RELEASE SAVEPOINT insert_draft");
