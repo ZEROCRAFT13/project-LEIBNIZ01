@@ -12,7 +12,7 @@ export const metadata: Metadata = { title: "新しい広告" };
 
 // 新しい広告キャンペーンの下書き（仕様書 F14）。SP のオート・マニュアル、SD、SB（動画・コレクション・ストアスポットライト）。保存しても、承認するまで Amazon には何も作らない。
 
-type Search = Promise<{ listing?: string | string[]; kw?: string }>;
+type Search = Promise<{ listing?: string | string[]; kw?: string; sale?: string }>;
 
 export default function NewAdPage({ searchParams }: { searchParams: Search }) {
   return (
@@ -48,7 +48,7 @@ async function NewAd({ searchParams }: { searchParams: Search }) {
           広告できる出品がありません。先に「設定 → Amazon の出品」で、読み込んだセラー SKU と ASIN を機種にひもづけてください。
         </p>
       ) : (
-        <NewCampaignForm listings={listings} month={todayJst().slice(0, 7)} capRoom={cs.cap === null ? null : Math.max(0, cs.cap - cs.used - cs.drafts)} initial={initial} />
+        <NewCampaignForm listings={listings} month={todayJst().slice(0, 7)} capRoom={cs.cap === null ? null : Math.max(0, cs.cap - cs.used - cs.drafts)} initial={initial} sale={sp.sale === "1"} />
       )}
     </>
   );

@@ -49,7 +49,7 @@ import {
   type SpTarget,
   type SpTargeting,
 } from "@/lib/amazon-ads/create-calc";
-import { budgetCapStatus, capCheck } from "@/lib/amazon-ads/cap";
+import { budgetCapStatus, capCheck, subcapCheck, subcapStatus } from "@/lib/amazon-ads/cap";
 import type { ExtraGroup } from "@/lib/amazon-ads/create-calc";
 import { query, withActor, type Actor } from "@/lib/db";
 import { todayJst } from "@/lib/format";
@@ -122,10 +122,10 @@ export async function saveSpDrafts(
         if (self.length > 0) return { ok: false as const, message: `広告する商品そのものは狙えません（${self.slice(0, 3).join("、")}）。` };
       }
       const r = await c.query<{ id: number }>(
-        `INSERT INTO core.ad_campaign_drafts (ad_product, targeting, name, listing_id, daily_budget, default_bid, keywords, sp_targets, ai_note, ai_call_id, created_by, extra_groups)
-         VALUES ('sp', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+        `INSERT INTO core.ad_campaign_drafts (ad_product, targeting, name, listing_id, daily_budget, default_bid, keywords, sp_targets, ai_note, ai_call_id, created_by, extra_groups, ends_at)
+         VALUES ('sp', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
         [d.targeting, d.name, ids[0], d.dailyBudget, d.defaultBid, JSON.stringify(d.keywords), JSON.stringify(spTargets), d.aiCallId ? (d.aiNote ?? "") || null : null, d.aiCallId ?? null, userId,
-         JSON.stringify(d.targeting === "manual" ? (d.extraGroups ?? []).filter((g) => g.listingIds.every((x) => ids.includes(x))) : [])],
+         JSON.stringify(d.targeting === "manual" ? (d.extraGroups ?? []).filter((g) => g.listingIds.every((x) => ids.includes(x))) : []), d.endsAt ?? null],
       );
       const id = Number(r.rows[0].id);
       await insertDraftListings(c, id, ids);
@@ -177,6 +177,7 @@ export type DraftRow = {
   id: number;
   /** 追加の広告グループ（SP マニュアル） */
   extraGroups: ExtraGroup[];
+  endsAt: Date | null;
   adProduct: "sp" | "sb" | "sd";
   targeting: SpTargeting;
   name: string;
@@ -219,7 +220,7 @@ const DRAFT_SELECT = `SELECT d.id::int AS id, d.ad_product AS "adProduct", d.tar
         d.tactic, d.sd_targets AS "sdTargets", d.sp_targets AS "spTargets", d.targets_done AS "targetsDone", d.status,
         d.sb_format AS "sbFormat", d.brand_name AS "brandName", d.headline, d.video_asset_id AS "videoAssetId",
         d.sb_asins AS "sbAsins", d.sb_cards AS "sbCards", d.landing_type AS "landingType",
-        d.ai_note AS "aiNote", (d.ai_call_id IS NOT NULL) AS "byAi", d.extra_groups AS "extraGroups",
+        d.ai_note AS "aiNote", (d.ai_call_id IS NOT NULL) AS "byAi", d.extra_groups AS "extraGroups", d.ends_at AS "endsAt",
         d.campaign_id AS "campaignId", d.error, d.created_at AS "createdAt", d.decided_at AS "decidedAt"
    FROM core.ad_campaign_drafts d JOIN core.amazon_listings l ON l.id = d.listing_id JOIN core.skus s ON s.id = l.sku_id`;
 
@@ -281,9 +282,10 @@ export async function createFromDraft(userId: number, id: number, config: AdsCon
     sb_asins: string[];
     sb_cards: SbCard[];
     extra_groups: ExtraGroup[];
+    ends_at: Date | null;
     extra_done: Record<string, { adGroupId?: string; ads?: boolean; keywordsDone?: string[] }>;
   }>(
-    `SELECT d.extra_groups, d.extra_done, d.targeting, d.name, d.daily_budget, d.default_bid, d.keywords, d.keywords_done, d.status, d.campaign_id, d.ad_group_id, d.ad_id, l.seller_sku, l.active,
+    `SELECT d.extra_groups, d.ends_at, d.extra_done, d.targeting, d.name, d.daily_budget, d.default_bid, d.keywords, d.keywords_done, d.status, d.campaign_id, d.ad_group_id, d.ad_id, l.seller_sku, l.active,
             d.ad_product, d.tactic, d.sd_targets, d.sp_targets, d.targets_done, l.asin,
             d.sb_format, d.brand_entity_id, d.brand_name, d.headline, d.landing_url, d.video_asset_id, d.video_asset_version, d.logo_asset_id, d.logo_asset_version,
             d.landing_type, d.sb_asins, d.sb_cards
@@ -305,6 +307,15 @@ export async function createFromDraft(userId: number, id: number, config: AdsCon
     const cs = await budgetCapStatus();
     const ok = capCheck(cs.cap, cs.used, d.daily_budget);
     if (!ok.ok) return ok;
+    // 内訳（PC／小物）の上限も（追加設計書 14章）
+    const kinds = await query<{ kind: string }>(
+      `SELECT DISTINCT k.kind FROM core.amazon_listings l JOIN core.skus k ON k.id = l.sku_id WHERE l.id = ANY($1::bigint[]) OR l.id = (SELECT listing_id FROM core.ad_campaign_drafts WHERE id = $2)`,
+      [listings.map((l) => l.listingId), id],
+    );
+    const grp = kinds.length > 0 && kinds.every((k) => k.kind === "parts") ? "parts" : "pc";
+    const sub = subcapCheck(await subcapStatus(), grp, d.daily_budget);
+    if (!sub.ok) return sub;
+    if (d.ends_at && d.ends_at.getTime() < Date.now() + 600_000) return { ok: false, message: "終わる日時が近すぎます（過ぎています）。下書きを作り直してください。" };
   }
   if (!config) return { ok: false, message: "この環境では広告 API を使えません（本番だけ）。" };
   const access = await getAdsAccess(config, actor, f);
@@ -330,7 +341,7 @@ export async function createFromDraft(userId: number, id: number, config: AdsCon
 
   let campaignId = d.campaign_id;
   if (!campaignId) {
-    const r = await step(() => createV1(call, "campaigns", createCampaignBody({ name: d.name, targeting: d.targeting, dailyBudget: d.daily_budget }, now), f));
+    const r = await step(() => createV1(call, "campaigns", createCampaignBody({ name: d.name, targeting: d.targeting, dailyBudget: d.daily_budget, endsAt: d.ends_at }, now), f));
     if (r && typeof r === "object" && "error" in r && typeof r.error === "string" && !("success" in r)) return fail(r.error);
     const got = createdId(r, "campaign", "campaignId");
     if (!got.ok) return fail(`キャンペーン：${got.error}`);

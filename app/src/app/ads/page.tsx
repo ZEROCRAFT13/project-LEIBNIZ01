@@ -254,6 +254,11 @@ async function Ads() {
                     </ul>
                   </details>
                 )}
+                {d.endsAt && (
+                  <p className="text-sm font-medium text-[#8a1c12]">
+                    セール専用：{new Date(d.endsAt).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })} に Amazon が配信を止めます（予算は1日の上限の中から）
+                  </p>
+                )}
                 {d.extraGroups.length > 0 && (
                   <details className="text-sm">
                     <summary className="cursor-pointer text-stone-700">
@@ -844,6 +849,10 @@ function SalesSection({ sales, results, campaigns }: { sales: SaleRow[]; results
         承認したセールの期間だけ、時間帯の自動運用が入札に倍率を掛けます（基本の入札 × 時間帯の割合 × 倍率。1クリックの上限・1日の上限は超えません）。1日の予算の上乗せは、承認したときに予算の案を作り、承認して反映します（自動では変えません）。終わったら戻す案を出します。セールの日は、ふだんの判定の集計から外します。
       </p>
       <SaleForm campaigns={campaigns} />
+      <p className="text-sm leading-6 text-stone-700">
+        機種を選ぶセール：<Link href="/ads/new?sale=1" className="font-medium text-[#1a44b8] underline">専用のキャンペーンを終わる日時つきで作る</Link>
+        （予算は広告の1日の上限・PC／小物の内訳の中から出します。上乗せはしません。作るのは下書きを承認してから）
+      </p>
       {sales.length > 0 && (
         <ul className="flex flex-col gap-2">
           {sales.map((x) => (

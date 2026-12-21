@@ -1,6 +1,6 @@
 // 広告の1日の上限の内訳：PC・小物（テスト用 DB。名前・数字は作ったダミー）
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { campaignGroups, setBudgetCap, setSubcap, subcapCheck, subcapStatus } from "@/lib/amazon-ads/cap";
+import { budgetCapStatus, campaignGroups, setBudgetCap, setSubcap, subcapCheck, subcapStatus } from "@/lib/amazon-ads/cap";
 import { approveProposal } from "@/lib/amazon-ads/proposals";
 import { adsConfigFromEnv } from "@/lib/amazon-ads/calc";
 import { getPool, query } from "@/lib/db";
@@ -29,6 +29,24 @@ afterAll(async () => {
   await setSubcap(owner, "pc", 1_000_000);
   await setSubcap(owner, "parts", 1_000_000);
   await getPool().end();
+});
+
+describe("セール専用のキャンペーンは、終わる日時を過ぎたら配信中に数えない（追加設計書 7章）", () => {
+  it("終わったキャンペーンの予算は、全体・内訳の配信中の合計から外れる", async () => {
+    const db = getPool();
+    await db.query(`SELECT set_config('app.actor_kind', 'system', false)`);
+    await db.query(`INSERT INTO core.ad_campaigns (campaign_id, ad_product, name, state, daily_budget, synced_at) VALUES ('94103', 'sp', 'テスト セール専用', 'ENABLED', 700, now()) ON CONFLICT DO NOTHING`);
+    const before = (await budgetCapStatus()).used;
+    const pcBefore = (await subcapStatus()).pc.used;
+    const listing = (await query<{ id: number }>(`SELECT id::int AS id FROM core.amazon_listings ORDER BY id LIMIT 1`))[0].id;
+    await db.query(
+      `INSERT INTO core.ad_campaign_drafts (ad_product, targeting, name, listing_id, daily_budget, default_bid, keywords, created_by, status, decided_by, decided_at, campaign_id, ends_at)
+       VALUES ('sp', 'auto', 'テスト セール専用', $1, 700, 40, '[]', $2, 'failed', $2, now(), '94103', now() - interval '1 minute')`,
+      [listing, owner],
+    );
+    expect((await budgetCapStatus()).used).toBe(before - 700);
+    expect((await subcapStatus()).pc.used).toBe(pcBefore - 700);
+  });
 });
 
 describe("広告の1日の上限の内訳（PC・小物）", () => {
