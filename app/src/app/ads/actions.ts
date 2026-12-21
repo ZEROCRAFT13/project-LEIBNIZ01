@@ -9,7 +9,7 @@ import type { KeywordRec, SbFormat } from "@/lib/amazon-ads/create-calc";
 import { parseDraftForm, parseListingIds, parseSbForm, parseSdForm } from "@/lib/amazon-ads/create-calc";
 import { redirect } from "next/navigation";
 import { planWithClaude } from "@/lib/amazon-ads/plan";
-import { setBudgetCap } from "@/lib/amazon-ads/cap";
+import { setBudgetCap, setSubcap } from "@/lib/amazon-ads/cap";
 import { readBudgetUsageNow, startPacing, stopPacing } from "@/lib/amazon-ads/pacing";
 import { changeCampaign, type CampaignChange } from "@/lib/amazon-ads/campaigns";
 import { parsePacingForm } from "@/lib/amazon-ads/pacing-calc";
@@ -304,6 +304,14 @@ export async function saleDecisionAction(_prev: AdsActionState, formData: FormDa
   const id = idOf(formData);
   if (!id) return { ok: false, message: "セールが見つかりません。" };
   const r = formData.get("do") === "approve" ? await approveSale(viewer.user.id, id) : await cancelSale(viewer.user.id, id);
+  refresh();
+  return r;
+}
+
+/** 内訳：PC と小物それぞれの1日の上限（代表が決める。消せない） */
+export async function subcapAction(_prev: AdsActionState, formData: FormData): Promise<AdsActionState> {
+  const viewer = await requireAds("/ads");
+  const r = await setSubcap(viewer.user.id, formData.get("grp"), formData.get("cap"));
   refresh();
   return r;
 }

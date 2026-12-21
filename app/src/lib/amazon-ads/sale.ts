@@ -1,5 +1,5 @@
 import "server-only";
-import { budgetCapStatus } from "@/lib/amazon-ads/cap";
+import { budgetCapStatus, campaignGroups, subcapCheck, subcapStatus } from "@/lib/amazon-ads/cap";
 import { saleDates, type SaleInput } from "@/lib/amazon-ads/sale-calc";
 import { query, withActor } from "@/lib/db";
 import type { PoolClient } from "pg";
@@ -91,6 +91,14 @@ export async function approveSale(userId: number, id: number, now: Date = new Da
     const need = s.budget_add * s.campaign_ids.length;
     if (cs.cap !== null && cs.used + cs.drafts + need > cs.cap)
       return { ok: false, message: `広告の1日の上限 ${cs.cap.toLocaleString("ja-JP")}円に、上乗せ ${need.toLocaleString("ja-JP")}円の残りがありません。上乗せを減らすか、上限を見直してください。` };
+    // 内訳（PC／小物）の上限
+    const groups = await campaignGroups();
+    const st = await subcapStatus();
+    for (const g of ["pc", "parts"] as const) {
+      const n = s.campaign_ids.filter((id) => (groups.get(id) ?? "pc") === g).length;
+      const sub = subcapCheck(st, g, s.budget_add * n);
+      if (!sub.ok) return { ok: false, message: sub.message };
+    }
   }
   const when = s.starts_at.toLocaleString("ja-JP", { timeZone: "Asia/Tokyo", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
   const n = await withActor({ kind: "user", userId }, async (c) => {

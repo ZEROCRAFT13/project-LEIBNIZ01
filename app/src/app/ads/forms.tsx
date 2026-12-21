@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
-import { approveAction, capAction, createDraftAction, discardDraftAction, ratioAction, regenerateAction, rejectAction, seriesPolicyAction, skuRoleAction, registerSaleAction, saleDecisionAction, type AdsActionState } from "./actions";
+import { approveAction, capAction, createDraftAction, discardDraftAction, ratioAction, regenerateAction, rejectAction, seriesPolicyAction, skuRoleAction, registerSaleAction, saleDecisionAction, subcapAction, type AdsActionState } from "./actions";
 
 function Message({ state }: { state: AdsActionState }) {
   if (!state) return null;
@@ -229,6 +229,23 @@ export function SaleButtons({ id, canApprove, canCancel }: { id: number; canAppr
       <input type="hidden" name="id" value={id} />
       {canApprove && <button type="submit" name="do" value="approve" disabled={pending} className={`${btnCls} border-blue-800 text-[#1a44b8]`}>承認する</button>}
       {canCancel && <button type="submit" name="do" value="cancel" disabled={pending} className={btnCls}>取り消す</button>}
+      <Message state={s} />
+    </form>
+  );
+}
+
+/** 内訳：PC・小物それぞれの1日の上限 */
+export function SubcapForm({ grp, label, cap, used }: { grp: "pc" | "parts"; label: string; cap: number | null; used: number }) {
+  const [s, act, pending] = useActionState(subcapAction, null);
+  return (
+    <form action={act} className="flex flex-col gap-1">
+      <input type="hidden" name="grp" value={grp} />
+      <label className="flex flex-wrap items-center gap-2 text-sm">
+        {label}
+        <input name="cap" type="number" min={100} step={100} defaultValue={cap ?? ""} placeholder="決めていない" className={`${inputCls} w-28`} />
+        円（配信中 {used.toLocaleString("ja-JP")}円）
+        <button type="submit" disabled={pending} className={btnCls}>決める</button>
+      </label>
       <Message state={s} />
     </form>
   );

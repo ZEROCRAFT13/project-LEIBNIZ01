@@ -17,12 +17,14 @@ import { latestDiagnosis, type DiagnosisRow } from "@/lib/amazon-ads/diagnosis";
 import { getAiOverall } from "@/lib/amazon-ads/ai-notes";
 import { CLAUDE_MODEL } from "@/lib/ai/claude-calc";
 import { requireAds } from "@/lib/auth/session";
-import { budgetCapStatus } from "@/lib/amazon-ads/cap";
+import { budgetCapStatus, subcapStatus } from "@/lib/amazon-ads/cap";
+import { componentTermCandidates } from "@/lib/amazon-ads/component-route";
+import type { RouteCandidate } from "@/lib/amazon-ads/component-route-calc";
 import { pacingView, type PacingView } from "@/lib/amazon-ads/pacing";
 import { jstHourMinute, PERIOD_LABEL, periodOf } from "@/lib/amazon-ads/pacing-calc";
 import { PacingStartForm, PacingStopButton } from "./pacing";
 import { ymdHm } from "@/lib/format";
-import { CapForm, DecideButtons, DraftButtons, RatioForm, RegenerateButton, SaleButtons, SaleForm, SeriesPolicyForm, SkuRoleForm } from "./forms";
+import { SubcapForm, CapForm, DecideButtons, DraftButtons, RatioForm, RegenerateButton, SaleButtons, SaleForm, SeriesPolicyForm, SkuRoleForm } from "./forms";
 import { listSales, saleResult, type SaleRow } from "@/lib/amazon-ads/sale";
 import { listDrafts } from "@/lib/amazon-ads/create";
 import { MATCH_LABEL, SB_FORMAT_LABEL, SD_TACTIC_LABEL, SP_MATCH_LABEL, SP_SOURCE_LABEL, SP_TARGETING_NAME, sdTargetKey, sdTargetText, spTargetKey } from "@/lib/amazon-ads/create-calc";
@@ -68,7 +70,8 @@ async function Ads() {
     budgetCapStatus(),
   ]);
   const [pacing, campaigns, s30, s90] = await Promise.all([pacingView(), listCampaigns(), seriesSummary(30), seriesSummary(90)]);
-  const [policies, roles, diagnosis, sales] = await Promise.all([getSeriesPolicies(), listSkuRoles(), latestDiagnosis(), listSales()]);
+  const [policies, roles, diagnosis, sales, subcaps] = await Promise.all([getSeriesPolicies(), listSkuRoles(), latestDiagnosis(), listSales(), subcapStatus()]);
+  const componentTerms = await componentTermCandidates();
   const viab = roles.some((r) => r.kind === "parts") ? await partsViability(ratio) : new Map<number, Viability>();
   const saleResults = new Map(await Promise.all(sales.filter((x) => x.status === "ended").slice(0, 5).map(async (x) => [x.id, await saleResult(x)] as const)));
   const saleBudget = open.filter((p) => p.kind === "budget" && p.status === "proposed" && p.reason.startsWith("セール「"));
@@ -103,7 +106,12 @@ async function Ads() {
           )}
           <span className="text-xs text-stone-600">決める・変えるのは代表だけです。自動の処理は変えられず、外せません。</span>
         </div>
-        <CapForm cap={cs.cap} />
+        <div className="flex flex-col gap-2">
+          <CapForm cap={cs.cap} />
+          <p className="text-xs text-stone-600">内訳（片方がもう片方の予算を使い切らないように。決めていなければ全体の上限だけで止めます）</p>
+          <SubcapForm grp="pc" label="PC" cap={subcaps.pc.cap} used={subcaps.pc.used} />
+          <SubcapForm grp="parts" label="小物" cap={subcaps.parts.cap} used={subcaps.parts.used} />
+        </div>
       </section>
 
       <CampaignsSection campaigns={campaigns} />
@@ -346,6 +354,7 @@ async function Ads() {
       <SalesSection sales={sales} results={saleResults} campaigns={campaigns.filter((c) => c.adProduct === "sp" && c.state === "ENABLED").map((c) => ({ id: c.campaignId, name: c.name }))} />
       <DiagnosisSection d={diagnosis} />
       <RolesSection roles={roles} names={new Map(s90.rows.map((r) => [r.key, r.name]))} viab={viab} />
+      <ComponentTermsSection rows={componentTerms} />
 
       <section aria-labelledby="terms-h" className="flex flex-col gap-3">
         <h2 id="terms-h" className="text-lg font-bold">
@@ -735,6 +744,48 @@ function RolesSection({ roles, names, viab }: { roles: SkuRoleRow[]; names: Map<
                       </p>
                     );
                   })()}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+/** 部品の名前だけの検索語句 → 小物の広告のキーワード候補（追加設計書 14章）。見せるだけで、自動では足さない */
+function ComponentTermsSection({ rows }: { rows: RouteCandidate[] }) {
+  if (rows.length === 0) return null;
+  return (
+    <section aria-labelledby="comp-terms-h" className="flex flex-col gap-3">
+      <h2 id="comp-terms-h" className="text-lg font-bold">小物の広告のキーワード候補</h2>
+      <p className="text-sm leading-6 text-stone-700">PC の広告に来た、部品の名前だけの検索語句（直近90日）です。PC では除外を提案しています。同じ型番の小物を広告するときのキーワードに使えます。自動では足しません。</p>
+      <div className="overflow-x-auto rounded-lg border border-stone-300 bg-white">
+        <table className="w-full min-w-[40rem] text-sm">
+          <thead className="text-left text-stone-600">
+            <tr className="border-b border-stone-300">
+              <th className="px-4 py-2 font-medium">検索語句</th>
+              <th className="px-4 py-2 text-right font-medium">表示</th>
+              <th className="px-4 py-2 text-right font-medium">クリック</th>
+              <th className="px-4 py-2 font-medium">回せる小物</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.term} className="border-b border-stone-200 last:border-b-0">
+                <td className="px-4 py-2">
+                  {r.term}
+                  {r.already && <span className="ml-2 text-xs text-stone-600">（キーワードにあり）</span>}
+                </td>
+                <td className="px-4 py-2 text-right tabular-nums">{r.impressions.toLocaleString("ja-JP")}</td>
+                <td className="px-4 py-2 text-right tabular-nums">{r.clicks.toLocaleString("ja-JP")}</td>
+                <td className="px-4 py-2">
+                  {r.skus.map((k) => (
+                    <span key={k.id} className="mr-2 inline-block">
+                      <span className="font-mono text-xs">{k.code}</span> {k.name}
+                    </span>
+                  ))}
                 </td>
               </tr>
             ))}

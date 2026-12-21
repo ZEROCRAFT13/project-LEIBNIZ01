@@ -10,7 +10,7 @@ import { parseSpec } from "@/lib/amazon/listing-skus-calc";
 import { selfTargets, type SpTarget, type SpTargeting } from "@/lib/amazon-ads/create-calc";
 import { competitorCandidates, type CatalogItem } from "@/lib/amazon/catalog-calc";
 import { createSpApi, spApiConfigFromEnv, type CatalogApi } from "@/lib/amazon/sp-api";
-import { budgetCapStatus } from "@/lib/amazon-ads/cap";
+import { budgetCapStatus, subcapCheck, subcapStatus } from "@/lib/amazon-ads/cap";
 import { maxCpc, parsePlanAnswer, PLAN_PROMPT, planInputJson, planNames, planNumbers, splitBudgetBy, type PlanInput } from "@/lib/amazon-ads/plan-calc";
 import { targetAcosForSkus } from "@/lib/amazon-ads/proposals";
 import { query } from "@/lib/db";
@@ -82,6 +82,13 @@ export async function planWithClaude(
   );
   if (listings.length === 0 || listings.length !== new Set(listingIds).size) return { ok: false, message: "見つからないか、使っていない出品があります。" };
   const ordered = listingIds.map((id) => listings.find((l) => l.id === id)!).filter(Boolean);
+  // 内訳（PC／小物）の1日の上限も超えない（追加設計書 14章）
+  {
+    const kinds = await query<{ kind: string }>(`SELECT DISTINCT k.kind FROM core.skus k WHERE k.id = ANY($1::bigint[])`, [ordered.map((l) => l.sku_id)]);
+    const grp = kinds.length > 0 && kinds.every((k) => k.kind === "parts") ? "parts" : "pc";
+    const sub = subcapCheck(await subcapStatus(), grp, totalSplit);
+    if (!sub.ok) return { ok: false, message: sub.message };
+  }
   // 機種の役割が「広告しない」の出品は、新しい広告に入れない（追加設計書 6章）
   const noAds = await query<{ code: string }>(
     `SELECT DISTINCT k.code FROM core.ad_sku_roles r JOIN core.skus k ON k.id = r.sku_id WHERE r.role = 'none' AND r.sku_id = ANY($1::bigint[])`,

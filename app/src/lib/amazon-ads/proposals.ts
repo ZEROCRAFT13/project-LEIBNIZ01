@@ -1,6 +1,6 @@
 import "server-only";
 import { adsConfigFromEnv, breakevenAcosPct, type AdProduct, type AdsConfig } from "@/lib/amazon-ads/calc";
-import { budgetCapStatus, capCheck, clipBudgetIncreases } from "@/lib/amazon-ads/cap";
+import { budgetCapStatus, campaignGroups, capCheck, clipBudgetIncreases, subcapCheck, subcapStatus } from "@/lib/amazon-ads/cap";
 import { AdsError, createTargets, updateCampaign, updateTargets, type Fetch } from "@/lib/amazon-ads/client";
 import { getAdsAccess } from "@/lib/amazon-ads/connection";
 import {
@@ -162,7 +162,9 @@ export async function generateProposals(actor: Actor = SYSTEM, now: Date = new D
   for (const r of daily)
     if (!saleDays.has(`${r.campaign_id}\u0000${r.d}`)) daysOf.set(r.campaign_id, [...(daysOf.get(r.campaign_id) ?? []), { date: r.d, clicks: r.clicks, orders: r.orders, cost: r.cost, sales: r.sales }]);
   const sum = (rows: DayRow[]) => rows.reduce((a, r) => ({ clicks: a.clicks + r.clicks, orders: a.orders + r.orders, sales: a.sales + r.sales }), { clicks: 0, orders: 0, sales: 0 });
-  const groupOf = (skus: { kind: string }[]) => (skus.length > 0 && skus.every((k) => k.kind === "parts") ? "parts" : "pc");
+  // まとまり：PC はまとめて1つ。小物は商品の種類ごと（出品台帳のシリーズ。なければ機種）に分ける（追加設計書 14章）
+  const groupOf = (skus: { id: number; kind: string }[]): string =>
+    skus.length > 0 && skus.every((k) => k.kind === "parts") ? `parts:${keyOfSku.get(Math.min(...skus.map((k) => k.id))) ?? "other"}` : "pc";
   const groupTotals = new Map<string, { clicks: number; orders: number; sales: number }>();
   for (const c of campaigns) {
     if (c.ad_product !== "sp") continue;
@@ -178,7 +180,10 @@ export async function generateProposals(actor: Actor = SYSTEM, now: Date = new D
     const skus = c.skus ?? [];
     const group = groupOf(skus);
     const own = sum(daysOf.get(c.campaign_id) ?? []);
-    const gt = groupTotals.get(group) ?? null;
+    // 小物の種類に実績が足りなければ、小物全体で（成約率は PC と混ぜない）
+    const allParts = [...groupTotals.entries()].filter(([k]) => k.startsWith("parts:")).reduce((a, [, v]) => ({ clicks: a.clicks + v.clicks, orders: a.orders + v.orders, sales: a.sales + v.sales }), { clicks: 0, orders: 0, sales: 0 });
+    const own0 = groupTotals.get(group) ?? null;
+    const gt = group.startsWith("parts:") && !(own0 && own0.orders >= 5) ? allParts : own0;
     const need = requiredClicks(own, gt);
     // 広告している機種の損益分岐のうち、いちばん低いもの（いちばん厳しい）。機種が分からなければ全体
     const known = skus.map((s) => be.bySku.get(s.id)).filter((x): x is number => typeof x === "number");
@@ -287,7 +292,7 @@ export async function generateProposals(actor: Actor = SYSTEM, now: Date = new D
 
 type CampInfo = Map<
   string,
-  { target: number | null; active: boolean; skuIds: number[]; group: "pc" | "parts"; need: number; cap: number | null; reached: boolean; seriesKey: string | null }
+  { target: number | null; active: boolean; skuIds: number[]; group: string; need: number; cap: number | null; reached: boolean; seriesKey: string | null }
 >;
 
 /**
@@ -578,6 +583,10 @@ export async function approveProposal(
     const delta = p.kind === "budget" ? (p.proposed_value ?? 0) - (p.current_value ?? 0) : (p.daily_budget ?? 0);
     const ok = capCheck(cs.cap, cs.used, delta);
     if (!ok.ok) return ok;
+    // 内訳（PC／小物）の上限も超えない（追加設計書 14章）
+    const grp = (await campaignGroups()).get(p.campaign_id) ?? "pc";
+    const sub = subcapCheck(await subcapStatus(), grp, delta);
+    if (!sub.ok) return sub;
   }
   if ((p.kind === "keyword_add" || p.kind === "keyword_negative") && (p.ad_product === "sd" || !p.ad_group_id || !p.keyword))
     return { ok: false, message: "この案は反映できません（広告グループかキーワードがありません）。" };
