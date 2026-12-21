@@ -21,3 +21,12 @@ describe("スペック指名の語句", () => {
     expect(specKeywords(many)).toHaveLength(30);
   });
 });
+
+import { minBudgetPerCampaign } from "@/lib/amazon-ads/spec-calc";
+describe("本数の上限（1本に1日10クリックぶん）", () => {
+  it("平均のクリック単価 × 10 を100円単位で切り上げ。クリックが50回より少なければ確かめない", () => {
+    expect(minBudgetPerCampaign(1000, 80000)).toBe(800); // 80円 × 10
+    expect(minBudgetPerCampaign(300, 25000)).toBe(900); // 83.3円 × 10 = 833 → 900
+    expect(minBudgetPerCampaign(49, 5000)).toBeNull();
+  });
+});

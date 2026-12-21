@@ -49,7 +49,9 @@ export function parseKeywordLines(text: string): { ok: true; keywords: DraftKeyw
 export type SpTargeting = "auto" | "manual" | "product";
 
 /** listingIds：広告する出品（SKU）。1つのキャンペーンに複数入れられる（バリエーションの子など）。listingId は最初のもの。spTargets は商品ターゲティングだけ */
-export type DraftInput = { targeting: SpTargeting; name: string; listingId: number; listingIds: number[]; dailyBudget: number; defaultBid: number; keywords: DraftKeyword[]; spTargets?: SpTarget[] };
+/** 追加の広告グループ（SP マニュアル。GPU ごとのスペック指名など。追加設計書 6章） */
+export type ExtraGroup = { key: string; name: string; listingIds: number[]; keywords: DraftKeyword[] };
+export type DraftInput = { targeting: SpTargeting; name: string; listingId: number; listingIds: number[]; dailyBudget: number; defaultBid: number; keywords: DraftKeyword[]; spTargets?: SpTarget[]; extraGroups?: ExtraGroup[] };
 
 /** 広告する出品の並び（重なりは1つに）。空・多すぎる・形のちがうものは null */
 export function parseListingIds(v: unknown[]): number[] | null {

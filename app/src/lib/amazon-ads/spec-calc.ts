@@ -22,3 +22,12 @@ export function specKeywords(specs: { cpu: string | null; gpu: string | null }[]
   for (const g of gpus) for (const c of cpus) add(`${g} ${c}`);
   return out.slice(0, max).map((keyword) => ({ keyword, matchType: "EXACT" as const, bid: null }));
 }
+
+/**
+ * 本数の上限（追加設計書 6章）：1本のキャンペーンに置く1日の予算の最低（平均のクリック単価 × 10、100円単位で切り上げ）。
+ * クリックが50回より少なければ出さない（null）
+ */
+export function minBudgetPerCampaign(clicks: number, cost: number): number | null {
+  if (clicks < 50 || cost <= 0) return null;
+  return Math.ceil(((cost / clicks) * 10) / 100) * 100;
+}

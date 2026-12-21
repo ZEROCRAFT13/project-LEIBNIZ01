@@ -233,6 +233,20 @@ async function Ads() {
                     </ul>
                   </details>
                 )}
+                {d.extraGroups.length > 0 && (
+                  <details className="text-sm">
+                    <summary className="cursor-pointer text-stone-700">
+                      広告グループ：主力（上のキーワード）＋スペック指名 {d.extraGroups.length}つ（1日の予算はキャンペーンで共有）
+                    </summary>
+                    <ul className="mt-1 flex flex-col gap-1 pl-4 text-xs">
+                      {d.extraGroups.map((g) => (
+                        <li key={g.key}>
+                          <span className="font-medium">{g.name}</span>（出品 {g.listingIds.length}件）：<span className="font-mono">{g.keywords.map((k) => k.keyword).join("、")}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
                 {d.spTargets.length > 0 && (
                   <details className="text-sm">
                     <summary className="cursor-pointer text-stone-700">

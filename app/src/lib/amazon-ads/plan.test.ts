@@ -57,7 +57,7 @@ describe("Claude に新しい広告の設定を考えてもらう", () => {
       ],
       note: "おすすめキーワードを中心に、型番の言葉は完全一致にしました。",
     });
-    const r = await planWithClaude(owner, [l1, l2], 1500, { config, f: ads, claudeFetch: claude(answer), env, now: new Date("2026-12-16T03:00:00Z") });
+    const r = await planWithClaude(owner, [l1, l2], 1500, { campaignFloor: null, config, f: ads, claudeFetch: claude(answer), env, now: new Date("2026-12-16T03:00:00Z") });
     expect(r).toMatchObject({ ok: true });
     if (!r.ok) return;
     expect(askedAsins).toEqual(["B0ZBDUMMY1", "B0ZBDUMMY2"]);
@@ -76,9 +76,13 @@ describe("Claude に新しい広告の設定を考えてもらう", () => {
       { keyword: "rtx5070 pc", matchType: "EXACT", bid: 60 },
       { keyword: "白いゲーミングpc", matchType: "BROAD", bid: null },
     ]);
-    // そのあとに、機種の名前から作ったスペック指名の語句（完全一致。Claude の案とは別。追加設計書 8章）
-    expect(manual.keywords.slice(3).length).toBeGreaterThan(0);
-    expect(manual.keywords.slice(3).every((k: { matchType: string; keyword: string }) => k.matchType === "EXACT" && /ゲーミングPC|デスクトップ|Ryzen|Core|RTX|RX/i.test(k.keyword))).toBe(true);
+    // GPU が読めた機種は、GPU ごとのスペック指名の広告グループに分ける（完全一致。Claude の案とは別。追加設計書 6章・8章）
+    expect(manual.keywords).toHaveLength(3);
+    expect(manual.extraGroups.length).toBeGreaterThan(0);
+    for (const g of manual.extraGroups) {
+      expect(g.listingIds.length).toBeGreaterThan(0);
+      expect(g.keywords.every((k: { matchType: string }) => k.matchType === "EXACT")).toBe(true);
+    }
     const [call] = await query<{ route: string; purpose: string; contains_pii: boolean; status: string }>(
       `SELECT c.route, c.purpose, c.contains_pii, c.status FROM core.ai_calls c JOIN core.ad_campaign_drafts d ON d.ai_call_id = c.id WHERE d.id = $1`,
       [auto.id],
@@ -88,13 +92,13 @@ describe("Claude に新しい広告の設定を考えてもらう", () => {
 
   it("考えの説明に入力にない数字があれば使わない。答えの形がちがう・鍵がないときは作らない", async () => {
     const answer = JSON.stringify({ label: "数字テスト", keywords: [{ keyword: "ゲーミングpc", matchType: "EXACT" }], note: "1日 3,000円 にすると売れます。" });
-    const r = await planWithClaude(owner, [l1], 1000, { config, f: ads, claudeFetch: claude(answer), env });
+    const r = await planWithClaude(owner, [l1], 1000, { campaignFloor: null, config, f: ads, claudeFetch: claude(answer), env });
     if (!r.ok) throw new Error(r.message);
     const d = (await listDrafts()).open.find((x) => x.id === r.draftIds[0])!;
     expect(d).toMatchObject({ byAi: true, aiNote: null });
-    expect(await planWithClaude(owner, [l1], 1000, { config, f: ads, claudeFetch: claude("わかりません"), env })).toMatchObject({ ok: false, message: expect.stringContaining("形") });
-    expect(await planWithClaude(owner, [l1], 1000, { config, f: ads, claudeFetch: claude("{}"), env: {} })).toMatchObject({ ok: false, message: expect.stringContaining("Claude API") });
-    expect(await planWithClaude(owner, [999999], 1000, { config, f: ads, claudeFetch: claude("{}"), env })).toMatchObject({ ok: false });
+    expect(await planWithClaude(owner, [l1], 1000, { campaignFloor: null, config, f: ads, claudeFetch: claude("わかりません"), env })).toMatchObject({ ok: false, message: expect.stringContaining("形") });
+    expect(await planWithClaude(owner, [l1], 1000, { campaignFloor: null, config, f: ads, claudeFetch: claude("{}"), env: {} })).toMatchObject({ ok: false, message: expect.stringContaining("Claude API") });
+    expect(await planWithClaude(owner, [999999], 1000, { campaignFloor: null, config, f: ads, claudeFetch: claude("{}"), env })).toMatchObject({ ok: false });
   });
 
   it("選んだ種類（オート・マニュアル・商品ターゲティング）をまとめて作る。予算は割合で分け、競合はカタログで見つかった商品から選ぶ", async () => {
@@ -118,6 +122,7 @@ describe("Claude に新しい広告の設定を考えてもらう", () => {
       note: "近い機種と競合を狙います。",
     });
     const r = await planWithClaude(owner, [l1], 1500, {
+      campaignFloor: null,
       config, f: ads, claudeFetch: claude(answer), env, now: new Date("2026-12-16T03:00:00Z"),
       weights: { auto: 3, manual: 5, product: 2 }, catalog,
     });
@@ -143,12 +148,21 @@ describe("Claude に新しい広告の設定を考えてもらう", () => {
 
   it("商品ターゲティングだけ：キーワードは要らない。カタログを探せない環境では、ほかの狙う先で作る", async () => {
     const answer = JSON.stringify({ label: "商品だけ", keywords: [], categories: ["2151981051"], competitors: [], own: [], note: "" });
-    const r = await planWithClaude(owner, [l1], 500, { config, f: ads, claudeFetch: claude(answer), env, weights: { product: 1 }, catalog: null });
+    const r = await planWithClaude(owner, [l1], 500, { campaignFloor: null, config, f: ads, claudeFetch: claude(answer), env, weights: { product: 1 }, catalog: null });
     if (!r.ok) throw new Error(r.message);
     expect(r.draftIds).toHaveLength(1);
     expect(r.message).toContain("SP-API のカタログを探せない");
     const d = (await listDrafts()).open.find((x) => x.id === r.draftIds[0])!;
     expect(d).toMatchObject({ targeting: "product", dailyBudget: 500 });
-    expect(await planWithClaude(owner, [l1], 500, { config, f: ads, claudeFetch: claude(answer), env, weights: {} })).toMatchObject({ ok: false });
+    expect(await planWithClaude(owner, [l1], 500, { campaignFloor: null, config, f: ads, claudeFetch: claude(answer), env, weights: {} })).toMatchObject({ ok: false });
+  });
+});
+
+describe("本数の上限", () => {
+  it("1本あたりの予算が1日10クリックぶんに届かなければ作らない", async () => {
+    const answer = JSON.stringify({ label: "本数", keywords: [{ keyword: "ゲーミングpc", matchType: "EXACT" }], note: "" });
+    // 1,000円を2本に分けると500円ずつ。最低800円に届かない
+    const r = await planWithClaude(owner, [l1], 1000, { campaignFloor: 800, config, f: ads, claudeFetch: claude(answer), env });
+    expect(r).toMatchObject({ ok: false, message: expect.stringContaining("1日10クリックぶん") });
   });
 });

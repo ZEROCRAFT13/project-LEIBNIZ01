@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { adsConfigFromEnv } from "@/lib/amazon-ads/calc";
 import { saveAdsConnection } from "@/lib/amazon-ads/connection";
-import { createFromDraft, discardDraft, listDrafts, saveDraft } from "@/lib/amazon-ads/create";
+import { saveSpDrafts, createFromDraft, discardDraft, listDrafts, saveDraft } from "@/lib/amazon-ads/create";
 import { getPool, query } from "@/lib/db";
 
 const config = adsConfigFromEnv({ ADS_CLIENT_ID: "amzn1.application-oa2-client.test", ADS_CLIENT_SECRET: "cs", ADS_TOKEN_KEY: Buffer.alloc(32, 7).toString("base64") })!;
@@ -117,6 +117,30 @@ describe("新しい広告の作成", () => {
       "/adsApi/v1/create/targets",
     ]);
     expect(calls[4].body.targets.map((t) => t.bid)).toEqual([{ bid: 60 }, { bid: 50 }]);
+  });
+
+  it("広告グループを複数：主力のあとに、追加の広告グループごとに 広告グループ → 広告 → キーワード を作る（1日の予算はキャンペーンで共有）", async () => {
+    calls.length = 0;
+    const r = await saveSpDrafts(owner, [{
+      targeting: "manual", name: "テスト 複数グループ", listingId: listing, listingIds: [listing], dailyBudget: 2000, defaultBid: 50,
+      keywords: [{ keyword: "ゲーミングpc 白", matchType: "EXACT", bid: null }],
+      extraGroups: [{ key: "gpu1", name: "テスト 複数グループ RTX 5060", listingIds: [listing], keywords: [{ keyword: "RTX 5060 ゲーミングPC", matchType: "EXACT", bid: null }] }],
+    }]);
+    if (!r.ok) throw new Error(r.message);
+    expect(await createFromDraft(owner, r.ids[0], config, fake)).toMatchObject({ ok: true });
+    expect(calls.map((c) => c.path)).toEqual([
+      "/adsApi/v1/create/campaigns",
+      "/adsApi/v1/create/adGroups",
+      "/adsApi/v1/create/ads",
+      "/adsApi/v1/create/targets",
+      "/adsApi/v1/create/adGroups",
+      "/adsApi/v1/create/ads",
+      "/adsApi/v1/create/targets",
+    ]);
+    expect((calls[4].body as unknown as { adGroups: { name: string }[] }).adGroups[0].name).toBe("テスト 複数グループ RTX 5060");
+    expect((calls[6].body as unknown as { targets: { targetDetails: { keywordTarget: { keyword: string } } }[] }).targets[0].targetDetails.keywordTarget.keyword).toBe("RTX 5060 ゲーミングPC");
+    const d = (await listDrafts()).recent.find((x) => x.id === r.ids[0])!;
+    expect(d.extraGroups).toHaveLength(1);
   });
 
   it("下書きは破棄できる。破棄・作成したものは書き換えられない", async () => {

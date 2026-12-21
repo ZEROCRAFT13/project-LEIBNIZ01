@@ -50,6 +50,7 @@ import {
   type SpTargeting,
 } from "@/lib/amazon-ads/create-calc";
 import { budgetCapStatus, capCheck } from "@/lib/amazon-ads/cap";
+import type { ExtraGroup } from "@/lib/amazon-ads/create-calc";
 import { query, withActor, type Actor } from "@/lib/db";
 import { todayJst } from "@/lib/format";
 
@@ -109,9 +110,10 @@ export async function saveSpDrafts(
         if (self.length > 0) return { ok: false as const, message: `広告する商品そのものは狙えません（${self.slice(0, 3).join("、")}）。` };
       }
       const r = await c.query<{ id: number }>(
-        `INSERT INTO core.ad_campaign_drafts (ad_product, targeting, name, listing_id, daily_budget, default_bid, keywords, sp_targets, ai_note, ai_call_id, created_by)
-         VALUES ('sp', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
-        [d.targeting, d.name, ids[0], d.dailyBudget, d.defaultBid, JSON.stringify(d.keywords), JSON.stringify(spTargets), d.aiCallId ? (d.aiNote ?? "") || null : null, d.aiCallId ?? null, userId],
+        `INSERT INTO core.ad_campaign_drafts (ad_product, targeting, name, listing_id, daily_budget, default_bid, keywords, sp_targets, ai_note, ai_call_id, created_by, extra_groups)
+         VALUES ('sp', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+        [d.targeting, d.name, ids[0], d.dailyBudget, d.defaultBid, JSON.stringify(d.keywords), JSON.stringify(spTargets), d.aiCallId ? (d.aiNote ?? "") || null : null, d.aiCallId ?? null, userId,
+         JSON.stringify(d.targeting === "manual" ? (d.extraGroups ?? []).filter((g) => g.listingIds.every((x) => ids.includes(x))) : [])],
       );
       const id = Number(r.rows[0].id);
       await insertDraftListings(c, id, ids);
@@ -161,6 +163,8 @@ export async function saveSbDraft(userId: number, d: SbDraftInput): Promise<{ ok
 
 export type DraftRow = {
   id: number;
+  /** 追加の広告グループ（SP マニュアル） */
+  extraGroups: ExtraGroup[];
   adProduct: "sp" | "sb" | "sd";
   targeting: SpTargeting;
   name: string;
@@ -203,7 +207,7 @@ const DRAFT_SELECT = `SELECT d.id::int AS id, d.ad_product AS "adProduct", d.tar
         d.tactic, d.sd_targets AS "sdTargets", d.sp_targets AS "spTargets", d.targets_done AS "targetsDone", d.status,
         d.sb_format AS "sbFormat", d.brand_name AS "brandName", d.headline, d.video_asset_id AS "videoAssetId",
         d.sb_asins AS "sbAsins", d.sb_cards AS "sbCards", d.landing_type AS "landingType",
-        d.ai_note AS "aiNote", (d.ai_call_id IS NOT NULL) AS "byAi",
+        d.ai_note AS "aiNote", (d.ai_call_id IS NOT NULL) AS "byAi", d.extra_groups AS "extraGroups",
         d.campaign_id AS "campaignId", d.error, d.created_at AS "createdAt", d.decided_at AS "decidedAt"
    FROM core.ad_campaign_drafts d JOIN core.amazon_listings l ON l.id = d.listing_id JOIN core.skus s ON s.id = l.sku_id`;
 
@@ -264,8 +268,10 @@ export async function createFromDraft(userId: number, id: number, config: AdsCon
     landing_type: SbLandingType | null;
     sb_asins: string[];
     sb_cards: SbCard[];
+    extra_groups: ExtraGroup[];
+    extra_done: Record<string, { adGroupId?: string; ads?: boolean; keywordsDone?: string[] }>;
   }>(
-    `SELECT d.targeting, d.name, d.daily_budget, d.default_bid, d.keywords, d.keywords_done, d.status, d.campaign_id, d.ad_group_id, d.ad_id, l.seller_sku, l.active,
+    `SELECT d.extra_groups, d.extra_done, d.targeting, d.name, d.daily_budget, d.default_bid, d.keywords, d.keywords_done, d.status, d.campaign_id, d.ad_group_id, d.ad_id, l.seller_sku, l.active,
             d.ad_product, d.tactic, d.sd_targets, d.sp_targets, d.targets_done, l.asin,
             d.sb_format, d.brand_entity_id, d.brand_name, d.headline, d.landing_url, d.video_asset_id, d.video_asset_version, d.logo_asset_id, d.logo_asset_version,
             d.landing_type, d.sb_asins, d.sb_cards
@@ -335,7 +341,17 @@ export async function createFromDraft(userId: number, id: number, config: AdsCon
   }
   {
     // 広告は出品（SKU）ごと。作れていないものだけ作る
-    const todo = listings.length > 0 ? listings.filter((l) => !l.adId) : d.ad_id ? [] : [{ listingId: 0, sellerSku: d.seller_sku, active: true, adId: null }];
+    let todo = listings.length > 0 ? listings.filter((l) => !l.adId) : d.ad_id ? [] : [{ listingId: 0, sellerSku: d.seller_sku, active: true, adId: null }];
+    // 広告グループを分けた下書きでは、役割が「スペック指名だけ」の機種を主力（最初の広告グループ）に入れない
+    if (d.extra_groups.length > 0 && todo.length > 0) {
+      const spec = new Set(
+        (await query<{ id: number }>(
+          `SELECT l.id::int AS id FROM core.amazon_listings l JOIN core.ad_sku_roles r ON r.sku_id = l.sku_id WHERE r.role = 'spec_only' AND l.id = ANY($1::bigint[])`,
+          [todo.map((l) => l.listingId)],
+        )).map((r) => r.id),
+      );
+      todo = todo.filter((l) => !spec.has(l.listingId));
+    }
     if (todo.length > 0) {
       const r = await step(() => createV1(call, "ads", createAdBody(adGroupId!, todo.map((l) => l.sellerSku)), f));
       const se = stepError(r);
@@ -356,6 +372,46 @@ export async function createFromDraft(userId: number, id: number, config: AdsCon
       for (const i of t.done) if (todo[i]) done.add(key(todo[i]));
       await set(`UPDATE core.ad_campaign_drafts SET keywords_done = $2 WHERE id = $1`, [id, JSON.stringify([...done])]);
       if (t.error) return fail(`キーワード（${todo.length - t.done.length}件）：${t.error}`);
+    }
+  }
+  // 追加の広告グループ（GPU ごとのスペック指名など）：作れていないところから作る（作れたところは extra_done に残す）
+  if (d.targeting === "manual" && d.extra_groups.length > 0) {
+    const doneMap = { ...(d.extra_done ?? {}) };
+    const save = () => set(`UPDATE core.ad_campaign_drafts SET extra_done = $2 WHERE id = $1`, [id, JSON.stringify(doneMap)]);
+    for (const g of d.extra_groups) {
+      const st = (doneMap[g.key] ??= {});
+      if (!st.adGroupId) {
+        const r = await step(() => createV1(call, "adGroups", createAdGroupBody(campaignId!, g.name.slice(0, 120), d.default_bid), f));
+        if (r && typeof r === "object" && "error" in r && typeof r.error === "string" && !("success" in r)) return fail(r.error);
+        const got = createdId(r, "adGroup", "adGroupId");
+        if (!got.ok) return fail(`広告グループ「${g.name}」：${got.error}`);
+        st.adGroupId = got.id;
+        await save();
+      }
+      if (!st.ads) {
+        const skus = listings.filter((l) => g.listingIds.includes(l.listingId)).map((l) => l.sellerSku);
+        if (skus.length > 0) {
+          const r = await step(() => createV1(call, "ads", createAdBody(st.adGroupId!, skus), f));
+          const se = stepError(r);
+          if (se) return fail(se);
+          const got = createdAds(r);
+          if (got.error) return fail(`広告グループ「${g.name}」の広告：${got.error}`);
+        }
+        st.ads = true;
+        await save();
+      }
+      const kkey = (k: DraftKeyword) => `${k.matchType}:${k.keyword}`;
+      const kd = new Set(st.keywordsDone ?? []);
+      const ktodo = g.keywords.filter((k) => !kd.has(kkey(k)));
+      if (ktodo.length > 0) {
+        const r = await step(() => createTargets(call, createKeywordsBody(st.adGroupId!, ktodo, d.default_bid), f));
+        if (r && typeof r === "object" && "error" in r && typeof r.error === "string" && !("success" in r)) return fail(r.error);
+        const t = createdTargets(r);
+        for (const i of t.done) if (ktodo[i]) kd.add(kkey(ktodo[i]));
+        st.keywordsDone = [...kd];
+        await save();
+        if (t.error) return fail(`広告グループ「${g.name}」のキーワード（${ktodo.length - t.done.length}件）：${t.error}`);
+      }
     }
   }
   if (d.targeting === "product") {
