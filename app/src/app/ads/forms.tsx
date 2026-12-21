@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
-import { approveAction, capAction, createDraftAction, discardDraftAction, ratioAction, regenerateAction, rejectAction, seriesPolicyAction, skuRoleAction, type AdsActionState } from "./actions";
+import { approveAction, capAction, createDraftAction, discardDraftAction, ratioAction, regenerateAction, rejectAction, seriesPolicyAction, skuRoleAction, registerSaleAction, saleDecisionAction, type AdsActionState } from "./actions";
 
 function Message({ state }: { state: AdsActionState }) {
   if (!state) return null;
@@ -190,6 +190,45 @@ export function SkuRoleForm({ skuId, role, note }: { skuId: number; role: string
       <button type="submit" disabled={pending} className={btnCls}>
         保存
       </button>
+      <Message state={s} />
+    </form>
+  );
+}
+
+/** セールを登録する（承認は別に押す） */
+export function SaleForm({ campaigns }: { campaigns: { id: string; name: string }[] }) {
+  const [s, act, pending] = useActionState(registerSaleAction, null);
+  return (
+    <form action={act} className="flex flex-col gap-2 text-sm">
+      <div className="flex flex-wrap items-center gap-3">
+        <label className="flex items-center gap-1">名前<input name="name" required maxLength={100} className="w-48 rounded-md border border-[#cfcfc8] px-2 py-1" /></label>
+        <label className="flex items-center gap-1">開始<input name="starts" type="datetime-local" required className="rounded-md border border-[#cfcfc8] px-2 py-1" /></label>
+        <label className="flex items-center gap-1">終了<input name="ends" type="datetime-local" required className="rounded-md border border-[#cfcfc8] px-2 py-1" /></label>
+        <label className="flex items-center gap-1">入札の倍率<input name="bidPct" type="number" min={100} max={200} step={5} defaultValue={130} className={`${inputCls} w-20`} />%</label>
+        <label className="flex items-center gap-1">1日の予算の上乗せ（1本あたり）<input name="budgetAdd" type="number" min={0} step={100} defaultValue={0} className={`${inputCls} w-24`} />円</label>
+      </div>
+      <fieldset className="flex flex-wrap gap-x-4 gap-y-1">
+        <legend className="text-xs text-stone-600">対象のキャンペーン（SP。時間帯の自動運用に入っているものに倍率が掛かります）</legend>
+        {campaigns.map((c) => (
+          <label key={c.id} className="flex items-center gap-1 text-xs">
+            <input type="checkbox" name="campaignId" value={c.id} />
+            {c.name}
+          </label>
+        ))}
+      </fieldset>
+      <button type="submit" disabled={pending} className={`${btnCls} self-start`}>登録する</button>
+      <Message state={s} />
+    </form>
+  );
+}
+
+export function SaleButtons({ id, canApprove, canCancel }: { id: number; canApprove: boolean; canCancel: boolean }) {
+  const [s, act, pending] = useActionState(saleDecisionAction, null);
+  return (
+    <form action={act} className="flex flex-wrap items-center gap-2">
+      <input type="hidden" name="id" value={id} />
+      {canApprove && <button type="submit" name="do" value="approve" disabled={pending} className={`${btnCls} border-blue-800 text-[#1a44b8]`}>承認する</button>}
+      {canCancel && <button type="submit" name="do" value="cancel" disabled={pending} className={btnCls}>取り消す</button>}
       <Message state={s} />
     </form>
   );

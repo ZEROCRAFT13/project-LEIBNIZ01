@@ -21,7 +21,8 @@ import { pacingView, type PacingView } from "@/lib/amazon-ads/pacing";
 import { jstHourMinute, PERIOD_LABEL, periodOf } from "@/lib/amazon-ads/pacing-calc";
 import { PacingStartForm, PacingStopButton } from "./pacing";
 import { ymdHm } from "@/lib/format";
-import { CapForm, DecideButtons, DraftButtons, RatioForm, RegenerateButton, SeriesPolicyForm, SkuRoleForm } from "./forms";
+import { CapForm, DecideButtons, DraftButtons, RatioForm, RegenerateButton, SaleButtons, SaleForm, SeriesPolicyForm, SkuRoleForm } from "./forms";
+import { listSales, saleResult, type SaleRow } from "@/lib/amazon-ads/sale";
 import { listDrafts } from "@/lib/amazon-ads/create";
 import { MATCH_LABEL, SB_FORMAT_LABEL, SD_TACTIC_LABEL, SP_MATCH_LABEL, SP_SOURCE_LABEL, SP_TARGETING_NAME, sdTargetKey, sdTargetText, spTargetKey } from "@/lib/amazon-ads/create-calc";
 
@@ -66,7 +67,9 @@ async function Ads() {
     budgetCapStatus(),
   ]);
   const [pacing, campaigns, s30, s90] = await Promise.all([pacingView(), listCampaigns(), seriesSummary(30), seriesSummary(90)]);
-  const [policies, roles, diagnosis] = await Promise.all([getSeriesPolicies(), listSkuRoles(), latestDiagnosis()]);
+  const [policies, roles, diagnosis, sales] = await Promise.all([getSeriesPolicies(), listSkuRoles(), latestDiagnosis(), listSales()]);
+  const saleResults = new Map(await Promise.all(sales.filter((x) => x.status === "ended").slice(0, 5).map(async (x) => [x.id, await saleResult(x)] as const)));
+  const saleBudget = open.filter((p) => p.kind === "budget" && p.status === "proposed" && p.reason.startsWith("セール「"));
   const nowHour = jstHourMinute(new Date()).hour;
   return (
     <>
@@ -77,6 +80,12 @@ async function Ads() {
         </p>
       </header>
 
+      {saleBudget.length > 0 && (
+        <section aria-label="セールの予算の承認待ち" className="rounded-lg border-2 border-red-700 bg-red-50 px-5 py-3 text-sm">
+          <p className="font-bold text-red-800">【至急】セールの1日の予算の変更が承認待ちです（{saleBudget.length}本）</p>
+          <p className="mt-1 text-stone-800">下の「承認待ちの案」で「承認して反映」を押すと変わります。押すまで予算は変わりません。</p>
+        </section>
+      )}
       <section aria-label="広告の1日の上限" className="flex flex-wrap items-start justify-between gap-4 rounded-lg border border-stone-300 bg-white px-5 py-4">
         <div className="flex flex-col gap-1 text-sm">
           <span className="font-bold">広告の1日の上限（配信中のキャンペーンの予算の合計）</span>
@@ -332,6 +341,7 @@ async function Ads() {
       </section>
 
       <SeriesSection s30={s30} s90={s90} policies={policies} ratio={ratio} />
+      <SalesSection sales={sales} results={saleResults} campaigns={campaigns.filter((c) => c.adProduct === "sp" && c.state === "ENABLED").map((c) => ({ id: c.campaignId, name: c.name }))} />
       <DiagnosisSection d={diagnosis} />
       <RolesSection roles={roles} names={new Map(s90.rows.map((r) => [r.key, r.name]))} />
 
@@ -723,3 +733,41 @@ function RolesSection({ roles, names }: { roles: SkuRoleRow[]; names: Map<string
     </section>
   );
 }
+
+const SALE_STATUS: Record<SaleRow["status"], string> = { registered: "承認待ち", approved: "承認済み（開始前）", active: "セール中", ended: "終わった", cancelled: "取り消し", blocked: "始められなかった" };
+
+/** セール（追加設計書 7章）。入札の倍率は承認した期間だけ自動。予算の上乗せ・戻しは案を承認して反映 */
+function SalesSection({ sales, results, campaigns }: { sales: SaleRow[]; results: Map<number, { during: SaleTotals; before: SaleTotals }>; campaigns: { id: string; name: string }[] }) {
+  const t = (d: Date) => d.toLocaleString("ja-JP", { timeZone: "Asia/Tokyo", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  const line = (x: SaleTotals) => `表示 ${x.impressions.toLocaleString("ja-JP")}・クリック ${x.clicks.toLocaleString("ja-JP")}・広告費 ${x.cost.toLocaleString("ja-JP")}円・注文 ${x.orders}・売上 ${x.sales.toLocaleString("ja-JP")}円`;
+  return (
+    <section aria-labelledby="sale-h" className="flex flex-col gap-3 rounded-lg border border-stone-300 bg-white px-5 py-4">
+      <h2 id="sale-h" className="text-lg font-bold">セール</h2>
+      <p className="text-sm leading-6 text-stone-700">
+        承認したセールの期間だけ、時間帯の自動運用が入札に倍率を掛けます（基本の入札 × 時間帯の割合 × 倍率。1クリックの上限・1日の上限は超えません）。1日の予算の上乗せは、承認したときに予算の案を作り、承認して反映します（自動では変えません）。終わったら戻す案を出します。セールの日は、ふだんの判定の集計から外します。
+      </p>
+      <SaleForm campaigns={campaigns} />
+      {sales.length > 0 && (
+        <ul className="flex flex-col gap-2">
+          {sales.map((x) => (
+            <li key={x.id} className="flex flex-col gap-1 rounded-md border border-stone-200 px-3 py-2 text-sm">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-medium">{x.name}</span>
+                <Tag tone={x.status === "active" ? "blue" : x.status === "registered" ? "amber" : "gray"}>{SALE_STATUS[x.status]}</Tag>
+                <span className="text-stone-700">{t(x.startsAt)} 〜 {t(x.endsAt)}・倍率 {x.bidPct}%・上乗せ {x.budgetAdd.toLocaleString("ja-JP")}円 × {x.campaignIds.length}本</span>
+              </div>
+              {x.blockReason && <p className="text-xs text-red-800">{x.blockReason}</p>}
+              {results.get(x.id) && (
+                <p className="text-xs leading-5 text-stone-700">
+                  期間中：{line(results.get(x.id)!.during)}<br />直前の同じ長さ：{line(results.get(x.id)!.before)}
+                </p>
+              )}
+              {["registered", "approved", "active"].includes(x.status) && <SaleButtons id={x.id} canApprove={x.status === "registered"} canCancel />}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+type SaleTotals = { impressions: number; clicks: number; cost: number; orders: number; sales: number };
