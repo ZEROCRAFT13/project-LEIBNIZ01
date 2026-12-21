@@ -1,0 +1,56 @@
+// 方針表と週1回の診断の決まり（追加設計書 5章・6章・9章）。数字・言葉は作ったダミー
+import { describe, expect, it } from "vitest";
+import { diagnosisMetrics, parseDiagnosis, parsePct, suggestRatio, weekStart } from "@/lib/amazon-ads/policy-calc";
+
+describe("TACoS で決めた割合を動かす案", () => {
+  const base = { tacosPct: 3, targetPct: 5, ratioPct: 80, clicks: 400, need: 300 };
+  it("TACoS が目標より2割以上低ければ10ポイント上げる（100%まで）、目標を超えたら下げる（50%まで）", () => {
+    expect(suggestRatio(base)?.proposed).toBe(90);
+    expect(suggestRatio({ ...base, ratioPct: 95 })?.proposed).toBe(100);
+    expect(suggestRatio({ ...base, ratioPct: 100 })).toBeNull();
+    expect(suggestRatio({ ...base, tacosPct: 6 })?.proposed).toBe(70);
+    expect(suggestRatio({ ...base, tacosPct: 6, ratioPct: 55 })?.proposed).toBe(50);
+    expect(suggestRatio({ ...base, tacosPct: 6, ratioPct: 50 })).toBeNull();
+    expect(suggestRatio({ ...base, tacosPct: 4.5 })).toBeNull(); // 目標の8割（4%）以上・目標以下
+  });
+  it("クリックが要るクリック数に届かない・目標がない・TACoS が出ないときは出さない", () => {
+    expect(suggestRatio({ ...base, clicks: 299 })).toBeNull();
+    expect(suggestRatio({ ...base, targetPct: null })).toBeNull();
+    expect(suggestRatio({ ...base, tacosPct: null })).toBeNull();
+  });
+  it("画面の％の読み方", () => {
+    expect(parsePct("", 50, 100)).toBeNull();
+    expect(parsePct("８０", 50, 100)).toBe(80);
+    expect(parsePct("4.25", 0.1, 100, 1)).toBe(4.3);
+    expect(parsePct("120", 50, 100)).toBe("bad");
+    expect(parsePct("abc", 50, 100)).toBe("bad");
+  });
+});
+
+describe("週1回の診断", () => {
+  it("クリック率・広告の成約率・ページ全体の成約率・広告を除いた流入（目安）・TACoS", () => {
+    expect(diagnosisMetrics({ impressions: 20000, clicks: 300, cost: 24000, adOrders: 3, adSales: 450000, sessions: 900, units: 9, totalSales: 1200000 })).toEqual({
+      ctrPct: 1.5, adCvrPct: 1, pageCvrPct: 1, organicSessions: 600, tacosPct: 2, cost: 24000, clicks: 300, sessions: 900,
+    });
+    expect(diagnosisMetrics({ impressions: 0, clicks: 0, cost: 0, adOrders: 0, adSales: 0, sessions: 0, units: 0, totalSales: 0 })).toMatchObject({ ctrPct: null, pageCvrPct: null, organicSessions: null, tacosPct: null });
+  });
+  it("週のはじめは月曜", () => {
+    expect(weekStart("2026-12-21")).toBe("2026-12-21"); // 月
+    expect(weekStart("2026-12-27")).toBe("2026-12-21"); // 日
+    expect(weekStart("2026-12-23")).toBe("2026-12-21");
+  });
+  it("Claude の答え：知っているシリーズだけ、各3つまで、入力にない数字の文は捨てる", () => {
+    const input = '{"ctrPct":1.5,"adCvrPct":1}';
+    const ok = (s: string) => (s.match(/\d+(\.\d+)?/g) ?? []).every((n) => input.includes(n));
+    const v = parseDiagnosis(
+      { series: [
+        { key: "series:1", adFixes: ["クリック率 1.5% は低いのでメイン画像を見直す", "入札を 37% 上げる", "a", "b", "c"], pageFixes: ["成約率 1% なので価格を見直す"] },
+        { key: "series:9", adFixes: ["知らないシリーズ"] },
+      ] },
+      new Set(["series:1"]),
+      ok,
+    );
+    expect(v.bySeries.get("series:1")).toEqual({ ad: ["クリック率 1.5% は低いのでメイン画像を見直す", "a", "b"], page: ["成約率 1% なので価格を見直す"] });
+    expect(v.dropped).toBe(2);
+  });
+});

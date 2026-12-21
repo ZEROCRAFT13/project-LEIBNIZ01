@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
-import { approveAction, capAction, createDraftAction, discardDraftAction, ratioAction, regenerateAction, rejectAction, type AdsActionState } from "./actions";
+import { approveAction, capAction, createDraftAction, discardDraftAction, ratioAction, regenerateAction, rejectAction, seriesPolicyAction, skuRoleAction, type AdsActionState } from "./actions";
 
 function Message({ state }: { state: AdsActionState }) {
   if (!state) return null;
@@ -118,5 +118,79 @@ export function DraftButtons({ id, label, retry, canDiscard }: { id: number; lab
       </div>
       <Message state={a ?? d} />
     </div>
+  );
+}
+
+const inputCls = "rounded-md border border-[#cfcfc8] px-2 py-1 text-right font-mono";
+const btnCls = "inline-flex min-h-8 items-center rounded-md border border-[#cfcfc8] bg-white px-2.5 text-xs font-medium disabled:opacity-60";
+
+/** 方針表：シリーズの TACoS の目標・決めた割合・オートの予算の割合。案があれば「案の割合にする」 */
+export function SeriesPolicyForm({ seriesKey, tacos, ratio, auto, suggested }: { seriesKey: string; tacos: number | null; ratio: number | null; auto: number | null; suggested: number | null }) {
+  const [s, act, pending] = useActionState(seriesPolicyAction, null);
+  return (
+    <form action={act} className="flex flex-col gap-1">
+      <input type="hidden" name="key" value={seriesKey} />
+      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+        <label className="flex items-center gap-1">
+          TACoS 目標
+          <input name="tacos" type="number" min={0.1} max={100} step={0.1} defaultValue={tacos ?? ""} className={`${inputCls} w-16`} />%
+        </label>
+        <label className="flex items-center gap-1">
+          割合
+          <input key={`r${ratio ?? ""}`} name="ratio" type="number" min={50} max={100} step={1} defaultValue={ratio ?? ""} placeholder="全体" className={`${inputCls} w-16`} />%
+        </label>
+        <label className="flex items-center gap-1">
+          オート
+          <input name="auto" type="number" min={0} max={100} step={1} defaultValue={auto ?? ""} className={`${inputCls} w-14`} />%
+        </label>
+        <button type="submit" disabled={pending} className={btnCls}>
+          保存
+        </button>
+      </div>
+      {suggested !== null && (
+        <button
+          type="submit"
+          disabled={pending}
+          className={`${btnCls} self-start border-blue-800 text-[#1a44b8]`}
+          onClick={(e) => {
+            const f = e.currentTarget.form;
+            const r = f?.elements.namedItem("ratio");
+            if (r instanceof HTMLInputElement) r.value = String(suggested);
+          }}
+        >
+          案の割合（{suggested}%）にする
+        </button>
+      )}
+      <Message state={s} />
+    </form>
+  );
+}
+
+const ROLE_OPTIONS = [
+  ["main", "主力"],
+  ["normal", "ふつう"],
+  ["spec_only", "スペック指名だけ"],
+  ["none", "広告しない"],
+] as const;
+
+/** 機種の役割 */
+export function SkuRoleForm({ skuId, role, note }: { skuId: number; role: string; note: string }) {
+  const [s, act, pending] = useActionState(skuRoleAction, null);
+  return (
+    <form action={act} className="flex flex-wrap items-center gap-1.5 text-xs">
+      <input type="hidden" name="skuId" value={skuId} />
+      <select name="role" defaultValue={role} aria-label="役割" className="rounded-md border border-[#cfcfc8] bg-white px-2 py-1">
+        {ROLE_OPTIONS.map(([v, l]) => (
+          <option key={v} value={v}>
+            {l}
+          </option>
+        ))}
+      </select>
+      <input name="note" defaultValue={note} maxLength={200} placeholder="メモ" aria-label="メモ" className="w-40 rounded-md border border-[#cfcfc8] px-2 py-1" />
+      <button type="submit" disabled={pending} className={btnCls}>
+        保存
+      </button>
+      <Message state={s} />
+    </form>
   );
 }

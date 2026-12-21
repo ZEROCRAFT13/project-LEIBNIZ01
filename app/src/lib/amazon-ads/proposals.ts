@@ -22,6 +22,7 @@ import {
 } from "@/lib/amazon-ads/proposal-calc";
 import { cpcCap, isComponentOnlyTerm, partModelTokens, requiredClicks, windowByClicks, type DayRow } from "@/lib/amazon-ads/judge-calc";
 import { brandName } from "@/lib/brand";
+import { getSeriesPolicies, seriesKeysOfSkus } from "@/lib/amazon-ads/policy";
 import { query, withActor, type Actor } from "@/lib/db";
 import { addDays } from "@/lib/fba-restock-calc";
 import { todayJst } from "@/lib/format";
@@ -104,7 +105,7 @@ export async function generateProposals(actor: Actor = SYSTEM, now: Date = new D
   const today = todayJst(now);
   const from14 = addDays(today, -14);
   const from7 = addDays(today, -7);
-  const [ratio, be] = await Promise.all([getTargetRatioPct(), breakevens(today)]);
+  const [ratio, be, policies, keyOfSku] = await Promise.all([getTargetRatioPct(), breakevens(today), getSeriesPolicies(), seriesKeysOfSkus()]);
   const campaigns = await query<{
     campaign_id: string;
     ad_product: AdProduct;
@@ -175,7 +176,9 @@ export async function generateProposals(actor: Actor = SYSTEM, now: Date = new D
     // 広告している機種の損益分岐のうち、いちばん低いもの（いちばん厳しい）。機種が分からなければ全体
     const known = skus.map((s) => be.bySku.get(s.id)).filter((x): x is number => typeof x === "number");
     const breakeven = known.length > 0 ? Math.min(...known) : be.overall;
-    const target = targetAcosPct(breakeven, ratio);
+    // 決めた割合：シリーズの方針表にあればそれ、なければ全体の設定（追加設計書 5章）
+    const seriesKey = skus.length > 0 ? keyOfSku.get(skus[0].id) : undefined;
+    const target = targetAcosPct(breakeven, (seriesKey ? policies.get(seriesKey)?.ratioPct : null) ?? ratio);
     const stock = stockProposal({ state: c.state, skus: skus.map((s) => ({ code: s.code, sellable: Number(s.sellable) })), pausedByStockProposal: c.paused_by_stock });
     const prices = skus.map((k) => k.price).filter((x): x is number => typeof x === "number" && x > 0);
     const price = prices.length > 0 ? Math.min(...prices) : null; // 仮の上限は、いちばん安い機種の定価から（慎重な側）

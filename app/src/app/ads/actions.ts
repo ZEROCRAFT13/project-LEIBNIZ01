@@ -13,6 +13,8 @@ import { setBudgetCap } from "@/lib/amazon-ads/cap";
 import { readBudgetUsageNow, startPacing, stopPacing } from "@/lib/amazon-ads/pacing";
 import { changeCampaign, type CampaignChange } from "@/lib/amazon-ads/campaigns";
 import { parsePacingForm } from "@/lib/amazon-ads/pacing-calc";
+import { parsePct } from "@/lib/amazon-ads/policy-calc";
+import { setSeriesPolicy, setSkuRole } from "@/lib/amazon-ads/policy";
 
 // 広告の変更案の操作。代表だけ（ルール4：広告の変更は人の承認を通す）。
 // 「承認して反映」を押したときだけ広告 API で変える。
@@ -258,6 +260,26 @@ export async function startPacingAction(_prev: PacingState, formData: FormData):
 export async function stopPacingAction(): Promise<PacingState> {
   const viewer = await requireAds("/ads");
   const r = await stopPacing(viewer.user.id);
+  refresh();
+  return r;
+}
+
+/** 方針表：シリーズの TACoS の目標・決めた割合・オートの予算の割合（代表が決める。追加設計書 6章） */
+export async function seriesPolicyAction(_prev: AdsActionState, formData: FormData): Promise<AdsActionState> {
+  const viewer = await requireAds("/ads");
+  const tacos = parsePct(formData.get("tacos"), 0.1, 100, 1);
+  const ratio = parsePct(formData.get("ratio"), 50, 100);
+  const auto = parsePct(formData.get("auto"), 0, 100);
+  if (tacos === "bad" || ratio === "bad" || auto === "bad") return { ok: false, message: "TACoS の目標は 0.1〜100%、割合は 50〜100%、オートの割合は 0〜100% で入れてください。" };
+  const r = await setSeriesPolicy(viewer.user.id, String(formData.get("key") ?? ""), { tacosTargetPct: tacos, ratioPct: ratio, autoSharePct: auto });
+  refresh();
+  return r;
+}
+
+/** 機種の役割（主力／ふつう／スペック指名だけ／広告しない） */
+export async function skuRoleAction(_prev: AdsActionState, formData: FormData): Promise<AdsActionState> {
+  const viewer = await requireAds("/ads");
+  const r = await setSkuRole(viewer.user.id, Number(formData.get("skuId")), formData.get("role"), String(formData.get("note") ?? ""));
   refresh();
   return r;
 }

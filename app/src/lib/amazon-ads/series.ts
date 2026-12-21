@@ -15,6 +15,12 @@ export async function seriesSummary(days: number, now: Date = new Date()): Promi
   const today = todayJst(now);
   const start = addDays(today, -days);
   const end = addDays(today, -1);
+  const r = await loadSeries(start, end);
+  return { days, start, end, rows: r.rows, unknownCost: r.unknownCost, hasData: r.hasData };
+}
+
+/** 期間（日本時間の日付、両端を含む）のシリーズごとの集計と、出品・ASIN → シリーズの対応 */
+export async function loadSeries(start: string, end: string) {
   const [maps, ads, purchased, totals] = await Promise.all([
     query<{ seller_sku: string | null; asin: string | null; key: string; name: string; in_ledger: boolean }>(
       `SELECT l.seller_sku, l.asin,
@@ -61,5 +67,5 @@ export async function seriesSummary(days: number, now: Date = new Date()): Promi
     purchased.map((p) => ({ advertisedSku: p.advertised_sku, advertisedAsin: p.advertised_asin, purchasedAsin: p.purchased_asin, sales: Number(p.sales), orders: p.orders })),
     totals.map((t) => ({ sellerSku: t.seller_sku, sales: Number(t.sales) })),
   );
-  return { days, start, end, rows: r.rows, unknownCost: r.unknownCost, hasData: ads.length > 0 };
+  return { ...r, bySku, byAsin, hasData: ads.length > 0 };
 }
