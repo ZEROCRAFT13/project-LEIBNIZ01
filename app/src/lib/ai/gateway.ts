@@ -11,6 +11,7 @@ import {
   modelMatches,
   newWorkerToken,
   OLLAMA_OPTIONS,
+  parseModelOutput,
   parseWorkerName,
   tokenSha256,
   WORKER_STALE_MINUTES,
@@ -159,7 +160,7 @@ export async function submitResult(worker: Worker, r: WorkerResult): Promise<{ o
       await c.query("SAVEPOINT accept_result");
       let reason: string | null = null;
       try {
-        result = await kind.accept(c, { subjectType: job.subject_type, subjectId: job.subject_id }, JSON.parse(r.output ?? ""));
+        result = await kind.accept(c, { subjectType: job.subject_type, subjectId: job.subject_id }, parseModelOutput(r.output ?? ""));
         await c.query("RELEASE SAVEPOINT accept_result");
       } catch (e) {
         await c.query("ROLLBACK TO SAVEPOINT accept_result");

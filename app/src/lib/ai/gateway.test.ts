@@ -90,7 +90,7 @@ describe("AIゲートウェイ", () => {
       model: MODEL,
       think: false,
       keep_alive: "24h",
-      options: { temperature: 0, num_ctx: 8192 },
+      options: { temperature: 0, num_ctx: 8192, stop: ["<|eot|>", "<|eot_id|>", "<|end_of_text|>", "<|im_end|>"] },
       format: { properties: { category: { enum: ["delivery", "defect", "return", "other"] } } },
     });
     const messages = r.job.messages as { role: string; content: string }[];

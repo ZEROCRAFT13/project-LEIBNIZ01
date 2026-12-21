@@ -60,12 +60,28 @@ export function modelMatches(pin: { model: string; digest: string }, hello: { mo
   return a.length >= 12 && b.startsWith(a);
 }
 
-/** worker に渡す Ollama の呼び方 */
+/**
+ * worker に渡す Ollama の呼び方。stop：モデルの「話し終わり」の印（Muse Glimmer の <|eot|> など）。
+ * Ollama がモデルの印を知らないと、答えの後ろに印の文字が付いて JSON として読めなくなるため、ここで止める
+ */
 export const OLLAMA_OPTIONS = {
   think: false,
   keep_alive: "24h",
-  options: { temperature: 0, num_ctx: 8192 },
+  options: { temperature: 0, num_ctx: 8192, stop: ["<|eot|>", "<|eot_id|>", "<|end_of_text|>", "<|im_end|>"] },
 } as const;
+
+/** モデルの答えを JSON として読む。前後の「話し終わり」の印・```json の囲み・余計な文字は外す。読めなければ例外 */
+export function parseModelOutput(raw: string): unknown {
+  const s = raw.replace(/<\|[a-z_]{2,20}\|>/gi, "").trim();
+  try {
+    return JSON.parse(s);
+  } catch {
+    const a = s.indexOf("{");
+    const b = s.lastIndexOf("}");
+    if (a < 0 || b <= a) throw new Error("JSON がない");
+    return JSON.parse(s.slice(a, b + 1));
+  }
+}
 
 /** 入力のハッシュ（中身は残さず、同じ入力かだけ分かるように） */
 export function inputSha256(messages: { role: string; content: string }[]): string {

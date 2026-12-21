@@ -1,6 +1,6 @@
 // AIゲートウェイの決め方（DB を使わない）
 import { describe, expect, it } from "vitest";
-import { bearerToken, modelMatches, newWorkerToken, parseWorkerHello, parseWorkerName, tokenSha256, versionAtLeast } from "@/lib/ai/gateway-calc";
+import { bearerToken, modelMatches, parseModelOutput, newWorkerToken, parseWorkerHello, parseWorkerName, tokenSha256, versionAtLeast } from "@/lib/ai/gateway-calc";
 
 describe("worker の合言葉", () => {
   it("zbw_ で始まるランダムな文字列。Bearer から取り出せる。DB には SHA-256 だけ", () => {
@@ -50,5 +50,15 @@ describe("worker の版", () => {
     expect(versionAtLeast("1.0.0", "0.3.0")).toBe(true);
     expect(versionAtLeast("0.2.9", "0.3.0")).toBe(false);
     expect(versionAtLeast("0.1.0", "0.3.0")).toBe(false);
+  });
+});
+
+describe("モデルの答えを JSON として読む", () => {
+  it("話し終わりの印・```json の囲み・前後の文字を外す。読めなければ例外", () => {
+    expect(parseModelOutput('{"category":"delivery"}<|eot|>')).toEqual({ category: "delivery" });
+    expect(parseModelOutput('```json\n{"category":"delivery"}\n```')).toEqual({ category: "delivery" });
+    expect(parseModelOutput('答え：{"a":1} です')).toEqual({ a: 1 });
+    expect(parseModelOutput('{"text":"<b>太字</b>"}')).toEqual({ text: "<b>太字</b>" });
+    expect(() => parseModelOutput("delivery")).toThrow();
   });
 });
