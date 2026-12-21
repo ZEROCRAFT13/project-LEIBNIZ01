@@ -5,6 +5,7 @@ import { getAdsAccess, reportAdsHealth } from "@/lib/amazon-ads/connection";
 import { structureDue } from "@/lib/amazon-ads/structure-calc";
 import { syncAdStructure, type StructureSummary } from "@/lib/amazon-ads/structure";
 import { generateProposalsIfDue, type GenerateSummary } from "@/lib/amazon-ads/proposals";
+import { syncDailyReports, type DailySummary } from "@/lib/amazon-ads/daily-reports";
 import { syncDetailReports, type DetailSummary } from "@/lib/amazon-ads/detail-reports";
 import { addAiNotes, type AiNotesResult } from "@/lib/amazon-ads/ai-notes";
 import { withActor, type Actor } from "@/lib/db";
@@ -31,6 +32,7 @@ export type AdsSyncSummary = {
   structure?: StructureSummary | { error: string };
   /** キーワード・ターゲットごと、検索語句ごとの実績（1日1回頼む） */
   details?: DetailSummary;
+  daily?: DailySummary;
   /** 広告の変更案を作ったとき（1日1回）の件数。作れなかったら error */
   proposals?: GenerateSummary | { error: string };
   /** 案に Claude の補足を付けたとき */
@@ -140,6 +142,8 @@ export async function syncAds(config: AdsConfig, actor: Actor, mode: "manual" | 
     }
     // 2b. キーワード・ターゲットごと、検索語句ごとの実績（1日1回）。キャンペーンのレポートを頼めない種類は飛ばす
     summary.details = await syncDetailReports(call, actor, today, summary.unavailable.map((u) => u.product), f);
+    // 2c. 実績を日ごとの行で残す（検索語句・ターゲット・広告した商品・購入商品。広告運用 追加設計書 10章）
+    summary.daily = await syncDailyReports(call, actor, today, summary.unavailable.map((u) => u.product), f);
 
     // 3. 広告の中身（キャンペーン・広告グループ・広告・ターゲット）を、前に読んでから6時間たっていれば読み直す。
     //    読めなくても実績の取り込みは成功のまま（つなぎ直しが要るときだけ失敗）

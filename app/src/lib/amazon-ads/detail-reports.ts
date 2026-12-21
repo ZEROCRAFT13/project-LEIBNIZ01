@@ -27,7 +27,7 @@ export async function syncDetailReports(call: Call, actor: Actor, today: string,
     await withActor(actor, (c) =>
       c.query<{ id: number; report_id: string; ad_product: AdProduct; report_kind: DetailKind; start_date: string; end_date: string; old: boolean }>(
         `SELECT id, report_id, ad_product, report_kind, start_date::text, end_date::text, requested_at < now() - make_interval(hours => $1) AS old
-           FROM core.ad_report_requests WHERE status = 'pending' AND report_kind <> 'campaigns' ORDER BY id`,
+           FROM core.ad_report_requests WHERE status = 'pending' AND report_kind IN ('targeting', 'search_terms') ORDER BY id`,
         [GIVE_UP_HOURS],
       ),
     )
@@ -84,7 +84,7 @@ export async function syncDetailReports(call: Call, actor: Actor, today: string,
       await withActor(actor, (c) =>
         c.query<{ k: string }>(
           `SELECT DISTINCT ad_product || ':' || report_kind AS k FROM core.ad_report_requests
-            WHERE report_kind <> 'campaigns' AND end_date = $1 AND status IN ('pending', 'done')`,
+            WHERE report_kind IN ('targeting', 'search_terms') AND end_date = $1 AND status IN ('pending', 'done')`,
           [end],
         ),
       )
