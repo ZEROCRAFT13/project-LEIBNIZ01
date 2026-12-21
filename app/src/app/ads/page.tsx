@@ -9,7 +9,8 @@ import { listCampaigns, type CampaignRow } from "@/lib/amazon-ads/campaigns";
 import { CampaignEditor, ReadUsageButton } from "./campaigns";
 import { topSearchTerms } from "@/lib/amazon-ads/summary";
 import { seriesSummary, type SeriesView } from "@/lib/amazon-ads/series";
-import { getSeriesPolicies, listSkuRoles, type SeriesPolicy, type SkuRoleRow } from "@/lib/amazon-ads/policy";
+import { getSeriesPolicies, listSkuRoles, partsViability, type SeriesPolicy, type SkuRoleRow } from "@/lib/amazon-ads/policy";
+import type { Viability } from "@/lib/amazon-ads/policy-calc";
 import { suggestRatio } from "@/lib/amazon-ads/policy-calc";
 import { requiredClicks } from "@/lib/amazon-ads/judge-calc";
 import { latestDiagnosis, type DiagnosisRow } from "@/lib/amazon-ads/diagnosis";
@@ -68,6 +69,7 @@ async function Ads() {
   ]);
   const [pacing, campaigns, s30, s90] = await Promise.all([pacingView(), listCampaigns(), seriesSummary(30), seriesSummary(90)]);
   const [policies, roles, diagnosis, sales] = await Promise.all([getSeriesPolicies(), listSkuRoles(), latestDiagnosis(), listSales()]);
+  const viab = roles.some((r) => r.kind === "parts") ? await partsViability(ratio) : new Map<number, Viability>();
   const saleResults = new Map(await Promise.all(sales.filter((x) => x.status === "ended").slice(0, 5).map(async (x) => [x.id, await saleResult(x)] as const)));
   const saleBudget = open.filter((p) => p.kind === "budget" && p.status === "proposed" && p.reason.startsWith("セール「"));
   const nowHour = jstHourMinute(new Date()).hour;
@@ -343,7 +345,7 @@ async function Ads() {
       <SeriesSection s30={s30} s90={s90} policies={policies} ratio={ratio} />
       <SalesSection sales={sales} results={saleResults} campaigns={campaigns.filter((c) => c.adProduct === "sp" && c.state === "ENABLED").map((c) => ({ id: c.campaignId, name: c.name }))} />
       <DiagnosisSection d={diagnosis} />
-      <RolesSection roles={roles} names={new Map(s90.rows.map((r) => [r.key, r.name]))} />
+      <RolesSection roles={roles} names={new Map(s90.rows.map((r) => [r.key, r.name]))} viab={viab} />
 
       <section aria-labelledby="terms-h" className="flex flex-col gap-3">
         <h2 id="terms-h" className="text-lg font-bold">
@@ -700,7 +702,7 @@ function DiagnosisSection({ d }: { d: { week: string; rows: DiagnosisRow[] } | n
 }
 
 /** 機種の役割（追加設計書 6章）。代表が決める。最初はふつう */
-function RolesSection({ roles, names }: { roles: SkuRoleRow[]; names: Map<string, string> }) {
+function RolesSection({ roles, names, viab }: { roles: SkuRoleRow[]; names: Map<string, string>; viab: Map<number, Viability> }) {
   if (roles.length === 0) return null;
   return (
     <section aria-labelledby="roles-h" className="flex flex-col gap-3">
@@ -724,6 +726,15 @@ function RolesSection({ roles, names }: { roles: SkuRoleRow[]; names: Map<string
                 <td className="px-4 py-2 text-stone-700">{names.get(r.seriesKey) ?? "—"}</td>
                 <td className="px-4 py-2">
                   <SkuRoleForm skuId={r.skuId} role={r.role} note={r.note} />
+                  {r.kind === "parts" && viab.get(r.skuId) && (() => {
+                    const v = viab.get(r.skuId)!;
+                    return (
+                      <p className={`mt-1 text-xs leading-5 ${v.viable ? "text-stone-700" : "text-red-800"}`}>
+                        小物：1個の粗利 {v.unitGross.toLocaleString("ja-JP")}円 × 成約率 {v.cvrPct}%{v.provisional ? "（小物全体）" : ""} → 損益分岐のクリック単価 {v.breakevenCpc}円・1クリックの上限 {v.cap}円。
+                        {!v.viable && (v.setSize ? ` 最低の入札（2円）に届かないので「広告しない」がおすすめです（${v.setSize}個のセットなら成り立ちます）。` : " 最低の入札（2円）に届かないので「広告しない」がおすすめです。")}
+                      </p>
+                    );
+                  })()}
                 </td>
               </tr>
             ))}

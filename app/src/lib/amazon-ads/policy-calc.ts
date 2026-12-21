@@ -102,3 +102,21 @@ export function parseDiagnosis(
   }
   return { bySeries: out, dropped };
 }
+
+// ---------- 小物：広告が成り立つか（追加設計書 14章） ----------
+
+export type Viability = { unitGross: number; cvrPct: number; breakevenCpc: number; cap: number; viable: boolean; setSize: number | null; provisional: boolean };
+
+/**
+ * 損益分岐のクリック単価 ＝ 1個の粗利（Amazon の手数料・送料の後、広告費の前）× 成約率。これに決めた割合を掛けたものを1クリックの上限にする。
+ * 上限が最低の入札（2円）を下回れば成り立たない。何個のセットなら成り立つか（10個まで）も出す
+ */
+export function viability(unitGross: number, cvr: number, ratioPct: number, provisional = false): Viability | null {
+  if (!(unitGross > 0) || !(cvr > 0) || !(ratioPct > 0)) return null;
+  const breakevenCpc = Math.floor(unitGross * cvr);
+  const cap = Math.floor((unitGross * cvr * ratioPct) / 100);
+  const viable = cap >= 2;
+  let setSize: number | null = null;
+  if (!viable) for (let n = 2; n <= 10 && setSize === null; n++) if (Math.floor((n * unitGross * cvr * ratioPct) / 100) >= 2) setSize = n;
+  return { unitGross: Math.round(unitGross), cvrPct: Math.round(cvr * 1000) / 10, breakevenCpc, cap, viable, setSize, provisional };
+}

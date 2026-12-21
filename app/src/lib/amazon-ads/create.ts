@@ -78,6 +78,16 @@ async function listingsActive(c: Client, ids: number[]): Promise<boolean> {
   return (r.rowCount ?? 0) === ids.length;
 }
 
+/** PC と小物（部品の出品）を1つの広告に混ぜていないか（追加設計書 14章：売価が2桁ちがうので、判定・上限がずれる） */
+async function mixedKinds(c: Client, ids: number[]): Promise<boolean> {
+  const r = await c.query<{ n: number }>(
+    `SELECT count(DISTINCT k.kind)::int AS n FROM core.amazon_listings l JOIN core.skus k ON k.id = l.sku_id WHERE l.id = ANY($1::bigint[])`,
+    [ids],
+  );
+  return (r.rows[0]?.n ?? 0) > 1;
+}
+const MIXED = "PC と小物（部品の出品）は1つの広告に混ぜられません。別々の広告にしてください。";
+
 /** 下書きに出品を並べる（最初のものが listing_id） */
 async function insertDraftListings(c: Client, draftId: number, ids: number[]): Promise<void> {
   for (const [i, lid] of ids.entries()) {
@@ -102,6 +112,8 @@ export async function saveSpDrafts(
     for (const d of drafts) {
       const ids = idsOf(d);
       if (!(await listingsActive(c, ids))) return { ok: false as const, message: "見つからないか、使っていない出品があります。" };
+    if (await mixedKinds(c, ids)) return { ok: false as const, message: MIXED };
+      if (await mixedKinds(c, ids)) return { ok: false as const, message: MIXED };
       const spTargets = d.targeting === "product" ? (d.spTargets ?? []) : [];
       if (spTargets.length > 0) {
         // 広告する商品そのものは狙えない

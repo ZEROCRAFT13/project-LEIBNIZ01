@@ -1,5 +1,8 @@
 import "server-only";
-import { isRole, type SkuRole } from "@/lib/amazon-ads/policy-calc";
+import { isRole, viability, type SkuRole, type Viability } from "@/lib/amazon-ads/policy-calc";
+import { conversionRate } from "@/lib/amazon-ads/judge-calc";
+import { getMonthProfit } from "@/lib/gross-profit";
+import { todayJst } from "@/lib/format";
 import { query, withActor } from "@/lib/db";
 
 // 広告の方針表（追加設計書 6章）。シリーズの TACoS の目標・決めた割合・オートの予算の割合と、機種の役割。決める・変えるのは代表だけ（DB でも止める）
@@ -37,12 +40,12 @@ export async function setSeriesPolicy(
   return { ok: true, message: "方針を保存しました。次に案を作るときから使います。" };
 }
 
-export type SkuRoleRow = { skuId: number; code: string; name: string; seriesKey: string; role: SkuRole; note: string };
+export type SkuRoleRow = { skuId: number; code: string; name: string; seriesKey: string; role: SkuRole; note: string; kind: "pc" | "parts" };
 
 export async function listSkuRoles(): Promise<SkuRoleRow[]> {
   return query<SkuRoleRow>(
     `SELECT k.id::int AS "skuId", k.code, k.name, coalesce('series:' || c.series_id, 'sku:' || k.id) AS "seriesKey",
-            coalesce(r.role, 'normal') AS role, coalesce(r.note, '') AS note
+            coalesce(r.role, 'normal') AS role, coalesce(r.note, '') AS note, k.kind
        FROM core.skus k
        LEFT JOIN core.listing_children c ON c.sku_id = k.id
        LEFT JOIN core.ad_sku_roles r ON r.sku_id = k.id
@@ -61,4 +64,43 @@ export async function setSkuRole(userId: number, skuId: number, role: unknown, n
     ),
   );
   return { ok: true, message: "役割を保存しました。" };
+}
+
+/**
+ * 小物（部品の出品）の機種ごとに、広告が成り立つか（追加設計書 14章）。
+ * 1個の粗利：今月と先月の管理会計の粗利 ÷ 数。成約率：直近90日の広告した商品の実績（注文5件以上）、なければ小物全体
+ */
+export async function partsViability(ratioPct: number, now: Date = new Date()): Promise<Map<number, Viability>> {
+  const today = todayJst(now);
+  const thisMonth = today.slice(0, 7);
+  const prev = new Date(Date.parse(`${thisMonth}-01T00:00:00Z`) - 86_400_000).toISOString().slice(0, 7);
+  const gross = new Map<number, { gross: number; units: number }>();
+  for (const m of [prev, thisMonth]) {
+    const p = await getMonthProfit(m);
+    for (const r of p?.rows ?? []) {
+      if (r.skuId === null || r.row.gross === null || r.kind !== "parts") continue;
+      const g = gross.get(r.skuId) ?? { gross: 0, units: 0 };
+      g.gross += r.row.gross;
+      g.units += r.row.units;
+      gross.set(r.skuId, g);
+    }
+  }
+  const ads = await query<{ sku_id: number; clicks: number; orders: number }>(
+    `SELECT l.sku_id::int AS sku_id, sum(a.clicks)::int AS clicks, sum(a.orders)::int AS orders
+       FROM core.ad_product_daily a JOIN core.amazon_listings l ON l.seller_sku = a.seller_sku JOIN core.skus k ON k.id = l.sku_id
+      WHERE k.kind = 'parts' AND a.metric_date >= $1::date - 90 GROUP BY l.sku_id`,
+    [today],
+  );
+  const all = ads.reduce((a, r) => ({ clicks: a.clicks + r.clicks, orders: a.orders + r.orders }), { clicks: 0, orders: 0 });
+  const groupCvr = conversionRate(all);
+  const out = new Map<number, Viability>();
+  for (const [skuId, g] of gross) {
+    if (g.units <= 0) continue;
+    const own = ads.find((a) => a.sku_id === skuId);
+    const cvr = (own ? conversionRate(own) : null) ?? groupCvr;
+    if (cvr === null) continue;
+    const v = viability(g.gross / g.units, cvr, ratioPct, !(own && conversionRate(own) !== null));
+    if (v) out.set(skuId, v);
+  }
+  return out;
 }
