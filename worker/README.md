@@ -4,7 +4,7 @@
 
 - 仕事の中身（入力・出力）はメモリの中だけで扱い、ディスクにもログにも書きません。ログに出るのは、仕事の番号・種類・できたか・かかった時間だけです
 - Ollama は `http://127.0.0.1:11434` だけを呼びます。モデルは ZERO-BIT で固定したもの（名前と ID）と合うときだけ仕事が来ます
-- Ollama の呼び方（`think: false`、`keep_alive: 24h`、`num_ctx: 8192`、`temperature: 0`、JSON の形）は ZERO-BIT が仕事と一緒に渡します
+- Ollama の呼び方（`think: false`、`keep_alive: 24h`、`num_ctx: 8192`、`temperature: 0`、話し終わりの印 `stop`、JSON の形）は ZERO-BIT が仕事と一緒に渡します
 - 使うのは Node.js 22 以上だけです（ほかに入れるものはありません）
 
 ## 置き方（はじめの1回）
