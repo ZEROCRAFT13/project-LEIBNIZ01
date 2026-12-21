@@ -1,0 +1,46 @@
+// 関連性での除外の決まり（追加設計書 4章）。語句は作ったダミー
+import { describe, expect, it } from "vitest";
+import { isProtectedTerm, parseRelevance, termNorm } from "@/lib/amazon-ads/relevance-calc";
+
+describe("関連性での除外", () => {
+  const protect = ["ZERO-BIT", "テスト MEISTER"];
+  it("守る語句：ブランド名・シリーズ名・PC を表す言葉を含む", () => {
+    expect(isProtectedTerm("zero-bit 白", protect)).toBe(true);
+    expect(isProtectedTerm("テストmeister", protect)).toBe(true);
+    expect(isProtectedTerm("ノート pc", protect)).toBe(true); // pc を含むので守る（Claude に任せず、実績で判断）
+    expect(isProtectedTerm("switch2 本体 ソフト", protect)).toBe(true); // 本体
+    expect(isProtectedTerm("ps5 コントローラー", protect)).toBe(false);
+    expect(termNorm("  ＰＳ５　コントローラー ")).toBe("ps5 コントローラー");
+  });
+  it("Claude の答え：知っている番号・決まった言葉だけ。守る語句と理由のない「関係ない」は「判断できない」に直す。入力にない数字の理由は消す", () => {
+    const terms = [
+      { id: 1, term: "ps5 コントローラー" },
+      { id: 2, term: "zero-bit 修理" },
+      { id: 3, term: "dvd ドライブ" },
+      { id: 4, term: "マウス 安い" },
+    ];
+    const ok = (s: string) => !/\d/.test(s) || s.includes("5");
+    const v = parseRelevance(
+      { terms: [
+        { id: 1, verdict: "unrelated", reason: "ゲーム機の周辺機器" },
+        { id: 2, verdict: "unrelated", reason: "自社の修理" },
+        { id: 3, verdict: "unrelated", reason: "" },
+        { id: 4, verdict: "unrelated", reason: "3000円以下のマウス" },
+        { id: 9, verdict: "related" },
+        { id: 1, verdict: "related" },
+        { id: 5, verdict: "maybe" },
+      ] },
+      terms,
+      protect,
+      ok,
+    );
+    expect(Object.fromEntries(v.verdicts)).toEqual({
+      1: { verdict: "unrelated", reason: "ゲーム機の周辺機器" },
+      2: { verdict: "unsure", reason: "自社の修理" },
+      3: { verdict: "unsure", reason: "" },
+      4: { verdict: "unsure", reason: "" },
+    });
+    expect(v.protectedCount).toBe(1);
+    expect(v.dropped).toBe(3);
+  });
+});

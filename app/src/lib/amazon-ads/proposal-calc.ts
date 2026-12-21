@@ -226,6 +226,14 @@ export function negativeProposal(i: TermInput): { reason: string; basis: Record<
   };
 }
 
+/** 関連性での除外の案（Claude が「関係ない」と仕分けた語句。実績を待たない） */
+export function relevanceNegativeProposal(term: string, clicks: number, why: string): { reason: string; basis: Record<string, number | string | null> } {
+  return {
+    reason: `検索語句「${term}」は、この商品と関係のない検索です（Claude の仕分け：${why}）。この広告グループで完全一致の除外にする案です（関連性。クリック ${clicks}回・注文0件）。`,
+    basis: { clicks, basisKind: "関連性", aiReason: why },
+  };
+}
+
 /** 部品の名前だけの検索語句を、PC の広告で完全一致の除外にする案（実績を待たない） */
 export function componentNegativeProposal(term: string, clicks: number): { reason: string; basis: Record<string, number | string | null> } {
   return {
