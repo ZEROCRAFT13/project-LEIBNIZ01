@@ -1,4 +1,5 @@
 import "server-only";
+import { conversionRate, cpcCap } from "@/lib/amazon-ads/judge-calc";
 import { adsConfigFromEnv, type AdsConfig } from "@/lib/amazon-ads/calc";
 import { budgetCapStatus } from "@/lib/amazon-ads/cap";
 import { AdsError, budgetUsage, updateTargets, type Fetch } from "@/lib/amazon-ads/client";
@@ -213,7 +214,7 @@ function okTargetIds(body: unknown, ids: string[]): string[] {
 
 /**
  * 運用ルールを始める（代表の承認）。1日の上限が決まっていること、対象が SP の配信中のキャンペーンであること。
- * 1クリックの上限は、直近30日の SP の実績と目標の ACOS から計算する（実績が少なければ付けない）
+ * 1クリックの上限は、直近30日の SP の実績と目標の ACOS から計算する（実績が少なければ、定価から仮の上限を付ける）
  */
 export async function startPacing(
   userId: number,
@@ -238,7 +239,12 @@ export async function startPacing(
       WHERE c.ad_product = 'sp' AND d.metric_date >= $1::date - 30`,
     [todayJst(now)],
   );
-  const maxBid = maxCpc({ clicks: stats.clicks, orders: stats.orders, sales: Number(stats.sales) }, targetPct);
+  // 実績が少なければ、いちばん安い機種の定価 × 成約率（なければ1%）× 目標の ACOS で仮の上限を付ける（追加設計書 4章：上限なしにしない）
+  const [cheap] = await query<{ price: number | null }>(`SELECT min(list_price)::int AS price FROM core.skus WHERE id = ANY($1) AND list_price > 0`, [skus.map((s) => s.sku_id)]);
+  const maxBid =
+    maxCpc({ clicks: stats.clicks, orders: stats.orders, sales: Number(stats.sales) }, targetPct) ??
+    cpcCap({ clicks: 0, orders: 0, sales: 0 }, targetPct, { price: cheap?.price ?? null, groupCvr: conversionRate(stats) })?.cap ??
+    null;
   try {
     await withActor({ kind: "user", userId }, async (c) => {
       const r = await c.query<{ id: number }>(

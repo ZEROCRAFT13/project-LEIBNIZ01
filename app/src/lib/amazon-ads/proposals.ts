@@ -6,6 +6,7 @@ import { getAdsAccess } from "@/lib/amazon-ads/connection";
 import {
   bidProposal,
   budgetProposal,
+  componentNegativeProposal,
   campaignUpdateBody,
   createdTargetId,
   createKeywordBody,
@@ -19,6 +20,8 @@ import {
   updateResult,
   type ProposalKind,
 } from "@/lib/amazon-ads/proposal-calc";
+import { cpcCap, isComponentOnlyTerm, partModelTokens, requiredClicks, windowByClicks, type DayRow } from "@/lib/amazon-ads/judge-calc";
+import { brandName } from "@/lib/brand";
 import { query, withActor, type Actor } from "@/lib/db";
 import { addDays } from "@/lib/fba-restock-calc";
 import { todayJst } from "@/lib/format";
@@ -111,7 +114,7 @@ export async function generateProposals(actor: Actor = SYSTEM, now: Date = new D
     sales14: number;
     orders14: number;
     last7: { d: string; cost: number }[] | null;
-    skus: { id: number; code: string; sellable: number }[] | null;
+    skus: { id: number; code: string; kind: string; price: number | null; sellable: number }[] | null;
     paused_by_stock: boolean;
   }>(
     `SELECT c.campaign_id, c.ad_product, upper(c.state) AS state, c.daily_budget::int AS daily_budget,
@@ -120,7 +123,7 @@ export async function generateProposals(actor: Actor = SYSTEM, now: Date = new D
             coalesce(sum(d.orders) FILTER (WHERE d.metric_date >= $1), 0)::int AS orders14,
             (SELECT json_agg(json_build_object('d', x.metric_date, 'cost', x.cost)) FROM core.ad_campaign_daily x
               WHERE x.campaign_id = c.campaign_id AND x.metric_date >= $2 AND x.metric_date < $3) AS last7,
-            (SELECT json_agg(DISTINCT jsonb_build_object('id', k.id, 'code', k.code, 'sellable',
+            (SELECT json_agg(DISTINCT jsonb_build_object('id', k.id, 'code', k.code, 'kind', k.kind, 'price', k.list_price, 'sellable',
                       coalesce((SELECT s.fulfillable FROM core.fba_inventory_snapshots s WHERE s.sku_id = k.id ORDER BY s.captured_at DESC LIMIT 1), 0)
                       + (SELECT count(*) FROM core.units u
                           WHERE u.sku_id = k.id AND u.status = 'ready' AND k.amazon_fulfillment IN ('fbm', 'both')
@@ -141,16 +144,44 @@ export async function generateProposals(actor: Actor = SYSTEM, now: Date = new D
   );
 
   const cands: Candidate[] = [];
+  // 要るクリック数 N と1クリックの上限（追加設計書 4章・14章）。直近90日のキャンペーンの日ごとの実績から。
+  // 成約率は、まずキャンペーン（今はシリーズごとに1本）、足りなければ同じまとまり（PC／部品の出品）の全体
+  const daily = await query<{ campaign_id: string; d: string; clicks: number; orders: number; cost: number; sales: number }>(
+    `SELECT campaign_id, metric_date::text AS d, clicks, orders, cost::int AS cost, sales::int AS sales FROM core.ad_campaign_daily
+      WHERE metric_date >= $1::date - 90 AND metric_date < $1::date`,
+    [today],
+  );
+  const daysOf = new Map<string, DayRow[]>();
+  for (const r of daily) daysOf.set(r.campaign_id, [...(daysOf.get(r.campaign_id) ?? []), { date: r.d, clicks: r.clicks, orders: r.orders, cost: r.cost, sales: r.sales }]);
+  const sum = (rows: DayRow[]) => rows.reduce((a, r) => ({ clicks: a.clicks + r.clicks, orders: a.orders + r.orders, sales: a.sales + r.sales }), { clicks: 0, orders: 0, sales: 0 });
+  const groupOf = (skus: { kind: string }[]) => (skus.length > 0 && skus.every((k) => k.kind === "parts") ? "parts" : "pc");
+  const groupTotals = new Map<string, { clicks: number; orders: number; sales: number }>();
+  for (const c of campaigns) {
+    if (c.ad_product !== "sp") continue;
+    const g = groupOf(c.skus ?? []);
+    const t = sum(daysOf.get(c.campaign_id) ?? []);
+    const prev = groupTotals.get(g) ?? { clicks: 0, orders: 0, sales: 0 };
+    groupTotals.set(g, { clicks: prev.clicks + t.clicks, orders: prev.orders + t.orders, sales: prev.sales + t.sales });
+  }
+
   // キャンペーンごとの目標 ACOS と、入札・キーワードの案を出してよいか（配信中で、止める案が出ていない）
-  const camp = new Map<string, { target: number | null; active: boolean; skuIds: number[] }>();
+  const camp: CampInfo = new Map();
   for (const c of campaigns) {
     const skus = c.skus ?? [];
+    const group = groupOf(skus);
+    const own = sum(daysOf.get(c.campaign_id) ?? []);
+    const gt = groupTotals.get(group) ?? null;
+    const need = requiredClicks(own, gt);
     // 広告している機種の損益分岐のうち、いちばん低いもの（いちばん厳しい）。機種が分からなければ全体
     const known = skus.map((s) => be.bySku.get(s.id)).filter((x): x is number => typeof x === "number");
     const breakeven = known.length > 0 ? Math.min(...known) : be.overall;
     const target = targetAcosPct(breakeven, ratio);
     const stock = stockProposal({ state: c.state, skus: skus.map((s) => ({ code: s.code, sellable: Number(s.sellable) })), pausedByStockProposal: c.paused_by_stock });
-    camp.set(c.campaign_id, { target, active: c.state === "ENABLED" && !stock, skuIds: skus.map((s) => s.id) });
+    const prices = skus.map((k) => k.price).filter((x): x is number => typeof x === "number" && x > 0);
+    const price = prices.length > 0 ? Math.min(...prices) : null; // 仮の上限は、いちばん安い機種の定価から（慎重な側）
+    const cap = cpcCap(own, target, { price, groupCvr: gt && gt.orders >= 5 && gt.clicks > 0 ? gt.orders / gt.clicks : null });
+    const win = windowByClicks(daysOf.get(c.campaign_id) ?? [], need.n, today);
+    camp.set(c.campaign_id, { target, active: c.state === "ENABLED" && !stock, skuIds: skus.map((s) => s.id), group, need: need.n, cap: cap?.cap ?? null, reached: win.reached });
     if (stock) {
       cands.push({ kind: stock.kind, adProduct: c.ad_product, campaignId: c.campaign_id, currentValue: null, proposedValue: null, reason: stock.reason, basis: stock.basis });
       continue; // 止める・再開するときは予算の案を出さない
@@ -166,12 +197,28 @@ export async function generateProposals(actor: Actor = SYSTEM, now: Date = new D
       orders14: c.orders14,
       targetPct: target,
       breakevenPct: breakeven,
+      canLower: false, // 入札の案を出したあとで決める（下）
     });
     if (b)
       cands.push({ kind: "budget", adProduct: c.ad_product, campaignId: c.campaign_id, currentValue: c.daily_budget, proposedValue: b.proposed, reason: b.reason, basis: { ...b.basis, ratioPct: ratio } });
   }
 
-  cands.push(...(await bidCandidates(camp)), ...(await keywordCandidates(camp)));
+  const bids = await bidCandidates(camp, today);
+  cands.push(...bids, ...(await keywordCandidates(camp, today)));
+  // 予算を下げる案：キャンペーンの実績が N に届き、同じキャンペーンに入札を下げる案がないときだけ（先に入札、予算は最後）
+  const lowering = new Set(bids.filter((b) => (b.proposedValue ?? 0) < (b.currentValue ?? 0)).map((b) => b.campaignId));
+  for (const c of campaigns) {
+    const info = camp.get(c.campaign_id);
+    if (!info?.active || !info.reached || lowering.has(c.campaign_id) || cands.some((x) => x.kind === "budget" && x.campaignId === c.campaign_id)) continue;
+    const byDay = new Map((c.last7 ?? []).map((x) => [String(x.d).slice(0, 10), Number(x.cost)]));
+    const last7Costs = Array.from({ length: 7 }, (_, i) => byDay.get(addDays(from7, i)) ?? 0);
+    const skus = c.skus ?? [];
+    const known = skus.map((s) => be.bySku.get(s.id)).filter((x): x is number => typeof x === "number");
+    const breakeven = known.length > 0 ? Math.min(...known) : be.overall;
+    const b = budgetProposal({ dailyBudget: c.daily_budget, last7Costs, cost14: c.cost14, sales14: c.sales14, orders14: c.orders14, targetPct: info.target, breakevenPct: breakeven, canLower: true });
+    if (b && b.proposed < (c.daily_budget ?? 0))
+      cands.push({ kind: "budget", adProduct: c.ad_product, campaignId: c.campaign_id, currentValue: c.daily_budget, proposedValue: b.proposed, reason: b.reason, basis: { ...b.basis, ratioPct: ratio, needClicks: info.need } });
+  }
 
   // 広告の1日の上限（ルール4）：予算を上げる案は、残りの範囲までにする（100円単位。残りがなければ出さない）
   const cs = await budgetCapStatus();
@@ -226,68 +273,105 @@ export async function generateProposals(actor: Actor = SYSTEM, now: Date = new D
   });
 }
 
-type CampInfo = Map<string, { target: number | null; active: boolean; skuIds: number[] }>;
+type CampInfo = Map<
+  string,
+  { target: number | null; active: boolean; skuIds: number[]; group: "pc" | "parts"; need: number; cap: number | null; reached: boolean }
+>;
 
-/** 入札の案：自分の入札額を持つ、配信中のターゲットの14日の実績から */
-async function bidCandidates(camp: CampInfo): Promise<Candidate[]> {
-  const rows = await query<{
-    ad_product: AdProduct;
-    campaign_id: string;
-    ad_group_id: string | null;
-    target_id: string;
-    expression: string;
-    match_type: string | null;
-    target_type: string;
-    bid: number;
-    clicks: number;
-    orders: number;
-    cost: number;
-    sales: number;
-  }>(
-    `SELECT t.ad_product, t.campaign_id, t.ad_group_id, t.target_id, t.expression, t.match_type, t.target_type, t.bid,
-            sum(s.clicks)::int AS clicks, sum(s.orders)::int AS orders, sum(s.cost)::int AS cost, sum(s.sales)::int AS sales
-       FROM core.ad_targets t JOIN core.ad_target_stats s ON s.target_id = t.target_id AND s.ad_product = t.ad_product
-      WHERE t.state = 'ENABLED' AND NOT t.negative AND t.bid IS NOT NULL
-      GROUP BY t.target_id
-      ORDER BY t.target_id`,
-  );
-  // 時間帯の自動運用をしているキャンペーンの入札は、自動運用が動かすので、入札の案は出さない
-  const paced = new Set(
-    (await query<{ campaign_id: string }>(
-      `SELECT pc.campaign_id FROM core.ad_pacing_campaigns pc JOIN core.ad_pacing_rules r ON r.id = pc.rule_id WHERE r.status = 'active'`,
-    )).map((x) => x.campaign_id),
-  );
-  const out: Candidate[] = [];
+/**
+ * 日ごとの実績（直近90日）を、キーごとにまとめる。日ごとの表にその種類の行がまだなければ、14日まとめの表を1日ぶんとして使う
+ * （日ごとに残し始めたばかりのとき。追加設計書 10章）
+ */
+async function judgedRows<K extends string>(dailySql: string, summarySql: string, today: string, keyOf: (r: Record<string, unknown>) => K): Promise<Map<K, { rows: DayRow[]; meta: Record<string, unknown> }>> {
+  let rows = await query<Record<string, unknown>>(dailySql, [today]);
+  if (rows.length === 0) rows = await query<Record<string, unknown>>(summarySql, [today]);
+  const out = new Map<K, { rows: DayRow[]; meta: Record<string, unknown> }>();
   for (const r of rows) {
-    const c = camp.get(r.campaign_id);
-    if (!c?.active || paced.has(r.campaign_id)) continue;
-    const what = r.target_type === "keyword" ? `キーワード「${r.expression}」${r.match_type ? `（${r.match_type}）` : ""}` : `ターゲット「${r.expression.slice(0, 60)}」`;
-    const p = bidProposal({ bid: r.bid, clicks: r.clicks, orders: r.orders, cost: r.cost, sales: r.sales, targetPct: c.target, label: what });
-    if (p)
-      out.push({ kind: "bid", adProduct: r.ad_product, campaignId: r.campaign_id, adGroupId: r.ad_group_id, targetId: r.target_id, currentValue: r.bid, proposedValue: p.proposed, reason: p.reason, basis: p.basis });
+    const k = keyOf(r);
+    const e = out.get(k) ?? { rows: [], meta: r };
+    e.rows.push({ date: String(r.d), clicks: Number(r.clicks), orders: Number(r.orders), cost: Number(r.cost), sales: Number(r.sales) });
+    out.set(k, e);
   }
   return out;
 }
 
-/** キーワードの追加・除外の案：検索語句の14日の実績から（SP・SB） */
-async function keywordCandidates(camp: CampInfo): Promise<Candidate[]> {
-  const terms = await query<{
-    ad_product: "sp" | "sb";
-    campaign_id: string;
-    ad_group_id: string | null;
-    targeting: string | null;
-    search_term: string;
-    clicks: number;
-    orders: number;
-    cost: number;
-    sales: number;
-  }>(
-    `SELECT s.ad_product, s.campaign_id, s.ad_group_id, c.targeting, s.search_term,
+/**
+ * 入札の案：自分の入札額を持つ、配信中のターゲットの実績（要るクリック数まで、最長90日）から。
+ * 時間帯の自動運用をしているキャンペーンでは、自動運用の「基本の入札」を案の元にし、承認したら基本の入札を書き換える（追加設計書 7章：入札を書くのは1か所）
+ */
+async function bidCandidates(camp: CampInfo, today: string): Promise<Candidate[]> {
+  const targets = await query<{ ad_product: AdProduct; campaign_id: string; ad_group_id: string | null; target_id: string; expression: string; match_type: string | null; target_type: string; bid: number }>(
+    `SELECT t.ad_product, t.campaign_id, t.ad_group_id, t.target_id, t.expression, t.match_type, t.target_type, t.bid
+       FROM core.ad_targets t WHERE t.state = 'ENABLED' AND NOT t.negative AND t.bid IS NOT NULL ORDER BY t.target_id`,
+  );
+  const stats = await judgedRows(
+    `SELECT target_id, metric_date::text AS d, sum(clicks)::int AS clicks, sum(orders)::int AS orders, sum(cost)::int AS cost, sum(sales)::int AS sales
+       FROM core.ad_target_daily WHERE target_id IS NOT NULL AND metric_date >= $1::date - 90 AND metric_date < $1::date GROUP BY target_id, metric_date`,
+    `SELECT target_id, ($1::date - 1)::text AS d, sum(clicks)::int AS clicks, sum(orders)::int AS orders, sum(cost)::int AS cost, sum(sales)::int AS sales
+       FROM core.ad_target_stats WHERE target_id IS NOT NULL GROUP BY target_id`,
+    today,
+    (r) => String(r.target_id),
+  );
+  const bases = new Map(
+    (
+      await query<{ target_id: string; base_bid: number }>(
+        `SELECT b.target_id, b.base_bid FROM core.ad_pacing_bases b JOIN core.ad_pacing_rules r ON r.id = b.rule_id WHERE r.status = 'active'`,
+      )
+    ).map((b) => [b.target_id, b.base_bid]),
+  );
+  const out: Candidate[] = [];
+  for (const t of targets) {
+    const c = camp.get(t.campaign_id);
+    const st = stats.get(t.target_id);
+    if (!c?.active || !st) continue;
+    const w = windowByClicks(st.rows, c.need, today);
+    if (w.days === 0) continue;
+    const base = bases.get(t.target_id) ?? null;
+    const current = base ?? t.bid;
+    const what = t.target_type === "keyword" ? `キーワード「${t.expression}」${t.match_type ? `（${t.match_type}）` : ""}` : `ターゲット「${t.expression.slice(0, 60)}」`;
+    const p = bidProposal({ bid: current, ...w, need: c.need, targetPct: c.target, label: base !== null ? `${what}（時間帯の自動運用の基本の入札）` : what, cap: c.cap });
+    if (p)
+      out.push({
+        kind: "bid", adProduct: t.ad_product, campaignId: t.campaign_id, adGroupId: t.ad_group_id, targetId: t.target_id,
+        currentValue: current, proposedValue: p.proposed, reason: p.reason, basis: { ...p.basis, paced: base !== null ? "yes" : "no" },
+      });
+  }
+  return out;
+}
+
+/**
+ * キーワードの追加・除外の案：検索語句の実績（要るクリック数まで、最長90日）から（SP・SB）。
+ * 部品の名前だけの語句は、PC の広告から実績を待たずに除外の案にする（追加設計書 4章）
+ */
+async function keywordCandidates(camp: CampInfo, today: string): Promise<Candidate[]> {
+  const grouped = await judgedRows(
+    `SELECT s.ad_product, s.campaign_id, s.ad_group_id, c.targeting, s.search_term, s.metric_date::text AS d,
+            sum(s.clicks)::int AS clicks, sum(s.orders)::int AS orders, sum(s.cost)::int AS cost, sum(s.sales)::int AS sales
+       FROM core.ad_search_term_daily s JOIN core.ad_campaigns c ON c.campaign_id = s.campaign_id
+      WHERE s.metric_date >= $1::date - 90 AND s.metric_date < $1::date
+      GROUP BY s.ad_product, s.campaign_id, s.ad_group_id, c.targeting, s.search_term, s.metric_date`,
+    `SELECT s.ad_product, s.campaign_id, s.ad_group_id, c.targeting, s.search_term, ($1::date - 1)::text AS d,
             sum(s.clicks)::int AS clicks, sum(s.orders)::int AS orders, sum(s.cost)::int AS cost, sum(s.sales)::int AS sales
        FROM core.ad_search_term_stats s JOIN core.ad_campaigns c ON c.campaign_id = s.campaign_id
-      GROUP BY s.ad_product, s.campaign_id, s.ad_group_id, c.targeting, s.search_term
-      ORDER BY s.campaign_id, s.search_term`,
+      GROUP BY s.ad_product, s.campaign_id, s.ad_group_id, c.targeting, s.search_term`,
+    today,
+    (r) => [r.ad_product, r.campaign_id, r.ad_group_id ?? "", r.search_term].join("\u0000"),
   );
+  const terms = [...grouped.values()]
+    .map((g) => ({
+      ad_product: g.meta.ad_product as "sp" | "sb",
+      campaign_id: String(g.meta.campaign_id),
+      ad_group_id: (g.meta.ad_group_id as string | null) ?? null,
+      targeting: (g.meta.targeting as string | null) ?? null,
+      search_term: String(g.meta.search_term),
+      rows: g.rows,
+    }))
+    .sort((a, b) => (a.campaign_id + a.search_term < b.campaign_id + b.search_term ? -1 : 1));
+  // 部品の名前（CPU・GPU）から型番らしい言葉。自社のブランド名は守る
+  const modelTokens = partModelTokens(
+    (await query<{ name: string; model_no: string }>(`SELECT name, model_no FROM core.part_models WHERE active AND category IN ('cpu', 'gpu')`)).flatMap((m) => [m.name, m.model_no]),
+  );
+  const protect = [brandName()];
   if (terms.length === 0) return [];
   // 今あるキーワード（完全一致の追加先・除外）と、マニュアルの SP の広告グループ（オートから足す先）
   const existing = await query<{ campaign_id: string; ad_group_id: string | null; expression: string; negative: boolean; match_type: string | null }>(
@@ -307,9 +391,13 @@ async function keywordCandidates(camp: CampInfo): Promise<Candidate[]> {
   for (const t of terms) {
     const c = camp.get(t.campaign_id);
     if (!c?.active) continue;
-    const input = { term: t.search_term, clicks: t.clicks, orders: t.orders, cost: t.cost, sales: t.sales, targetPct: c.target };
-    const neg = negativeProposal(input);
-    if (neg && t.ad_group_id && !has.has(`neg:${t.ad_group_id}:${normKeyword(t.search_term)}:`) && !hasCampNeg.has(`${t.campaign_id}:${normKeyword(t.search_term)}`)) {
+    const w = windowByClicks(t.rows, c.need, today);
+    if (w.days === 0) continue;
+    const input = { term: t.search_term, ...w, need: c.need, targetPct: c.target, cap: c.cap };
+    const negated = has.has(`neg:${t.ad_group_id}:${normKeyword(t.search_term)}:`) || hasCampNeg.has(`${t.campaign_id}:${normKeyword(t.search_term)}`);
+    const component = c.group === "pc" && w.orders === 0 && isComponentOnlyTerm(t.search_term, modelTokens, protect);
+    const neg = component ? componentNegativeProposal(t.search_term, w.clicks) : negativeProposal(input);
+    if (neg && t.ad_group_id && !negated) {
       out.push({ kind: "keyword_negative", adProduct: t.ad_product, campaignId: t.campaign_id, adGroupId: t.ad_group_id, keyword: t.search_term.slice(0, 200), matchType: "EXACT", currentValue: null, proposedValue: null, reason: neg.reason, basis: neg.basis });
       continue;
     }
@@ -433,11 +521,14 @@ export async function approveProposal(
     target_bid: number | null;
     group_keywords: { e: string; neg: boolean; m: string | null }[] | null;
     origin: string;
+    pacing_base: number | null;
   }>(
     `SELECT p.origin, p.kind, p.ad_product, p.campaign_id, p.ad_group_id, p.target_id, p.keyword, p.current_value, p.proposed_value, p.status,
             upper(c.state) AS state, c.daily_budget::int AS daily_budget, t.state AS target_state, t.bid AS target_bid,
             (SELECT json_agg(json_build_object('e', k.expression, 'neg', k.negative, 'm', k.match_type)) FROM core.ad_targets k
-              WHERE k.target_type = 'keyword' AND k.state <> 'ARCHIVED' AND (k.ad_group_id = p.ad_group_id OR (k.negative AND k.campaign_id = p.campaign_id AND k.level = 'campaign'))) AS group_keywords
+              WHERE k.target_type = 'keyword' AND k.state <> 'ARCHIVED' AND (k.ad_group_id = p.ad_group_id OR (k.negative AND k.campaign_id = p.campaign_id AND k.level = 'campaign'))) AS group_keywords,
+            (SELECT b.base_bid FROM core.ad_pacing_bases b JOIN core.ad_pacing_rules r ON r.id = b.rule_id
+              WHERE r.status = 'active' AND b.target_id = p.target_id LIMIT 1) AS pacing_base
        FROM core.ad_change_proposals p JOIN core.ad_campaigns c ON c.campaign_id = p.campaign_id
        LEFT JOIN core.ad_targets t ON t.target_id = p.target_id
       WHERE p.id = $1`,
@@ -452,7 +543,8 @@ export async function approveProposal(
     (p.kind === "budget" && p.daily_budget !== p.current_value) ||
     (p.kind === "pause" && p.state !== "ENABLED") ||
     (p.kind === "resume" && p.state !== "PAUSED") ||
-    (p.kind === "bid" && (p.target_state !== "ENABLED" || p.target_bid !== p.current_value)) ||
+    // 時間帯の自動運用中のターゲットは、自動運用の基本の入札と比べる（入札そのものは毎時変わるため）
+    (p.kind === "bid" && (p.target_state !== "ENABLED" || (p.pacing_base ?? p.target_bid) !== p.current_value)) ||
     (p.kind === "keyword_add" && (p.state !== "ENABLED" || groupKw.some((k) => !k.neg && k.m === "EXACT" && normKeyword(k.e) === kw))) ||
     (p.kind === "keyword_negative" && groupKw.some((k) => k.neg && normKeyword(k.e) === kw));
   if (stale) {
@@ -503,7 +595,15 @@ export async function approveProposal(
     if (p.kind === "budget") await c.query(`UPDATE core.ad_campaigns SET daily_budget = $2, updated_at = now() WHERE campaign_id = $1`, [p.campaign_id, p.proposed_value]);
     else if (p.kind === "pause" || p.kind === "resume")
       await c.query(`UPDATE core.ad_campaigns SET state = $2, updated_at = now() WHERE campaign_id = $1`, [p.campaign_id, campaignChange.state]);
-    else if (p.kind === "bid") await c.query(`UPDATE core.ad_targets SET bid = $2 WHERE target_id = $1`, [p.target_id, p.proposed_value]);
+    else if (p.kind === "bid") {
+      await c.query(`UPDATE core.ad_targets SET bid = $2 WHERE target_id = $1`, [p.target_id, p.proposed_value]);
+      // 時間帯の自動運用中なら、基本の入札も書き換える（次の毎時の処理から、新しい基本 × 時間帯の割合になる。入札を書くのは1か所）
+      if (p.pacing_base !== null)
+        await c.query(
+          `UPDATE core.ad_pacing_bases SET base_bid = $2, set_at = now() WHERE target_id = $1 AND rule_id IN (SELECT id FROM core.ad_pacing_rules WHERE status = 'active')`,
+          [p.target_id, p.proposed_value],
+        );
+    }
     else if (newTargetId)
       await c.query(
         `INSERT INTO core.ad_targets (target_id, campaign_id, ad_group_id, ad_product, level, target_type, negative, match_type, expression, state, bid)
