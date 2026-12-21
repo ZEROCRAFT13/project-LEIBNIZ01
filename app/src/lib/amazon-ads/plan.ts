@@ -4,6 +4,9 @@ import { extractJson, numbersFromInput } from "@/lib/ai/claude-calc";
 import { adsConfigFromEnv, type AdsConfig } from "@/lib/amazon-ads/calc";
 import type { Fetch } from "@/lib/amazon-ads/client";
 import { recommendKeywords, recommendProductTargets, saveSpDrafts } from "@/lib/amazon-ads/create";
+import { specKeywords } from "@/lib/amazon-ads/spec-calc";
+import { LIMITS } from "@/lib/amazon-ads/create-calc";
+import { parseSpec } from "@/lib/amazon/listing-skus-calc";
 import { selfTargets, type SpTarget, type SpTargeting } from "@/lib/amazon-ads/create-calc";
 import { competitorCandidates, type CatalogItem } from "@/lib/amazon/catalog-calc";
 import { createSpApi, spApiConfigFromEnv, type CatalogApi } from "@/lib/amazon/sp-api";
@@ -63,6 +66,12 @@ export async function planWithClaude(
   );
   if (listings.length === 0 || listings.length !== new Set(listingIds).size) return { ok: false, message: "見つからないか、使っていない出品があります。" };
   const ordered = listingIds.map((id) => listings.find((l) => l.id === id)!).filter(Boolean);
+  // 機種の役割が「広告しない」の出品は、新しい広告に入れない（追加設計書 6章）
+  const noAds = await query<{ code: string }>(
+    `SELECT DISTINCT k.code FROM core.ad_sku_roles r JOIN core.skus k ON k.id = r.sku_id WHERE r.role = 'none' AND r.sku_id = ANY($1::bigint[])`,
+    [ordered.map((l) => l.sku_id)],
+  );
+  if (noAds.length > 0) return { ok: false, message: `役割が「広告しない」の機種が入っています（${noAds.map((x) => x.code).join("・")}）。外すか、役割を変えてください。` };
 
   // Amazon のおすすめキーワード（取れなくても、売れた検索語句と Claude の案で進める）
   const rec = await recommendKeywords(userId, listingIds, deps.config === undefined ? adsConfigFromEnv() : deps.config, deps.f ?? fetch);
@@ -113,6 +122,12 @@ export async function planWithClaude(
   const note = answer.note && numbersFromInput(answer.note, inputJson) ? answer.note : null;
 
   const nums = planNumbers(answer.keywords, recs, cap);
+  // スペック指名の語句（CPU・GPU の名前 ＋ PC を表す言葉。プログラムが機種の名前から作る。Claude の案とは別に数える。追加設計書 8章）
+  const have = new Set(nums.keywords.map((k) => k.keyword.normalize("NFKC").toLowerCase()));
+  const manualKeywords = [
+    ...nums.keywords,
+    ...specKeywords(ordered.map((l) => parseSpec(l.name))).filter((k) => !have.has(k.keyword.toLowerCase())),
+  ].slice(0, LIMITS.keywordsMax);
   const names = planNames(answer.label, todayJst(now).slice(0, 7));
   const capText = cap === null ? "1クリックの上限：実績が少ないので付けていません" : `1クリックの上限：${cap}円（直近30日の平均の注文額 × 注文率 × 目標の ACOS）`;
 
@@ -142,14 +157,14 @@ export async function planWithClaude(
   const base = { listingId: listingIds[0], listingIds, defaultBid: nums.defaultBid, aiNote: note, aiCallId: r.aiCallId };
   const drafts = [
     ...(kinds.includes("auto") ? [{ ...base, targeting: "auto" as const, name: names.auto, dailyBudget: split.auto!, keywords: [] }] : []),
-    ...(kinds.includes("manual") ? [{ ...base, targeting: "manual" as const, name: names.manual, dailyBudget: split.manual!, keywords: nums.keywords }] : []),
+    ...(kinds.includes("manual") ? [{ ...base, targeting: "manual" as const, name: names.manual, dailyBudget: split.manual!, keywords: manualKeywords }] : []),
     ...(kinds.includes("product") ? [{ ...base, targeting: "product" as const, name: names.product, dailyBudget: split.product!, keywords: [], spTargets: targets }] : []),
   ];
   const saved = await saveSpDrafts(userId, drafts);
   if (!saved.ok) return saved;
   const budgetText = kinds.map((k) => `${{ auto: "オート", manual: "マニュアル", product: "商品ターゲティング" }[k]} ${split[k]}円`).join("・");
   const what = [
-    kinds.includes("manual") ? `キーワード ${nums.keywords.length}個` : "",
+    kinds.includes("manual") ? `キーワード ${manualKeywords.length}個（うちスペック指名 ${manualKeywords.length - nums.keywords.length}個）` : "",
     kinds.includes("product")
       ? `狙う先 ${targets.length}件（カテゴリ ${targets.filter((t) => t.type === "category").length}・競合 ${targets.filter((t) => t.source === "competitor").length}・自社 ${targets.filter((t) => t.source === "own").length}・おすすめの商品 ${targets.filter((t) => t.type === "asin" && t.source === "amazon").length}）`
       : "",
