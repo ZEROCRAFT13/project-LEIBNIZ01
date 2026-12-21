@@ -1,10 +1,11 @@
 import "server-only";
 import { DatabaseError, type PoolClient } from "pg";
 import { query, withActor } from "@/lib/db";
-import { SUPPORTED_SHOPS, itemKey, parseOrderMails, splitLineTotal, type ParsedLine, type ParsedOrder } from "@/lib/order-mail";
+import { PART_CATEGORIES, SUPPORTED_SHOPS, itemKey, parseOrderMails, splitLineTotal, type ParsedLine, type ParsedOrder, type PartCat } from "@/lib/order-mail";
 import { PAYMENT_METHODS, splitTax10, type LineInput, type PaymentMethod } from "@/lib/purchase-calc";
 import { PurchaseError, duplicatePurchaseError, insertPurchase } from "@/lib/purchasing";
 import { parseShippingMail } from "@/lib/shipping-mail";
+import { guessCategory } from "@/lib/purchase-auto-calc";
 
 // 仕入れの下書き。注文確認メールを読んで作り、人が確かめて「確定」すると仕入れになる。
 // メールの本文は保存しない（宛名・住所が入っているため）。読み取った項目だけを残す。
@@ -196,7 +197,7 @@ export type DraftView = {
   issues: string[];
   status: string;
   purchaseId: number | null;
-  lines: (DraftLine & { suggestedModelId: number | null })[];
+  lines: (DraftLine & { suggestedModelId: number | null; guessedCategory: PartCat | null })[];
 };
 
 /** 下書きと、覚えている対応から当てた型番 */
@@ -220,12 +221,19 @@ export async function getDraft(id: number): Promise<DraftView | null> {
   const byKey = new Map(aliases.map((a) => [a.itemKey, a.partModelId]));
   return {
     ...d,
-    lines: d.lines.map((l) => ({ ...l, suggestedModelId: l.kind === "item" ? (byKey.get(l.itemKey) ?? null) : null })),
+    lines: d.lines.map((l) => ({
+      ...l,
+      suggestedModelId: l.kind === "item" ? (byKey.get(l.itemKey) ?? null) : null,
+      guessedCategory: l.kind === "item" ? (l.hint?.isPart ? l.hint.category : guessCategory(l.description)) : null,
+    })),
   };
 }
 
 /** 確定のときの、明細ごとの選択（部品の型番、または部品以外） */
-export type LineChoice = { partModelId: number } | { other: true };
+/** シリアルを組立のときに読む種類 */
+const SERIAL_CATEGORIES = new Set<PartCat>(["cpu", "gpu", "motherboard", "memory", "ssd", "psu"]);
+
+export type LineChoice = { partModelId: number } | { other: true } | { newPart: PartCat };
 
 export type ConfirmInput = {
   supplierId: number;
@@ -252,10 +260,14 @@ export async function confirmDraft(actorId: number, draftId: number, input: Conf
   const lines: LineInput[] = [];
   for (const [i, line] of draft.lines.entries()) {
     const choice = input.choices[i];
-    if (!("other" in choice) && !(Number.isSafeInteger(choice.partModelId) && choice.partModelId > 0)) {
+    if ("partModelId" in choice && !(Number.isSafeInteger(choice.partModelId) && choice.partModelId > 0)) {
       return { ok: false, message: `${i + 1}行目：部品を選んでください。` };
     }
-    const partModelId = "other" in choice ? null : choice.partModelId;
+    if ("newPart" in choice && !(PART_CATEGORIES as readonly string[]).includes(choice.newPart)) {
+      return { ok: false, message: `${i + 1}行目：新しい部品の種類を選んでください。` };
+    }
+    // 新しい部品は確定のトランザクションの中で作る（ここでは印だけ。-1 - 行番号）
+    const partModelId = "other" in choice ? null : "newPart" in choice ? -1 - i : choice.partModelId;
     // 単価×数量が金額と合えばそのまま。合わなければ（金額だけのメール）、合計が合うように分ける
     const parts =
       line.unitPrice !== null && line.unitPrice * line.qty === line.lineTotal
@@ -291,6 +303,19 @@ export async function confirmDraft(actorId: number, draftId: number, input: Conf
         draftId,
       ]);
       if (locked.rowCount !== 1) throw new PurchaseError("この下書きは、もう確定したか捨てられています。");
+      // 「新しい部品として登録」の明細は、商品名から部品を作る（作った印を付ける。あとで部品の一覧で直せる）
+      const made = new Map<number, number>();
+      for (const [i, choice] of input.choices.entries()) {
+        if (!("newPart" in choice)) continue;
+        const line = draft.lines[i];
+        const r = await client.query<{ id: number }>(
+          `INSERT INTO core.part_models (category, maker, model_no, name, serial_required, auto_created) VALUES ($1, '不明', $2, $3, $4, true)
+           ON CONFLICT (maker, model_no) DO UPDATE SET active = true RETURNING id`,
+          [choice.newPart, line.description.slice(0, 60), line.description.slice(0, 100), SERIAL_CATEGORIES.has(choice.newPart)],
+        );
+        made.set(-1 - i, Number(r.rows[0].id));
+      }
+      for (const l of purchase.lines) if (l.partModelId !== null && l.partModelId < 0) l.partModelId = made.get(l.partModelId) ?? null;
       const id = await insertPurchase(client, purchase);
       await client.query(`UPDATE core.purchase_drafts SET status = 'confirmed', purchase_id = $2 WHERE id = $1`, [
         draftId,
@@ -300,12 +325,13 @@ export async function confirmDraft(actorId: number, draftId: number, input: Conf
       for (const [i, line] of draft.lines.entries()) {
         const choice = input.choices[i];
         if (line.kind !== "item" || "other" in choice) continue;
+        const partId = "newPart" in choice ? made.get(-1 - i) : choice.partModelId;
         await client.query(
           `INSERT INTO core.supplier_item_aliases (supplier_id, item_key, part_model_id, created_by)
            VALUES ($1, $2, $3, $4)
            ON CONFLICT (supplier_id, item_key) DO UPDATE SET part_model_id = EXCLUDED.part_model_id
            WHERE supplier_item_aliases.part_model_id <> EXCLUDED.part_model_id`,
-          [input.supplierId, line.itemKey, choice.partModelId, actorId],
+          [input.supplierId, line.itemKey, partId, actorId],
         );
       }
       return id;

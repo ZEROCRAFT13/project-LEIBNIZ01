@@ -68,7 +68,11 @@ type Line = {
   lineTotal: number;
   kind: "item" | "fee";
   suggestedModelId: number | null;
+  /** 部品の種類の見当（「新しい部品として登録」の初めの種類） */
+  guessedCategory?: string | null;
 };
+
+const NEW_PART_CATEGORIES = ["cpu", "gpu", "motherboard", "memory", "ssd", "psu", "cooler", "case", "fan", "os", "other"];
 
 // 下書きを確かめて確定する。明細ごとに部品の型番を選ぶ（覚えている対応は最初から選ばれている）
 export function ConfirmDraftForm({
@@ -90,11 +94,15 @@ export function ConfirmDraftForm({
     orderedOn: initial.orderedOn ?? "",
     paymentMethod: initial.paymentMethod ?? "card",
   });
+  // 初めの選択：送料などは部品以外、覚えた対応があればその部品、なければ商品名から見当を付けた種類で「新しい部品として登録」
   const [choices, setChoices] = useState(
-    lines.map((l) => (l.kind === "fee" ? "other" : l.suggestedModelId ? String(l.suggestedModelId) : "")),
+    lines.map((l) =>
+      l.kind === "fee" ? "other" : l.suggestedModelId ? String(l.suggestedModelId) : l.guessedCategory ? `new:${l.guessedCategory}` : "",
+    ),
   );
+  const allOther = lines.every((l, i) => l.kind === "fee" || choices[i] === "other");
   const categories = [...new Set(models.map((m) => m.category))];
-  const ready = head.supplierId !== "" && head.orderedOn !== "" && choices.every((c) => c !== "");
+  const ready = head.supplierId !== "" && head.orderedOn !== "" && choices.every((c) => c !== "") && !allOther;
 
   return (
     <form action={action} className="flex flex-col gap-4">
@@ -190,8 +198,18 @@ export function ConfirmDraftForm({
                       ))}
                   </optgroup>
                 ))}
-                <option value="other">部品以外（送料・手数料など）</option>
+                <optgroup label="一覧にない → 新しい部品として登録（種類）">
+                  {NEW_PART_CATEGORIES.map((c) => (
+                    <option key={c} value={`new:${c}`}>
+                      新しい部品として登録：{partCategoryLabel[c] ?? c}
+                    </option>
+                  ))}
+                </optgroup>
+                <option value="other">部品以外（送料・手数料・工具など。在庫に入りません）</option>
               </select>
+              {choices[i].startsWith("new:") && (
+                <span className="text-xs text-stone-600">商品名のまま部品として登録します（メーカー・型番はあとで部品の一覧で直せます）。</span>
+              )}
             </label>
           </li>
         ))}
@@ -203,7 +221,7 @@ export function ConfirmDraftForm({
         disabled={pending || !ready}
         className="h-14 rounded-md bg-blue-800 text-lg font-bold text-white disabled:opacity-60"
       >
-        {pending ? "確定中…" : ready ? "確定して仕入れにする" : "部品をすべて選ぶと確定できます"}
+        {pending ? "確定中…" : ready ? "確定して仕入れにする" : allOther ? "部品が1つもありません（部品以外だけでは在庫に入りません）" : "部品をすべて選ぶと確定できます"}
       </button>
       <p className="text-xs text-stone-600">
         選んだ部品は、このショップの商品名と一緒に覚えて、次の下書きから自動で選びます。

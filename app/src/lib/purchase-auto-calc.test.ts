@@ -61,3 +61,17 @@ describe("明細の振り分け", () => {
     expect(fallbackOrderNo("gmail:abd", "2026-12-21")).not.toBe(fallbackOrderNo("gmail:abc", "2026-12-21"));
   });
 });
+
+describe("商品名から部品の種類の見当", () => {
+  it("よくある商品名", async () => {
+    const { guessCategory } = await import("@/lib/purchase-auto-calc");
+    expect(guessCategory("ID-COOLING SE-904-XT BLACK")).toBe("cooler");
+    expect(guessCategory("CoolerMaster Hyper 212 3DHP Black MAY-T2HP-217PK-R1")).toBe("cooler");
+    expect(guessCategory("PNY M280CS1031-1TB-CL (M.2 2280 Gen3 1TB)")).toBe("ssd");
+    expect(guessCategory("Biwin RU100 BMU43232UD-D22BG (DDR4 PC4-25600 16GB 2枚組)")).toBe("memory");
+    expect(guessCategory("MSI H810M GAMING WIFI6E (H810 1851 MicroATX)")).toBe("motherboard");
+    expect(guessCategory("Intel Core Ultra 5 250KF Plus")).toBe("cpu");
+    expect(guessCategory("玄人志向 GG-RTX5060-E8GB/OC")).toBe("gpu");
+    expect(guessCategory("梱包用 OPPテープ")).toBeNull();
+  });
+});

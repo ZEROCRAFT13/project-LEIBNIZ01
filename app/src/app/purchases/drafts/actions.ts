@@ -1,5 +1,7 @@
 "use server";
 
+import type { PartCat } from "@/lib/order-mail";
+
 import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import { requirePurchaser } from "@/lib/auth/session";
@@ -32,7 +34,7 @@ export async function confirmDraftAction(_prev: DraftFormState, formData: FormDa
   const choices: LineChoice[] = [];
   for (let i = 0; i < (Number.isSafeInteger(count) ? Math.min(count, 200) : 0); i++) {
     const v = String(formData.get(`line-${i}`) ?? "");
-    choices.push(v === "other" ? { other: true } : { partModelId: Number(v) });
+    choices.push(v === "other" ? { other: true } : v.startsWith("new:") ? { newPart: v.slice(4) as PartCat } : { partModelId: Number(v) });
   }
   const r = await confirmDraft(viewer.user.id, draftId, {
     supplierId: Number(formData.get("supplierId")),
