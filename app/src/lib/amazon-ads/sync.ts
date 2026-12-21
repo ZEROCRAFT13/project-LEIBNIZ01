@@ -6,6 +6,8 @@ import { structureDue } from "@/lib/amazon-ads/structure-calc";
 import { syncAdStructure, type StructureSummary } from "@/lib/amazon-ads/structure";
 import { generateProposalsIfDue, type GenerateSummary } from "@/lib/amazon-ads/proposals";
 import { syncDailyReports, type DailySummary } from "@/lib/amazon-ads/daily-reports";
+import { runDiagnosisIfDue, type DiagnosisResult } from "@/lib/amazon-ads/diagnosis";
+import { classifyTermsIfDue, type RelevanceResult } from "@/lib/amazon-ads/relevance";
 import { syncDetailReports, type DetailSummary } from "@/lib/amazon-ads/detail-reports";
 import { addAiNotes, type AiNotesResult } from "@/lib/amazon-ads/ai-notes";
 import { withActor, type Actor } from "@/lib/db";
@@ -33,6 +35,8 @@ export type AdsSyncSummary = {
   /** キーワード・ターゲットごと、検索語句ごとの実績（1日1回頼む） */
   details?: DetailSummary;
   daily?: DailySummary;
+  diagnosis?: DiagnosisResult | { error: string };
+  relevance?: RelevanceResult | { error: string };
   /** 広告の変更案を作ったとき（1日1回）の件数。作れなかったら error */
   proposals?: GenerateSummary | { error: string };
   /** 案に Claude の補足を付けたとき */
@@ -161,6 +165,12 @@ export async function syncAds(config: AdsConfig, actor: Actor, mode: "manual" | 
     }
     // 4. 中身を読めていれば、1日1回、広告の変更案を作る（反映はしない。代表が承認してから）
     if (!(summary.structure && "error" in summary.structure)) {
+      // 案を作る前に、検索語句の関連性を Claude で仕分ける（1日1回。鍵がない環境では何もしない。失敗しても案は作る）
+      try {
+        summary.relevance = await classifyTermsIfDue();
+      } catch (e) {
+        summary.relevance = { error: (e instanceof Error ? e.message : "不明なエラー").slice(0, 200) };
+      }
       try {
         const g = await generateProposalsIfDue();
         if (g) {
@@ -175,6 +185,12 @@ export async function syncAds(config: AdsConfig, actor: Actor, mode: "manual" | 
       } catch (e) {
         summary.proposals = { error: (e instanceof Error ? e.message : "不明なエラー").slice(0, 200) };
       }
+    }
+    // 5. 月曜は、週1回の診断（広告かページか）を作る（追加設計書 9章。読むだけ。失敗しても取り込みは成功のまま）
+    try {
+      summary.diagnosis = await runDiagnosisIfDue();
+    } catch (e) {
+      summary.diagnosis = { error: (e instanceof Error ? e.message : "不明なエラー").slice(0, 200) };
     }
     await withActor(actor, (c) => c.query(`UPDATE core.ads_connections SET last_synced_at = now(), last_error = NULL WHERE id = $1`, [access.connectionId]));
   } catch (e) {

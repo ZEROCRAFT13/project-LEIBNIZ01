@@ -2239,4 +2239,88 @@ DELETE FROM core.ad_product_daily WHERE campaign_id = '99000002';
 RESET app.actor_kind;
 RESET ROLE;
 
+-- ---------- 広告の方針表と週1回の診断（0082_ad_policy_diagnosis） ----------
+SET ROLE zb_app;
+SET app.actor_kind = 'system';
+SELECT pg_temp.expect_error($$INSERT INTO core.ad_series_policies (series_key, ratio_pct, updated_by) SELECT 'sku:1', 80, id FROM core.users ORDER BY id LIMIT 1$$, '自動の処理が方針表を書く');
+SET app.actor_kind = 'user';
+INSERT INTO core.ad_series_policies (series_key, tacos_target_pct, ratio_pct, updated_by) SELECT 'sku:9001', 5.5, 80, id FROM core.users ORDER BY id LIMIT 1;
+SELECT pg_temp.check((SELECT count(*) = 1 FROM core.ad_series_policies WHERE series_key = 'sku:9001'), '人は方針表を書ける');
+SELECT pg_temp.expect_error($$UPDATE core.ad_series_policies SET ratio_pct = 120 WHERE series_key = 'sku:9001'$$, '決めた割合が100%を超える');
+SELECT pg_temp.expect_error($$INSERT INTO core.ad_series_policies (series_key, updated_by) SELECT 'abc', id FROM core.users ORDER BY id LIMIT 1$$, 'シリーズのキーの形がおかしい');
+SELECT pg_temp.expect_error($$DELETE FROM core.ad_series_policies WHERE series_key = 'sku:9001'$$, '方針表を消す');
+SELECT pg_temp.expect_error($$INSERT INTO core.ad_sku_roles (sku_id, role, updated_by) SELECT (SELECT id FROM core.skus ORDER BY id LIMIT 1), 'boss', id FROM core.users ORDER BY id LIMIT 1$$, '決まっていない役割');
+SET app.actor_kind = 'system';
+SELECT pg_temp.expect_error($$INSERT INTO core.amazon_report_requests (report_type, report_id, status) VALUES ('GET_SALES_AND_TRAFFIC_REPORT', 'r1', 'pending')$$, 'ビジネスレポートに日付がない');
+INSERT INTO core.asin_traffic_daily (metric_date, asin, sessions, page_views, units, sales) VALUES ('2026-12-01', 'B0SCHEMA01', 10, 12, 1, 1000);
+SELECT pg_temp.expect_error($$INSERT INTO core.asin_traffic_daily (metric_date, asin, sessions, page_views, units, sales) VALUES ('2026-12-02', 'B0SCHEMA01', -1, 0, 0, 0)$$, 'セッションがマイナス');
+SELECT pg_temp.expect_error($$INSERT INTO core.ad_diagnoses (week_start, series_key, series_name, metrics, ad_fixes) VALUES ('2026-12-21', 'sku:1', 'x', '{}', '["1","2","3","4"]')$$, '直すことが4つ以上');
+DELETE FROM core.asin_traffic_daily WHERE asin = 'B0SCHEMA01';
+RESET app.actor_kind;
+RESET ROLE;
+
+-- ---------- 検索語句の関連性の仕分け（0083_ad_term_relevance） ----------
+SET ROLE zb_app;
+SET app.actor_kind = 'ai';
+INSERT INTO core.ad_term_relevance (series_key, term_norm, verdict, reason) VALUES ('sku:9001', 'ps5 コントローラー', 'unrelated', 'ゲーム機の周辺機器');
+SELECT pg_temp.expect_error($$INSERT INTO core.ad_term_relevance (series_key, term_norm, verdict) VALUES ('sku:9001', 'ps5 コントローラー', 'related')$$, '同じシリーズの同じ語句を二度仕分ける');
+SELECT pg_temp.expect_error($$INSERT INTO core.ad_term_relevance (series_key, term_norm, verdict) VALUES ('sku:9001', 'x', 'maybe')$$, '決まっていない仕分け');
+SELECT pg_temp.expect_error($$UPDATE core.ad_term_relevance SET verdict = 'related' WHERE series_key = 'sku:9001'$$, '仕分けを書き換える');
+RESET app.actor_kind;
+RESET ROLE;
+
+-- ---------- 1つのキャンペーンに広告グループを複数（0084_ad_draft_groups） ----------
+SET ROLE zb_app;
+SET app.actor_kind = 'system';
+SELECT pg_temp.expect_error($$INSERT INTO core.ad_campaign_drafts (ad_product, targeting, name, listing_id, daily_budget, default_bid, extra_groups, created_by)
+  SELECT 'sp', 'auto', 'x', (SELECT id FROM core.amazon_listings ORDER BY id LIMIT 1), 1000, 40, '[{"key":"g1","name":"x","listingIds":[],"keywords":[]}]', (SELECT id FROM core.users ORDER BY id LIMIT 1)$$,
+  'オートに追加の広告グループ');
+INSERT INTO core.ad_campaign_drafts (ad_product, targeting, name, listing_id, daily_budget, default_bid, keywords, extra_groups, created_by)
+  SELECT 'sp', 'manual', 'スキーマ 複数グループ', (SELECT id FROM core.amazon_listings ORDER BY id LIMIT 1), 1000, 40, '[{"keyword":"x","matchType":"EXACT","bid":null}]', '[{"key":"g1","name":"x","listingIds":[],"keywords":[]}]', (SELECT id FROM core.users ORDER BY id LIMIT 1);
+UPDATE core.ad_campaign_drafts SET status = 'failed', decided_by = created_by, decided_at = now(), campaign_id = '3' WHERE name = 'スキーマ 複数グループ';
+UPDATE core.ad_campaign_drafts SET extra_done = '{"g1":{"adGroupId":"4"}}' WHERE name = 'スキーマ 複数グループ';
+SELECT pg_temp.check((SELECT extra_done ? 'g1' FROM core.ad_campaign_drafts WHERE name = 'スキーマ 複数グループ'), '作り始めても、作れたところまでは残せる');
+SELECT pg_temp.expect_error($$UPDATE core.ad_campaign_drafts SET extra_groups = '[]' WHERE name = 'スキーマ 複数グループ'$$, '作り始めた下書きの追加の広告グループを変える');
+RESET app.actor_kind;
+RESET ROLE;
+
+-- ---------- セール（0085_ad_sales） ----------
+SET ROLE zb_app;
+SET app.actor_kind = 'system';
+SELECT pg_temp.expect_error($$INSERT INTO core.ad_sales (name, campaign_ids, starts_at, ends_at, bid_pct, created_by) SELECT 'x', '{1}', now(), now() + interval '1 day', 130, id FROM core.users ORDER BY id LIMIT 1$$, '自動の処理がセールを登録する');
+SET app.actor_kind = 'user';
+INSERT INTO core.ad_sales (name, campaign_ids, starts_at, ends_at, bid_pct, budget_add, created_by) SELECT 'スキーマ セール', '{1}', now() + interval '1 day', now() + interval '3 days', 130, 500, id FROM core.users ORDER BY id LIMIT 1;
+SELECT pg_temp.expect_error($$INSERT INTO core.ad_sales (name, campaign_ids, starts_at, ends_at, bid_pct, created_by) SELECT 'x', '{1}', now(), now() + interval '40 days', 130, id FROM core.users ORDER BY id LIMIT 1$$, 'セールの期間が31日を超える');
+SELECT pg_temp.expect_error($$INSERT INTO core.ad_sales (name, campaign_ids, starts_at, ends_at, bid_pct, created_by) SELECT 'x', '{1}', now(), now() + interval '1 day', 250, id FROM core.users ORDER BY id LIMIT 1$$, '入札の倍率が200%を超える');
+SELECT pg_temp.expect_error($$UPDATE core.ad_sales SET bid_pct = 150 WHERE name = 'スキーマ セール'$$, 'セールの中身を変える');
+SET app.actor_kind = 'system';
+SELECT pg_temp.expect_error($$UPDATE core.ad_sales SET status = 'approved', approved_at = now(), approved_by = created_by WHERE name = 'スキーマ セール'$$, '自動の処理がセールを承認する');
+SET app.actor_kind = 'user';
+UPDATE core.ad_sales SET status = 'approved', approved_at = now(), approved_by = created_by WHERE name = 'スキーマ セール';
+SET app.actor_kind = 'system';
+UPDATE core.ad_sales SET status = 'active', started_at = now() WHERE name = 'スキーマ セール';
+SELECT pg_temp.check((SELECT status = 'active' FROM core.ad_sales WHERE name = 'スキーマ セール'), 'システムはセールの始まりを記録できる');
+SELECT pg_temp.expect_error($$DELETE FROM core.ad_sales WHERE name = 'スキーマ セール'$$, 'セールを消す');
+RESET app.actor_kind;
+RESET ROLE;
+
+-- ---------- 広告の1日の上限の内訳：PC・小物（0086_ad_budget_subcaps） ----------
+SET ROLE zb_app;
+SET app.actor_kind = 'system';
+SELECT pg_temp.expect_error($$INSERT INTO core.ad_budget_subcaps (grp, daily_cap, set_by) SELECT 'pc', 3000, id FROM core.users ORDER BY id LIMIT 1$$, '自動の処理が PC の上限を決める');
+SET app.actor_kind = 'user';
+INSERT INTO core.ad_budget_subcaps (grp, daily_cap, set_by) SELECT 'parts', 1000, id FROM core.users ORDER BY id LIMIT 1;
+SELECT pg_temp.check((SELECT daily_cap = 1000 FROM core.ad_budget_subcaps WHERE grp = 'parts'), '人が小物の上限を決められる');
+SELECT pg_temp.expect_error($$INSERT INTO core.ad_budget_subcaps (grp, daily_cap, set_by) SELECT 'other', 1000, id FROM core.users ORDER BY id LIMIT 1$$, 'PC・小物以外のまとまりを作る');
+SELECT pg_temp.expect_error($$UPDATE core.ad_budget_subcaps SET daily_cap = 50$$, '内訳の上限を100円未満にする');
+SELECT pg_temp.expect_error($$DELETE FROM core.ad_budget_subcaps$$, '内訳の上限を消す');
+SET app.actor_kind = 'ai';
+SELECT pg_temp.expect_error($$UPDATE core.ad_budget_subcaps SET daily_cap = 5000$$, 'AI が内訳の上限を上げる');
+RESET app.actor_kind;
+RESET ROLE;
+SELECT pg_temp.check((SELECT count(*) > 0 FROM audit.log WHERE table_name = 'core.ad_budget_subcaps'), '内訳の上限の変更が監査ログに残る');
+ALTER TABLE core.ad_budget_subcaps DISABLE TRIGGER ad_budget_subcaps_guard;
+DELETE FROM core.ad_budget_subcaps;
+ALTER TABLE core.ad_budget_subcaps ENABLE TRIGGER ad_budget_subcaps_guard;
+
 \echo ALL TESTS PASSED

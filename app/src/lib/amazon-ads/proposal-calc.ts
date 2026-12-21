@@ -2,7 +2,8 @@
 //   ・目標の ACOS ＝ 損益分岐の ACOS × 割合（設定。最初は 80%）
 //   ・予算を上げる案：直近7日のうち3日以上、予算の9割以上を使い切っていて（予算切れで止まっている）、
 //     14日の ACOS が目標以下、注文が2件以上 → 予算を2割上げる（100円単位で切り上げ）
-//   ・予算を下げる案：14日の広告費が3,000円以上で、ACOS が損益分岐を超えている（売れていないも含む）→ 2割下げる（100円単位で切り捨て、最低100円）
+//   ・予算を下げる案：キャンペーンの実績が要るクリック数 N に届き（追加設計書 4章）、同じキャンペーンに入札を下げる案がなく（先に入札、予算は最後）、
+//     14日の ACOS が損益分岐を超えている（売れていないも含む）→ 2割下げる（100円単位で切り捨て、最低100円）
 //   ・停止の案：配信中で、広告している機種の売れる在庫がすべて0台
 //   ・再開の案：このシステムが在庫切れで止めたキャンペーンで、在庫が戻った（人が止めたものは再開しない）
 import type { AdProduct } from "@/lib/amazon-ads/calc";
@@ -14,7 +15,6 @@ export const BUDGET = {
   ordersMin: 2,
   raise: 1.2,
   lower: 0.8,
-  lowerCostMin: 3000,
   min: 100,
   step: 100,
 } as const;
@@ -43,6 +43,8 @@ export type BudgetInput = {
   orders14: number;
   targetPct: number | null;
   breakevenPct: number | null;
+  /** 下げる案を出してよいか（キャンペーンの実績が要るクリック数 N に届き、同じキャンペーンに入札を下げる案がない。追加設計書 4章） */
+  canLower: boolean;
 };
 export type Proposal = { proposed: number; reason: string; basis: Record<string, number | string | null> };
 
@@ -62,7 +64,7 @@ export function budgetProposal(i: BudgetInput): Proposal | null {
       };
   }
   const losing = i.breakevenPct !== null ? acos === null || acos > i.breakevenPct : acos === null;
-  if (i.cost14 >= BUDGET.lowerCostMin && losing) {
+  if (i.canLower && i.cost14 > 0 && losing) {
     const proposed = Math.max(BUDGET.min, Math.floor((b * BUDGET.lower) / BUDGET.step) * BUDGET.step);
     if (proposed < b)
       return {
@@ -155,36 +157,43 @@ export function updateResult(product: AdProduct, body: unknown): { ok: true } | 
   return { ok: false, error: (typeof msg === "string" ? msg : "広告 API の返事が読めません").slice(0, 200) };
 }
 
-// ---------- 入札・キーワード（キーワード・ターゲットごと、検索語句ごとの14日の実績から） ----------
-//   ・入札を下げる：クリック10回以上・注文1件以上で、ACOS が目標の1.1倍を超える → 目標に合う入札まで下げる（一度に3割まで）
-//   ・入札を上げる：クリック10回以上・注文1件以上で、ACOS が目標の7割より低い → 15%上げる
-//   ・売れていない：クリック15回以上・注文0件・広告費2,000円以上 → 3割下げる
+// ---------- 入札・キーワード（広告運用 追加設計書 4章：要るクリック数 N まで、最長90日さかのぼった実績から） ----------
+//   ・N に届かない（保留）うちは、下げる案・除外の案を出さない。入札は1クリックの上限を超えない範囲で据え置く
+//   ・入札を下げる：N に届き、注文0件 → 3割下げる。N に届き、ACOS が目標の1.1倍を超える → 目標に合う入札まで（一度に3割まで）
+//   ・入札を上げる：注文2件以上で、ACOS が目標の7割より低い → 15%上げる（1クリックの上限まで）
+//   ・入札が1クリックの上限を超えていれば、上限まで下げる
 //   ・入札は円の整数、最低2円。自分の入札額を持っているターゲットだけ（広告グループの入札額を使っているものは出さない）
-//   ・キーワードを追加：検索語句で注文2件以上・ACOS が目標以下で、まだ完全一致のキーワードにない → 完全一致で追加
+//   ・キーワードを追加：検索語句で注文2件以上・ACOS が目標以下で、まだ完全一致のキーワードにない → 完全一致で追加（入札は1クリックの上限まで）
 //     （オートのキャンペーンには足せないので、同じ機種を広告しているマニュアルのキャンペーンに足す。無ければ出さない）
-//   ・キーワードを除外：検索語句でクリック10回以上・注文0件・広告費1,500円以上 → その広告グループで完全一致の除外
+//   ・キーワードを除外：検索語句で N に届き、注文0件 → その広告グループで完全一致の除外
 //   ・ASIN（B0…）の検索語句は、キーワードの追加・除外の案にしない
-export const BID = { minClicks: 10, lowerShare: 1.1, raiseShare: 0.7, maxCut: 0.7, raise: 1.15, noSaleClicks: 15, noSaleCost: 2000, min: 2 } as const;
+export const BID = { lowerShare: 1.1, raiseShare: 0.7, maxCut: 0.7, raise: 1.15, raiseMinOrders: 2, min: 2 } as const;
 export const HARVEST = { minOrders: 2 } as const;
-export const NEGATIVE = { minClicks: 10, minCost: 1500 } as const;
 
-export type BidInput = { bid: number; clicks: number; orders: number; cost: number; sales: number; targetPct: number | null; label: string };
+/** 判定に使った実績（N まで、最長90日） */
+export type Judged = { clicks: number; orders: number; cost: number; sales: number; days: number; need: number; reached: boolean };
+const note = (j: Judged) => `（判定に使ったクリック ${j.clicks}回／要るクリック ${j.need}回、直近${j.days}日）`;
+const judgedBasis = (j: Judged) => ({ clicks: j.clicks, orders: j.orders, cost: j.cost, sales: j.sales, days: j.days, needClicks: j.need, reached: j.reached ? "yes" : "no" });
+
+export type BidInput = Judged & { bid: number; targetPct: number | null; label: string; cap: number | null };
 
 export function bidProposal(i: BidInput): Proposal | null {
   if (!(i.bid > 0)) return null;
   const acos = acosOf(i.cost, i.sales);
-  const basis = { bid: i.bid, clicks: i.clicks, orders: i.orders, cost14: i.cost, sales14: i.sales, acos14: acos, targetAcos: i.targetPct };
+  const basis = { bid: i.bid, ...judgedBasis(i), acos, targetAcos: i.targetPct, cpcCap: i.cap };
   const out = (proposed: number, why: string): Proposal | null => {
-    const p = Math.max(BID.min, Math.round(proposed));
-    return p === i.bid ? null : { proposed: p, reason: `${i.label}：${why}入札を ${yen(i.bid)} → ${yen(p)} に${p > i.bid ? "上げる" : "下げる"}案です。`, basis };
+    let p = Math.max(BID.min, Math.round(proposed));
+    if (i.cap !== null && p > i.cap && p > i.bid) p = Math.max(i.bid, i.cap); // 上げるときは上限まで
+    return p === i.bid ? null : { proposed: p, reason: `${i.label}：${why}入札を ${yen(i.bid)} → ${yen(p)} に${p > i.bid ? "上げる" : "下げる"}案です。${note(i)}`, basis };
   };
-  if (i.clicks >= BID.noSaleClicks && i.orders === 0 && i.cost >= BID.noSaleCost)
-    return out(Math.floor(i.bid * BID.maxCut), `14日でクリック ${i.clicks}回・広告費 ${yen(i.cost)} で注文がありません。`);
-  if (i.clicks < BID.minClicks || i.orders < 1 || acos === null || i.targetPct === null) return null;
-  if (acos > i.targetPct * BID.lowerShare)
-    return out(Math.max(Math.floor(i.bid * BID.maxCut), (i.bid * i.targetPct) / acos), `14日の ACOS ${acos}% が目標 ${i.targetPct}% を超えています。`);
-  if (acos < i.targetPct * BID.raiseShare)
-    return out(Math.ceil(i.bid * BID.raise), `14日の ACOS ${acos}% は目標 ${i.targetPct}% より十分低く、注文が取れています（${i.orders}件）。`);
+  if (i.reached && i.orders === 0) return out(Math.floor(i.bid * BID.maxCut), `クリック ${i.clicks}回・広告費 ${yen(i.cost)} で注文がありません。`);
+  if (i.reached && acos !== null && i.targetPct !== null && acos > i.targetPct * BID.lowerShare)
+    return out(Math.max(Math.floor(i.bid * BID.maxCut), (i.bid * i.targetPct) / acos), `ACOS ${acos}% が目標 ${i.targetPct}% を超えています。`);
+  if (i.orders >= BID.raiseMinOrders && acos !== null && i.targetPct !== null && acos < i.targetPct * BID.raiseShare) {
+    const r = out(Math.ceil(i.bid * BID.raise), `ACOS ${acos}% は目標 ${i.targetPct}% より十分低く、注文が取れています（${i.orders}件）。`);
+    if (r) return r;
+  }
+  if (i.cap !== null && i.bid > i.cap) return out(i.cap, `1クリックの上限 ${yen(i.cap)} を超えています。`);
   return null;
 }
 
@@ -192,27 +201,44 @@ export const isAsinTerm = (term: string) => /^b0[0-9a-z]{8}$/i.test(term.trim())
 /** キーワードの比べ方（全角半角・大文字小文字・空白をそろえる） */
 export const normKeyword = (s: string) => s.normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
 
-export type TermInput = { term: string; clicks: number; orders: number; cost: number; sales: number; targetPct: number | null };
+export type TermInput = Judged & { term: string; targetPct: number | null; cap?: number | null };
 
-/** 検索語句を完全一致のキーワードとして足す案か。足すなら新しいキーワードの入札（クリック単価の1.1倍、最低2円） */
+/** 検索語句を完全一致のキーワードとして足す案か。足すなら新しいキーワードの入札（クリック単価の1.1倍、最低2円、1クリックの上限まで） */
 export function harvestProposal(i: TermInput): { bid: number; reason: string; basis: Record<string, number | string | null> } | null {
   if (isAsinTerm(i.term) || i.orders < HARVEST.minOrders || i.targetPct === null || i.clicks <= 0) return null;
   const acos = acosOf(i.cost, i.sales);
   if (acos === null || acos > i.targetPct) return null;
-  const bid = Math.max(BID.min, Math.round((i.cost / i.clicks) * 1.1));
+  const raw = Math.max(BID.min, Math.round((i.cost / i.clicks) * 1.1));
+  const bid = i.cap != null ? Math.max(BID.min, Math.min(raw, i.cap)) : raw;
   return {
     bid,
-    reason: `検索語句「${i.term}」で14日に注文 ${i.orders}件・ACOS ${acos}%（目標 ${i.targetPct}% 以下）。完全一致のキーワードとして足し、入札 ${yen(bid)}（クリック単価の1.1倍）で狙う案です。`,
-    basis: { clicks: i.clicks, orders: i.orders, cost14: i.cost, sales14: i.sales, acos14: acos, targetAcos: i.targetPct, bid },
+    reason: `検索語句「${i.term}」で注文 ${i.orders}件・ACOS ${acos}%（目標 ${i.targetPct}% 以下）。完全一致のキーワードとして足し、入札 ${yen(bid)}（クリック単価の1.1倍${bid < raw ? "、1クリックの上限まで" : ""}）で狙う案です。${note(i)}`,
+    basis: { ...judgedBasis(i), acos, targetAcos: i.targetPct, bid, cpcCap: i.cap ?? null },
   };
 }
 
-/** 検索語句を完全一致で除外する案か */
+/** 検索語句を完全一致で除外する案か（実績：N に届いて注文0件） */
 export function negativeProposal(i: TermInput): { reason: string; basis: Record<string, number | string | null> } | null {
-  if (isAsinTerm(i.term) || i.orders > 0 || i.clicks < NEGATIVE.minClicks || i.cost < NEGATIVE.minCost) return null;
+  if (isAsinTerm(i.term) || i.orders > 0 || !i.reached) return null;
   return {
-    reason: `検索語句「${i.term}」は14日でクリック ${i.clicks}回・広告費 ${yen(i.cost)} で注文がありません。この広告グループで完全一致の除外にする案です。`,
-    basis: { clicks: i.clicks, orders: 0, cost14: i.cost },
+    reason: `検索語句「${i.term}」はクリック ${i.clicks}回・広告費 ${yen(i.cost)} で注文がありません。この広告グループで完全一致の除外にする案です（実績）。${note(i)}`,
+    basis: { ...judgedBasis(i), basisKind: "実績" },
+  };
+}
+
+/** 関連性での除外の案（Claude が「関係ない」と仕分けた語句。実績を待たない） */
+export function relevanceNegativeProposal(term: string, clicks: number, why: string): { reason: string; basis: Record<string, number | string | null> } {
+  return {
+    reason: `検索語句「${term}」は、この商品と関係のない検索です（Claude の仕分け：${why}）。この広告グループで完全一致の除外にする案です（関連性。クリック ${clicks}回・注文0件）。`,
+    basis: { clicks, basisKind: "関連性", aiReason: why },
+  };
+}
+
+/** 部品の名前だけの検索語句を、PC の広告で完全一致の除外にする案（実績を待たない） */
+export function componentNegativeProposal(term: string, clicks: number): { reason: string; basis: Record<string, number | string | null> } {
+  return {
+    reason: `検索語句「${term}」は部品の名前だけの語句です（部品を単体で買いたい人の検索で、PC はほぼ売れません）。この広告グループで完全一致の除外にする案です。`,
+    basis: { clicks, basisKind: "部品の名前だけ" },
   };
 }
 

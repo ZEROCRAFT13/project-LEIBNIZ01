@@ -4,6 +4,7 @@ import { jobSecretOk } from "@/lib/amazon/job-auth";
 import { createSpApi, spApiConfigFromEnv } from "@/lib/amazon/sp-api";
 import { updateFbmPlanTasks } from "@/lib/fbm-plan";
 import { stepListingsImport } from "@/lib/amazon/listings-report";
+import { stepTrafficImport } from "@/lib/amazon/traffic-report";
 import { ensureVarianceTask } from "@/lib/listing/variance";
 
 // FBA の在庫と販売ペースの取り込み（Cloud Scheduler から1時間ごとに呼ぶ）。
@@ -23,6 +24,13 @@ export async function POST(request: NextRequest) {
   } catch {
     // 次の回（1時間後）にやり直す
   }
+  // ビジネスレポート（セッション・成約率。広告の週1回の診断の材料）を1歩すすめる
+  let traffic = null;
+  try {
+    traffic = (await stepTrafficImport(api)).status;
+  } catch {
+    // 次の回にやり直す
+  }
   // 毎月初め：先月の見込みと実績の差を確認する ToDo（月に1回）
   try {
     await ensureVarianceTask();
@@ -41,5 +49,5 @@ export async function POST(request: NextRequest) {
   } catch {
     // 次の回にやり直す
   }
-  return Response.json({ ...r, fbmPlan, listings }, { status: r.ok ? 200 : 502 });
+  return Response.json({ ...r, fbmPlan, listings, traffic }, { status: r.ok ? 200 : 502 });
 }

@@ -4,10 +4,13 @@ import { extractJson, numbersFromInput } from "@/lib/ai/claude-calc";
 import { adsConfigFromEnv, type AdsConfig } from "@/lib/amazon-ads/calc";
 import type { Fetch } from "@/lib/amazon-ads/client";
 import { recommendKeywords, recommendProductTargets, saveSpDrafts } from "@/lib/amazon-ads/create";
+import { minBudgetPerCampaign, specKeywords } from "@/lib/amazon-ads/spec-calc";
+import { LIMITS, type ExtraGroup } from "@/lib/amazon-ads/create-calc";
+import { parseSpec } from "@/lib/amazon/listing-skus-calc";
 import { selfTargets, type SpTarget, type SpTargeting } from "@/lib/amazon-ads/create-calc";
 import { competitorCandidates, type CatalogItem } from "@/lib/amazon/catalog-calc";
 import { createSpApi, spApiConfigFromEnv, type CatalogApi } from "@/lib/amazon/sp-api";
-import { budgetCapStatus } from "@/lib/amazon-ads/cap";
+import { budgetCapStatus, subcapCheck, subcapStatus } from "@/lib/amazon-ads/cap";
 import { maxCpc, parsePlanAnswer, PLAN_PROMPT, planInputJson, planNames, planNumbers, splitBudgetBy, type PlanInput } from "@/lib/amazon-ads/plan-calc";
 import { targetAcosForSkus } from "@/lib/amazon-ads/proposals";
 import { query } from "@/lib/db";
@@ -28,6 +31,8 @@ export async function planWithClaude(
   listingIds: number[],
   totalBudget: number,
   deps: {
+    /** 1本あたりの予算の最低（テスト用に与える。null なら確かめない。省けば実績から計算） */
+    campaignFloor?: number | null;
     config?: AdsConfig | null;
     f?: Fetch;
     claudeFetch?: typeof fetch;
@@ -47,6 +52,20 @@ export async function planWithClaude(
   if (!split) return { ok: false, message: "作る種類を選び、合計の1日の予算を「100円 × 選んだ種類の数」以上の整数にしてください（割合は1〜100の整数）。" };
   const kinds = (["auto", "manual", "product"] as const).filter((k) => split[k] !== undefined);
   const totalSplit = kinds.reduce((a, k) => a + split[k]!, 0);
+  // 本数の上限（追加設計書 6章）：1本に「1日10クリックぶん」（直近90日の SP の平均のクリック単価 × 10）を置けなければ作らない。
+  // 本数を増やすと1本あたりの予算が減り、表示が止まるため。クリックが50回より少なければ確かめない
+  const [cpcRow] = await query<{ clicks: number; cost: number }>(
+    `SELECT coalesce(sum(d.clicks), 0)::int AS clicks, coalesce(sum(d.cost), 0)::bigint AS cost FROM core.ad_campaign_daily d JOIN core.ad_campaigns c ON c.campaign_id = d.campaign_id
+      WHERE c.ad_product = 'sp' AND d.metric_date >= $1::date - 90`,
+    [todayJst(now)],
+  );
+  const minPer = deps.campaignFloor !== undefined ? deps.campaignFloor : minBudgetPerCampaign(cpcRow?.clicks ?? 0, Number(cpcRow?.cost ?? 0));
+  const thin = minPer === null ? [] : Object.entries(split).filter(([, v]) => typeof v === "number" && v < minPer);
+  if (minPer !== null && thin.length > 0)
+    return {
+      ok: false,
+      message: `1本あたりの予算が少なすぎます（1日10クリックぶん＝${minPer.toLocaleString("ja-JP")}円に届かない本があります）。作る種類を減らすか、1日の予算を増やしてください。`,
+    };
   // 広告の1日の上限（ルール4）：配信中の合計と、まだ作っていない下書きの予算を足しても超えないこと
   const cs = await budgetCapStatus();
   if (cs.cap !== null && cs.used + cs.drafts + totalSplit > cs.cap) {
@@ -63,6 +82,19 @@ export async function planWithClaude(
   );
   if (listings.length === 0 || listings.length !== new Set(listingIds).size) return { ok: false, message: "見つからないか、使っていない出品があります。" };
   const ordered = listingIds.map((id) => listings.find((l) => l.id === id)!).filter(Boolean);
+  // 内訳（PC／小物）の1日の上限も超えない（追加設計書 14章）
+  {
+    const kinds = await query<{ kind: string }>(`SELECT DISTINCT k.kind FROM core.skus k WHERE k.id = ANY($1::bigint[])`, [ordered.map((l) => l.sku_id)]);
+    const grp = kinds.length > 0 && kinds.every((k) => k.kind === "parts") ? "parts" : "pc";
+    const sub = subcapCheck(await subcapStatus(), grp, totalSplit);
+    if (!sub.ok) return { ok: false, message: sub.message };
+  }
+  // 機種の役割が「広告しない」の出品は、新しい広告に入れない（追加設計書 6章）
+  const noAds = await query<{ code: string }>(
+    `SELECT DISTINCT k.code FROM core.ad_sku_roles r JOIN core.skus k ON k.id = r.sku_id WHERE r.role = 'none' AND r.sku_id = ANY($1::bigint[])`,
+    [ordered.map((l) => l.sku_id)],
+  );
+  if (noAds.length > 0) return { ok: false, message: `役割が「広告しない」の機種が入っています（${noAds.map((x) => x.code).join("・")}）。外すか、役割を変えてください。` };
 
   // Amazon のおすすめキーワード（取れなくても、売れた検索語句と Claude の案で進める）
   const rec = await recommendKeywords(userId, listingIds, deps.config === undefined ? adsConfigFromEnv() : deps.config, deps.f ?? fetch);
@@ -114,6 +146,22 @@ export async function planWithClaude(
 
   const nums = planNumbers(answer.keywords, recs, cap);
   const names = planNames(answer.label, todayJst(now).slice(0, 7));
+  // スペック指名の語句（CPU・GPU の名前 ＋ PC を表す言葉。プログラムが機種の名前から作る。Claude の案とは別に数える。追加設計書 8章）
+  //   GPU が読めた機種は、GPU ごとの広告グループ（スペック指名）に分ける。読めなければ、マニュアルの最初の広告グループに入れる
+  const have = new Set(nums.keywords.map((k) => k.keyword.normalize("NFKC").toLowerCase()));
+  const specs = ordered.map((l) => ({ l, spec: parseSpec(l.name) }));
+  const byGpu = new Map<string, typeof specs>();
+  for (const x of specs) if (x.spec.gpu) byGpu.set(x.spec.gpu, [...(byGpu.get(x.spec.gpu) ?? []), x]);
+  const extraGroups: ExtraGroup[] = [...byGpu.entries()].slice(0, 10).map(([gpu, xs], i) => ({
+    key: `gpu${i + 1}`,
+    name: `${names.manual} ${gpu}`.slice(0, 120),
+    listingIds: xs.map((x) => x.l.id),
+    keywords: specKeywords(xs.map((x) => ({ gpu: x.spec.gpu, cpu: x.spec.cpu }))).filter((k) => !have.has(k.keyword.toLowerCase())),
+  })).filter((g) => g.keywords.length > 0);
+  const manualKeywords =
+    extraGroups.length > 0
+      ? nums.keywords
+      : [...nums.keywords, ...specKeywords(specs.map((x) => x.spec)).filter((k) => !have.has(k.keyword.toLowerCase()))].slice(0, LIMITS.keywordsMax);
   const capText = cap === null ? "1クリックの上限：実績が少ないので付けていません" : `1クリックの上限：${cap}円（直近30日の平均の注文額 × 注文率 × 目標の ACOS）`;
 
   // 商品ターゲティングの狙う先：Claude が選んだカテゴリ・競合・自社の機種と、Amazon のおすすめの商品（上から10件）
@@ -142,14 +190,18 @@ export async function planWithClaude(
   const base = { listingId: listingIds[0], listingIds, defaultBid: nums.defaultBid, aiNote: note, aiCallId: r.aiCallId };
   const drafts = [
     ...(kinds.includes("auto") ? [{ ...base, targeting: "auto" as const, name: names.auto, dailyBudget: split.auto!, keywords: [] }] : []),
-    ...(kinds.includes("manual") ? [{ ...base, targeting: "manual" as const, name: names.manual, dailyBudget: split.manual!, keywords: nums.keywords }] : []),
+    ...(kinds.includes("manual") ? [{ ...base, targeting: "manual" as const, name: names.manual, dailyBudget: split.manual!, keywords: manualKeywords, extraGroups }] : []),
     ...(kinds.includes("product") ? [{ ...base, targeting: "product" as const, name: names.product, dailyBudget: split.product!, keywords: [], spTargets: targets }] : []),
   ];
   const saved = await saveSpDrafts(userId, drafts);
   if (!saved.ok) return saved;
   const budgetText = kinds.map((k) => `${{ auto: "オート", manual: "マニュアル", product: "商品ターゲティング" }[k]} ${split[k]}円`).join("・");
   const what = [
-    kinds.includes("manual") ? `キーワード ${nums.keywords.length}個` : "",
+    kinds.includes("manual")
+      ? extraGroups.length > 0
+        ? `キーワード ${manualKeywords.length}個＋スペック指名の広告グループ ${extraGroups.length}つ（${extraGroups.reduce((a, g) => a + g.keywords.length, 0)}語）`
+        : `キーワード ${manualKeywords.length}個（うちスペック指名 ${manualKeywords.length - nums.keywords.length}個）`
+      : "",
     kinds.includes("product")
       ? `狙う先 ${targets.length}件（カテゴリ ${targets.filter((t) => t.type === "category").length}・競合 ${targets.filter((t) => t.source === "competitor").length}・自社 ${targets.filter((t) => t.source === "own").length}・おすすめの商品 ${targets.filter((t) => t.type === "asin" && t.source === "amazon").length}）`
       : "",

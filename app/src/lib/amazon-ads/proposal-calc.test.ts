@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { budgetProposal, campaignUpdateBody, parseRatioPct, stockProposal, targetAcosPct, updateResult } from "@/lib/amazon-ads/proposal-calc";
 
-const base = { dailyBudget: 1000, last7Costs: [950, 990, 1000, 300, 0, 920, 100], cost14: 12000, sales14: 120000, orders14: 5, targetPct: 21.8, breakevenPct: 27.3 };
+const base = { dailyBudget: 1000, last7Costs: [950, 990, 1000, 300, 0, 920, 100], cost14: 12000, sales14: 120000, orders14: 5, targetPct: 21.8, breakevenPct: 27.3, canLower: true };
 
 describe("目標の ACOS", () => {
   it("損益分岐 × 割合。損益分岐が分からなければ null。割合はおかしければ80%", () => {
@@ -29,12 +29,13 @@ describe("予算の案", () => {
     expect(budgetProposal({ ...base, sales14: 50000 })).toBeNull(); // ACOS 24% は目標 21.8% を超え、損益分岐 27.3% 以下
   });
 
-  it("ACOS が損益分岐を超える・売れていないときは2割下げる（100円単位で切り捨て、最低100円）。広告費が3,000円未満なら何もしない", () => {
+  it("ACOS が損益分岐を超える・売れていないときは2割下げる（100円単位で切り捨て、最低100円）。要るクリック数に届いていない（canLower なし）なら下げない", () => {
     expect(budgetProposal({ ...base, sales14: 30000 })!.proposed).toBe(800);
     const none = budgetProposal({ ...base, sales14: 0, orders14: 0, dailyBudget: 120 })!;
     expect(none.proposed).toBe(100);
     expect(none.reason).toContain("広告からの売上がありません");
-    expect(budgetProposal({ ...base, sales14: 0, orders14: 0, cost14: 2999 })).toBeNull();
+    expect(budgetProposal({ ...base, sales14: 0, orders14: 0, canLower: false })).toBeNull();
+    expect(budgetProposal({ ...base, sales14: 30000, canLower: false })).toBeNull();
     expect(budgetProposal({ ...base, sales14: 0, orders14: 0, dailyBudget: 100 })).toBeNull(); // もう最低
     expect(budgetProposal({ ...base, dailyBudget: null })).toBeNull();
   });
@@ -68,39 +69,54 @@ describe("広告 API に送る中身と返事", () => {
   });
 });
 
+import { relevanceNegativeProposal } from "@/lib/amazon-ads/proposal-calc";
 import { bidProposal, createdTargetId, createKeywordBody, harvestProposal, negativeProposal, normKeyword, targetBidBody } from "@/lib/amazon-ads/proposal-calc";
 
-describe("入札の案", () => {
-  const b = { bid: 80, clicks: 20, orders: 2, cost: 4000, sales: 10000, targetPct: 21.8, label: "キーワード「x」" };
-  it("ACOS が目標の1.1倍を超えたら目標に合う入札まで下げる（一度に3割まで）", () => {
+describe("入札の案（追加設計書 4章：要るクリック数・保留・1クリックの上限）", () => {
+  const b = { bid: 80, clicks: 320, orders: 2, cost: 4000, sales: 10000, days: 40, need: 300, reached: true, targetPct: 21.8, label: "キーワード「x」", cap: null };
+  it("要るクリック数に届いて ACOS が目標の1.1倍を超えたら、目標に合う入札まで下げる（一度に3割まで）", () => {
     expect(bidProposal(b)!.proposed).toBe(56); // 80×21.8/40=43.6 より 3割までの 56
     expect(bidProposal({ ...b, sales: 16000 })!.proposed).toBe(70); // ACOS 25% → 80×21.8/25=69.8
     expect(bidProposal({ ...b, sales: 18000 })).toBeNull(); // ACOS 22.2% は目標の1.1倍（24%）以内
+    expect(bidProposal(b)!.reason).toContain("判定に使ったクリック 320回／要るクリック 300回、直近40日");
   });
-  it("ACOS が目標の7割より低ければ15%上げる。クリックが少なければ何もしない", () => {
-    expect(bidProposal({ ...b, cost: 1000, sales: 100000 })!.proposed).toBe(92);
-    expect(bidProposal({ ...b, clicks: 9, cost: 1000, sales: 100000 })).toBeNull();
+  it("要るクリック数に届かない（保留）うちは下げない", () => {
+    expect(bidProposal({ ...b, clicks: 10, reached: false })).toBeNull();
+    expect(bidProposal({ ...b, clicks: 10, orders: 0, sales: 0, reached: false })).toBeNull(); // 成約率1%・10クリック・注文0件でも下げない
   });
-  it("クリック15回以上・注文0件・広告費2,000円以上なら3割下げる（最低2円）", () => {
-    const p = bidProposal({ ...b, clicks: 16, orders: 0, sales: 0, cost: 2100 })!;
+  it("要るクリック数に届いて注文0件なら3割下げる（最低2円）", () => {
+    const p = bidProposal({ ...b, orders: 0, sales: 0 })!;
     expect(p.proposed).toBe(56);
     expect(p.reason).toContain("注文がありません");
-    expect(bidProposal({ ...b, bid: 2, clicks: 16, orders: 0, sales: 0, cost: 2100 })).toBeNull();
+    expect(bidProposal({ ...b, bid: 2, orders: 0, sales: 0 })).toBeNull();
+  });
+  it("注文2件以上で ACOS が目標の7割より低ければ15%上げる。注文1件では上げない。1クリックの上限で止める", () => {
+    expect(bidProposal({ ...b, clicks: 30, reached: false, cost: 1000, sales: 100000 })!.proposed).toBe(92);
+    expect(bidProposal({ ...b, clicks: 30, reached: false, orders: 1, cost: 1000, sales: 100000 })).toBeNull();
+    expect(bidProposal({ ...b, clicks: 30, reached: false, cost: 1000, sales: 100000, cap: 85 })!.proposed).toBe(85);
+    expect(bidProposal({ ...b, clicks: 30, reached: false, cost: 1000, sales: 100000, cap: 80 })).toBeNull();
+  });
+  it("入札が1クリックの上限を超えていれば、保留のうちでも上限まで下げる", () => {
+    const p = bidProposal({ ...b, clicks: 10, reached: false, orders: 0, sales: 0, cap: 60 })!;
+    expect(p.proposed).toBe(60);
+    expect(p.reason).toContain("1クリックの上限 60円 を超えています");
   });
 });
 
 describe("キーワードの追加・除外の案", () => {
-  const t = { term: "ゲーミングpc 白", clicks: 20, orders: 3, cost: 2000, sales: 300000, targetPct: 21.8 };
-  it("注文2件以上・ACOS が目標以下なら、クリック単価の1.1倍の入札で完全一致を足す", () => {
+  const t = { term: "ゲーミングpc 白", clicks: 20, orders: 3, cost: 2000, sales: 300000, days: 30, need: 300, reached: false, targetPct: 21.8 };
+  it("注文2件以上・ACOS が目標以下なら、クリック単価の1.1倍の入札で完全一致を足す（1クリックの上限まで）", () => {
     expect(harvestProposal(t)).toMatchObject({ bid: 110 });
+    expect(harvestProposal({ ...t, cap: 90 })).toMatchObject({ bid: 90 });
     expect(harvestProposal({ ...t, orders: 1 })).toBeNull();
     expect(harvestProposal({ ...t, sales: 5000 })).toBeNull();
     expect(harvestProposal({ ...t, term: "B0ABCDEFGH" })).toBeNull();
   });
-  it("クリック10回以上・注文0件・広告費1,500円以上なら除外。ASIN は除外の案にしない", () => {
-    const n = { term: "中古 pc", clicks: 12, orders: 0, cost: 1600, sales: 0, targetPct: 21.8 };
+  it("要るクリック数に届いて注文0件なら除外（実績）。届かなければ出さない。ASIN は除外の案にしない", () => {
+    const n = { term: "中古 pc", clicks: 310, orders: 0, cost: 16000, sales: 0, days: 60, need: 300, reached: true, targetPct: 21.8 };
     expect(negativeProposal(n)?.reason).toContain("中古 pc");
-    expect(negativeProposal({ ...n, cost: 1400 })).toBeNull();
+    expect(negativeProposal(n)?.basis).toMatchObject({ basisKind: "実績", needClicks: 300 });
+    expect(negativeProposal({ ...n, clicks: 12, reached: false })).toBeNull();
     expect(negativeProposal({ ...n, term: "b0abcdefgh" })).toBeNull();
   });
   it("キーワードの比べ方は全角・大文字・空白をそろえる", () => {
@@ -115,5 +131,13 @@ describe("キーワードの追加・除外の案", () => {
     expect((createKeywordBody("sb", "1", "x", false, 110) as { targets: { bid: unknown; adProduct: string }[] }).targets[0]).toMatchObject({ bid: { bid: 110 }, adProduct: "SPONSORED_BRANDS" });
     expect(createdTargetId({ success: [{ index: 0, target: { targetId: "91399" } }] })).toBe("91399");
     expect(createdTargetId({ success: [] })).toBeNull();
+  });
+});
+
+describe("関連性での除外の案", () => {
+  it("Claude の仕分けの理由を付け、種類は「関連性」", () => {
+    const p = relevanceNegativeProposal("ps5 コントローラー", 4, "ゲーム機の周辺機器");
+    expect(p.reason).toContain("ゲーム機の周辺機器");
+    expect(p.basis).toMatchObject({ basisKind: "関連性", clicks: 4 });
   });
 });

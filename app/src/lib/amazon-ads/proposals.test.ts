@@ -67,8 +67,8 @@ beforeAll(async () => {
       `INSERT INTO core.ad_campaign_daily (metric_date, campaign_id, impressions, clicks, cost, sales, orders, units) VALUES ($1, '81001', 100, 10, $2, $3, $4, $4)`,
       [d, i <= 7 ? 950 : 815, i === 1 ? 120000 : 0, i === 1 ? 5 : 0],
     );
-    // R7（SD）：14日で 5,600円使って売上なし
-    await db.query(`INSERT INTO core.ad_campaign_daily (metric_date, campaign_id, impressions, clicks, cost, sales, orders, units) VALUES ($1, '82001', 100, 5, 400, 0, 0, 0)`, [d]);
+    // R7（SD）：14日で 5,600円・140クリック使って売上なし（要るクリック数100に届く）
+    await db.query(`INSERT INTO core.ad_campaign_daily (metric_date, campaign_id, impressions, clicks, cost, sales, orders, units) VALUES ($1, '82001', 100, 10, 400, 0, 0, 0)`, [d]);
   }
   await stock(r5, 4);
   await stock(r7, 3);

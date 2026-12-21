@@ -1,4 +1,7 @@
 import "server-only";
+import { conversionRate, cpcCap } from "@/lib/amazon-ads/judge-calc";
+import { activeSalePcts, stepSales } from "@/lib/amazon-ads/sale";
+import { withSalePct } from "@/lib/amazon-ads/sale-calc";
 import { adsConfigFromEnv, type AdsConfig } from "@/lib/amazon-ads/calc";
 import { budgetCapStatus } from "@/lib/amazon-ads/cap";
 import { AdsError, budgetUsage, updateTargets, type Fetch } from "@/lib/amazon-ads/client";
@@ -123,7 +126,15 @@ export async function runAdsHourly(config: AdsConfig | null = adsConfigFromEnv()
   summary.errors += cap1.spErrors;
   if (cap1.otherErrors.length) summary.note = `予算の使い具合を読めなかった：${cap1.otherErrors.join("、")}`;
 
-  // 2. 承認した運用ルールがあれば、入札を変える
+  // 2. セールの始まり・終わりを記録する（終わったら予算を戻す案。追加設計書 7章）
+  try {
+    const st = await stepSales(now);
+    if (st.started + st.ended + st.blocked > 0) summary.note = `${summary.note ? `${summary.note}／` : ""}セール：始まった ${st.started}・終わった ${st.ended}・始められなかった ${st.blocked}`;
+  } catch {
+    // 次の回にやり直す
+  }
+  const sales = await activeSalePcts(now);
+  // 3. 承認した運用ルールがあれば、入札を変える（入札 ＝ 基本 × 時間帯の割合 × セールの倍率。1つの処理で書く）
   const rule = await activeRule();
   if (!rule) return finish(summary.errors === 0, null);
   const cap = await budgetCapStatus();
@@ -135,7 +146,9 @@ export async function runAdsHourly(config: AdsConfig | null = adsConfigFromEnv()
   for (const campaignId of rule.campaignIds) {
     const [camp] = await query<{ state: string; ad_product: string }>(`SELECT upper(state) AS state, ad_product FROM core.ad_campaigns WHERE campaign_id = $1`, [campaignId]);
     if (!camp || camp.ad_product !== "sp" || camp.state !== "ENABLED") continue;
-    const decision = pacingDecision(hour, minute, usage.get(campaignId) ?? null, rule);
+    const base0 = pacingDecision(hour, minute, usage.get(campaignId) ?? null, rule);
+    const sale = sales.get(campaignId) ?? null;
+    const decision = sale ? { ...base0, pct: withSalePct(base0.pct, sale.pct), reason: `${base0.reason}（セール「${sale.name}」の倍率 ${sale.pct}% を掛けた）` } : base0;
     // 入札を持つターゲット（キーワード・オートのまとまり・商品）。基本の入札がなければ、今の入札（なければ広告グループの入札）を基本にする
     const targets = await query<{ target_id: string; base_bid: number | null; last_bid: number | null; bid: number | null; group_bid: number | null }>(
       `SELECT t.target_id, b.base_bid, b.last_bid, t.bid, g.default_bid AS group_bid
@@ -213,7 +226,7 @@ function okTargetIds(body: unknown, ids: string[]): string[] {
 
 /**
  * 運用ルールを始める（代表の承認）。1日の上限が決まっていること、対象が SP の配信中のキャンペーンであること。
- * 1クリックの上限は、直近30日の SP の実績と目標の ACOS から計算する（実績が少なければ付けない）
+ * 1クリックの上限は、直近30日の SP の実績と目標の ACOS から計算する（実績が少なければ、定価から仮の上限を付ける）
  */
 export async function startPacing(
   userId: number,
@@ -238,7 +251,12 @@ export async function startPacing(
       WHERE c.ad_product = 'sp' AND d.metric_date >= $1::date - 30`,
     [todayJst(now)],
   );
-  const maxBid = maxCpc({ clicks: stats.clicks, orders: stats.orders, sales: Number(stats.sales) }, targetPct);
+  // 実績が少なければ、いちばん安い機種の定価 × 成約率（なければ1%）× 目標の ACOS で仮の上限を付ける（追加設計書 4章：上限なしにしない）
+  const [cheap] = await query<{ price: number | null }>(`SELECT min(list_price)::int AS price FROM core.skus WHERE id = ANY($1) AND list_price > 0`, [skus.map((s) => s.sku_id)]);
+  const maxBid =
+    maxCpc({ clicks: stats.clicks, orders: stats.orders, sales: Number(stats.sales) }, targetPct) ??
+    cpcCap({ clicks: 0, orders: 0, sales: 0 }, targetPct, { price: cheap?.price ?? null, groupCvr: conversionRate(stats) })?.cap ??
+    null;
   try {
     await withActor({ kind: "user", userId }, async (c) => {
       const r = await c.query<{ id: number }>(
