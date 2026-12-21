@@ -1,5 +1,7 @@
 import "server-only";
 import { conversionRate, cpcCap } from "@/lib/amazon-ads/judge-calc";
+import { activeSalePcts, stepSales } from "@/lib/amazon-ads/sale";
+import { withSalePct } from "@/lib/amazon-ads/sale-calc";
 import { adsConfigFromEnv, type AdsConfig } from "@/lib/amazon-ads/calc";
 import { budgetCapStatus } from "@/lib/amazon-ads/cap";
 import { AdsError, budgetUsage, updateTargets, type Fetch } from "@/lib/amazon-ads/client";
@@ -124,7 +126,15 @@ export async function runAdsHourly(config: AdsConfig | null = adsConfigFromEnv()
   summary.errors += cap1.spErrors;
   if (cap1.otherErrors.length) summary.note = `予算の使い具合を読めなかった：${cap1.otherErrors.join("、")}`;
 
-  // 2. 承認した運用ルールがあれば、入札を変える
+  // 2. セールの始まり・終わりを記録する（終わったら予算を戻す案。追加設計書 7章）
+  try {
+    const st = await stepSales(now);
+    if (st.started + st.ended + st.blocked > 0) summary.note = `${summary.note ? `${summary.note}／` : ""}セール：始まった ${st.started}・終わった ${st.ended}・始められなかった ${st.blocked}`;
+  } catch {
+    // 次の回にやり直す
+  }
+  const sales = await activeSalePcts(now);
+  // 3. 承認した運用ルールがあれば、入札を変える（入札 ＝ 基本 × 時間帯の割合 × セールの倍率。1つの処理で書く）
   const rule = await activeRule();
   if (!rule) return finish(summary.errors === 0, null);
   const cap = await budgetCapStatus();
@@ -136,7 +146,9 @@ export async function runAdsHourly(config: AdsConfig | null = adsConfigFromEnv()
   for (const campaignId of rule.campaignIds) {
     const [camp] = await query<{ state: string; ad_product: string }>(`SELECT upper(state) AS state, ad_product FROM core.ad_campaigns WHERE campaign_id = $1`, [campaignId]);
     if (!camp || camp.ad_product !== "sp" || camp.state !== "ENABLED") continue;
-    const decision = pacingDecision(hour, minute, usage.get(campaignId) ?? null, rule);
+    const base0 = pacingDecision(hour, minute, usage.get(campaignId) ?? null, rule);
+    const sale = sales.get(campaignId) ?? null;
+    const decision = sale ? { ...base0, pct: withSalePct(base0.pct, sale.pct), reason: `${base0.reason}（セール「${sale.name}」の倍率 ${sale.pct}% を掛けた）` } : base0;
     // 入札を持つターゲット（キーワード・オートのまとまり・商品）。基本の入札がなければ、今の入札（なければ広告グループの入札）を基本にする
     const targets = await query<{ target_id: string; base_bid: number | null; last_bid: number | null; bid: number | null; group_bid: number | null }>(
       `SELECT t.target_id, b.base_bid, b.last_bid, t.bid, g.default_bid AS group_bid

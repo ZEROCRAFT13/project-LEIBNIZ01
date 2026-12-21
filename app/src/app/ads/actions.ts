@@ -15,6 +15,8 @@ import { changeCampaign, type CampaignChange } from "@/lib/amazon-ads/campaigns"
 import { parsePacingForm } from "@/lib/amazon-ads/pacing-calc";
 import { parsePct } from "@/lib/amazon-ads/policy-calc";
 import { setSeriesPolicy, setSkuRole } from "@/lib/amazon-ads/policy";
+import { parseSaleForm } from "@/lib/amazon-ads/sale-calc";
+import { approveSale, cancelSale, registerSale } from "@/lib/amazon-ads/sale";
 
 // 広告の変更案の操作。代表だけ（ルール4：広告の変更は人の承認を通す）。
 // 「承認して反映」を押したときだけ広告 API で変える。
@@ -280,6 +282,28 @@ export async function seriesPolicyAction(_prev: AdsActionState, formData: FormDa
 export async function skuRoleAction(_prev: AdsActionState, formData: FormData): Promise<AdsActionState> {
   const viewer = await requireAds("/ads");
   const r = await setSkuRole(viewer.user.id, Number(formData.get("skuId")), formData.get("role"), String(formData.get("note") ?? ""));
+  refresh();
+  return r;
+}
+
+/** セール（追加設計書 7章）：登録・承認・取り消しは代表だけ */
+export async function registerSaleAction(_prev: AdsActionState, formData: FormData): Promise<AdsActionState> {
+  const viewer = await requireAds("/ads");
+  const v = parseSaleForm(
+    { name: formData.get("name"), campaignIds: formData.getAll("campaignId"), starts: formData.get("starts"), ends: formData.get("ends"), bidPct: formData.get("bidPct"), budgetAdd: formData.get("budgetAdd") },
+    new Date(),
+  );
+  if (!v.ok) return v;
+  const r = await registerSale(viewer.user.id, v.sale);
+  refresh();
+  return r;
+}
+
+export async function saleDecisionAction(_prev: AdsActionState, formData: FormData): Promise<AdsActionState> {
+  const viewer = await requireAds("/ads");
+  const id = idOf(formData);
+  if (!id) return { ok: false, message: "セールが見つかりません。" };
+  const r = formData.get("do") === "approve" ? await approveSale(viewer.user.id, id) : await cancelSale(viewer.user.id, id);
   refresh();
   return r;
 }
