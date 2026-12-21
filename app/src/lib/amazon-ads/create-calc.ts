@@ -104,6 +104,30 @@ export function parseDraftForm(f: {
   return { ok: true, value: { targeting, name, listingId, listingIds, dailyBudget, defaultBid, keywords } };
 }
 
+/** マニュアルの下書きに足す広告グループ（手で作るとき。追加設計書 6章）。9つまで（主力と合わせて10）。出品はキャンペーンの出品の中から */
+export const EXTRA_GROUPS_MAX = 9;
+export function parseExtraGroupsForm(
+  groups: { name: unknown; keywords: unknown; listingIds: unknown[] }[],
+  campaignListingIds: number[],
+): { ok: true; groups: ExtraGroup[] } | { ok: false; message: string } {
+  const out: ExtraGroup[] = [];
+  const used = groups.filter((g) => (typeof g.name === "string" && g.name.trim() !== "") || (typeof g.keywords === "string" && g.keywords.trim() !== ""));
+  if (used.length > EXTRA_GROUPS_MAX) return { ok: false, message: `足す広告グループは${EXTRA_GROUPS_MAX}つまでです。` };
+  for (const [i, g] of used.entries()) {
+    const n = i + 1;
+    const name = typeof g.name === "string" ? g.name.normalize("NFKC").replace(/\s+/g, " ").trim() : "";
+    if (!name || name.length > LIMITS.nameMax) return { ok: false, message: `足す広告グループ${n}の名前を1〜${LIMITS.nameMax}文字で入れてください。` };
+    if (out.some((o) => o.name === name)) return { ok: false, message: `広告グループの名前「${name}」が重なっています。` };
+    const ids = parseListingIds(g.listingIds);
+    if (!ids || ids.some((id) => !campaignListingIds.includes(id))) return { ok: false, message: `足す広告グループ「${name}」の出品を、キャンペーンで選んだ出品の中から1つ以上選んでください。` };
+    const k = parseKeywordLines(typeof g.keywords === "string" ? g.keywords : "");
+    if (!k.ok) return { ok: false, message: `「${name}」：${k.message}` };
+    if (k.keywords.length === 0) return { ok: false, message: `足す広告グループ「${name}」にキーワードを1つ以上入れてください。` };
+    out.push({ key: `g${n}`, name, listingIds: ids, keywords: k.keywords });
+  }
+  return { ok: true, groups: out };
+}
+
 /** 名前の決まった形（初期値）：機種 SPオート 2026-12 */
 export function defaultCampaignName(skuCode: string, targeting: SpTargeting, today: string): string {
   return `${skuCode} SP${SP_TARGETING_NAME[targeting]} ${today.slice(0, 7)}`;

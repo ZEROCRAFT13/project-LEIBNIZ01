@@ -220,7 +220,8 @@ export async function generateProposals(actor: Actor = SYSTEM, now: Date = new D
   }
 
   const bids = await bidCandidates(camp, today, saleDays);
-  cands.push(...bids, ...(await keywordCandidates(camp, today, saleDays)));
+  const noManual = new Map<string, ManualNeeded>();
+  cands.push(...bids, ...(await keywordCandidates(camp, today, saleDays, noManual)));
   // 予算を下げる案：キャンペーンの実績が N に届き、同じキャンペーンに入札を下げる案がないときだけ（先に入札、予算は最後）
   const lowering = new Set(bids.filter((b) => (b.proposedValue ?? 0) < (b.currentValue ?? 0)).map((b) => b.campaignId));
   for (const c of campaigns) {
@@ -281,6 +282,11 @@ export async function generateProposals(actor: Actor = SYSTEM, now: Date = new D
       );
       out.created += 1;
     }
+    await c.query(
+      `INSERT INTO core.settings (key, value, description) VALUES ('ads_manual_needed', $1::jsonb, '「マニュアルを作る」案（マニュアルがないシリーズと昇格させたい語句）')
+       ON CONFLICT (key) DO UPDATE SET value = $1::jsonb`,
+      [JSON.stringify([...noManual.values()])],
+    );
     await c.query(
       `INSERT INTO core.settings (key, value, description) VALUES ('ads_proposals_generated_on', to_jsonb($1::text), '広告の変更案を最後に作った日')
        ON CONFLICT (key) DO UPDATE SET value = to_jsonb($1::text)`,
@@ -360,7 +366,10 @@ async function bidCandidates(camp: CampInfo, today: string, saleDays: Set<string
  * キーワードの追加・除外の案：検索語句の実績（要るクリック数まで、最長90日）から（SP・SB）。
  * 部品の名前だけの語句は、PC の広告から実績を待たずに除外の案にする（追加設計書 4章）
  */
-async function keywordCandidates(camp: CampInfo, today: string, saleDays: Set<string> = new Set()): Promise<Candidate[]> {
+/** マニュアルがないシリーズ（オートで昇格させたい語句があるのに、足す先がない）。「マニュアルを作る」案（追加設計書 8章） */
+export type ManualNeeded = { seriesKey: string; autoCampaignId: string; skuIds: number[]; terms: { term: string; bid: number | null }[] };
+
+async function keywordCandidates(camp: CampInfo, today: string, saleDays: Set<string> = new Set(), noManual?: Map<string, ManualNeeded>): Promise<Candidate[]> {
   const grouped = await judgedRows(
     `SELECT s.ad_product, s.campaign_id, s.ad_group_id, c.targeting, s.search_term, s.metric_date::text AS d,
             sum(s.clicks)::int AS clicks, sum(s.orders)::int AS orders, sum(s.cost)::int AS cost, sum(s.sales)::int AS sales
@@ -431,6 +440,11 @@ async function keywordCandidates(camp: CampInfo, today: string, saleDays: Set<st
         (c.seriesKey ? manualGroups.find((m) => camp.get(m.campaign_id)?.seriesKey === c.seriesKey) : undefined) ??
         manualGroups.find((m) => m.sku_ids.some((id) => c.skuIds.includes(Number(id))));
       if (g) dest = { campaignId: g.campaign_id, adGroupId: g.ad_group_id };
+    }
+    if (!dest && noManual && t.ad_product === "sp" && t.targeting === "auto" && c.seriesKey) {
+      const m = noManual.get(c.seriesKey) ?? { seriesKey: c.seriesKey, autoCampaignId: t.campaign_id, skuIds: c.skuIds, terms: [] };
+      if (m.terms.length < 50 && !m.terms.some((x) => normKeyword(x.term) === normKeyword(t.search_term))) m.terms.push({ term: t.search_term.slice(0, 200), bid: add.bid ?? null });
+      noManual.set(c.seriesKey, m);
     }
     if (!dest || has.has(`pos:${dest.adGroupId}:${normKeyword(t.search_term)}:EXACT`)) continue;
     if (out.some((o) => o.kind === "keyword_add" && o.adGroupId === dest.adGroupId && normKeyword(o.keyword ?? "") === normKeyword(t.search_term))) continue;
@@ -668,4 +682,24 @@ export async function approveProposal(
     if (pair && !pair.ok) return { ok: true, message: `マニュアルに足しました。オートでの除外はできませんでした：${pair.error}（あとで手で除外してください）` };
     return { ok: true, message: "広告に反映しました。" };
   });
+}
+
+/** 「マニュアルを作る」案（最後に変更案を作ったときのもの）。シリーズ名と、広告できる出品をつけて返す。読むだけ */
+export async function listManualNeeded(): Promise<{ seriesKey: string; name: string; listingIds: number[]; terms: { term: string; bid: number | null }[] }[]> {
+  const [row] = await query<{ v: ManualNeeded[] | null }>(`SELECT value AS v FROM core.settings WHERE key = 'ads_manual_needed'`);
+  const list = Array.isArray(row?.v) ? row.v : [];
+  if (list.length === 0) return [];
+  const [names, listings] = await Promise.all([
+    query<{ key: string; name: string }>(
+      `SELECT 'series:' || id AS key, name FROM core.listing_series UNION ALL SELECT 'sku:' || id, code || ' ' || name FROM core.skus`,
+    ),
+    query<{ id: number; sku_id: number }>(`SELECT id::int AS id, sku_id::int AS sku_id FROM core.amazon_listings WHERE active ORDER BY id`),
+  ]);
+  const nameOf = new Map(names.map((n) => [n.key, n.name]));
+  return list.map((m) => ({
+    seriesKey: m.seriesKey,
+    name: nameOf.get(m.seriesKey) ?? m.seriesKey,
+    listingIds: listings.filter((l) => m.skuIds.map(Number).includes(l.sku_id)).map((l) => l.id),
+    terms: m.terms,
+  }));
 }

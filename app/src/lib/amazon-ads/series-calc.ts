@@ -87,3 +87,22 @@ export function summarizeSeries(
   rows.sort((a, b) => b.cost - a.cost || b.totalSales - a.totalSales || a.name.localeCompare(b.name, "ja"));
   return { rows, unknownCost };
 }
+
+/**
+ * SB・SD の実績をシリーズに振り分けるための行（追加設計書 5章）：キャンペーンの日ごとの実績を、広告している ASIN で等分する。
+ * 円・回は整数（割り切れない分は先頭の ASIN へ）。広告経由の売上はその ASIN の売上として数える
+ */
+export function splitCampaignRows(camps: { impressions: number; clicks: number; cost: number; sales: number; orders: number; asins: string[] }[]): AdProductRow[] {
+  const out: AdProductRow[] = [];
+  const share = (v: number, n: number, i: number) => Math.floor(v / n) + (i === 0 ? v - Math.floor(v / n) * n : 0);
+  for (const c of camps) {
+    const asins = [...new Set(c.asins)].sort();
+    const n = asins.length;
+    if (n === 0) continue;
+    asins.forEach((asin, i) => {
+      const sales = share(c.sales, n, i);
+      out.push({ sellerSku: null, asin, impressions: share(c.impressions, n, i), clicks: share(c.clicks, n, i), cost: share(c.cost, n, i), sales, orders: share(c.orders, n, i), sameSkuSales: sales });
+    });
+  }
+  return out;
+}

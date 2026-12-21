@@ -1,6 +1,7 @@
 // 新しい広告の作成：入力の確かめ方と、Ads API v1 に送る中身（作ったダミーの値）
 import { describe, expect, it } from "vitest";
 import {
+  parseExtraGroupsForm,
   createAdBody,
   createAdGroupBody,
   createCampaignBody,
@@ -394,3 +395,29 @@ describe("SP の商品ターゲティング（決め方）", () => {
   });
 });
 
+
+describe("手で足す広告グループ（追加設計書 6章）", () => {
+  it("名前・出品（キャンペーンの出品の中から）・キーワードを確かめ、g1・g2… の順にする。空の欄は飛ばす", () => {
+    const r = parseExtraGroupsForm(
+      [
+        { name: " RTX 5070 指名 ", keywords: "rtx5070 pc, 完全一致, 80\nrtx 5070 ゲーミングpc", listingIds: ["2"] },
+        { name: "", keywords: "", listingIds: [] },
+        { name: "RTX 5080 指名", keywords: "rtx5080 pc", listingIds: ["1", "2"] },
+      ],
+      [1, 2, 3],
+    );
+    expect(r).toMatchObject({ ok: true });
+    if (!r.ok) return;
+    expect(r.groups.map((g) => [g.key, g.name, g.listingIds, g.keywords.length])).toEqual([
+      ["g1", "RTX 5070 指名", [2], 2],
+      ["g2", "RTX 5080 指名", [1, 2], 1],
+    ]);
+    expect(r.groups[0].keywords[0]).toMatchObject({ keyword: "rtx5070 pc", matchType: "EXACT", bid: 80 });
+  });
+  it("キャンペーンにない出品・キーワードなし・名前の重なり・10個以上は止める", () => {
+    expect(parseExtraGroupsForm([{ name: "a", keywords: "x", listingIds: ["9"] }], [1, 2])).toMatchObject({ ok: false, message: expect.stringContaining("出品") });
+    expect(parseExtraGroupsForm([{ name: "a", keywords: "", listingIds: ["1"] }], [1])).toMatchObject({ ok: false, message: expect.stringContaining("キーワード") });
+    expect(parseExtraGroupsForm([{ name: "a", keywords: "x", listingIds: ["1"] }, { name: "a", keywords: "y", listingIds: ["1"] }], [1])).toMatchObject({ ok: false, message: expect.stringContaining("重なって") });
+    expect(parseExtraGroupsForm(Array.from({ length: 10 }, (_, i) => ({ name: `g${i}`, keywords: "x", listingIds: ["1"] })), [1])).toMatchObject({ ok: false });
+  });
+});

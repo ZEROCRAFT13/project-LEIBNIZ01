@@ -12,19 +12,26 @@ export const metadata: Metadata = { title: "新しい広告" };
 
 // 新しい広告キャンペーンの下書き（仕様書 F14）。SP のオート・マニュアル、SD、SB（動画・コレクション・ストアスポットライト）。保存しても、承認するまで Amazon には何も作らない。
 
-export default function NewAdPage() {
+type Search = Promise<{ listing?: string | string[]; kw?: string }>;
+
+export default function NewAdPage({ searchParams }: { searchParams: Search }) {
   return (
     <main className="flex w-full flex-1 flex-col gap-5 px-4 py-7 sm:px-8">
       <Suspense fallback={<Loading />}>
-        <NewAd />
+        <NewAd searchParams={searchParams} />
       </Suspense>
     </main>
   );
 }
 
-async function NewAd() {
+async function NewAd({ searchParams }: { searchParams: Search }) {
   await requireAds("/ads/new");
-  const [listings, cs] = await Promise.all([listAdListings(), budgetCapStatus()]);
+  const [listings, cs, sp] = await Promise.all([listAdListings(), budgetCapStatus(), searchParams]);
+  // 「マニュアルを作る」案から：出品（広告できるものだけ）とキーワード（1行に1つ、200行まで）を入れておく
+  const known = new Set(listings.map((l) => String(l.id)));
+  const ids = (Array.isArray(sp.listing) ? sp.listing : sp.listing ? [sp.listing] : []).filter((id) => known.has(id)).slice(0, 50);
+  const kw = typeof sp.kw === "string" ? sp.kw.slice(0, 20000).split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 200).join("\n") : "";
+  const initial = ids.length > 0 ? { listingIds: ids, keywords: kw } : null;
   return (
     <>
       <header className="flex flex-col gap-2">
@@ -41,7 +48,7 @@ async function NewAd() {
           広告できる出品がありません。先に「設定 → Amazon の出品」で、読み込んだセラー SKU と ASIN を機種にひもづけてください。
         </p>
       ) : (
-        <NewCampaignForm listings={listings} month={todayJst().slice(0, 7)} capRoom={cs.cap === null ? null : Math.max(0, cs.cap - cs.used - cs.drafts)} />
+        <NewCampaignForm listings={listings} month={todayJst().slice(0, 7)} capRoom={cs.cap === null ? null : Math.max(0, cs.cap - cs.used - cs.drafts)} initial={initial} />
       )}
     </>
   );

@@ -24,6 +24,49 @@ export async function seriesKeysOfSkus(): Promise<Map<number, string>> {
   return new Map(rows.map((r) => [r.id, r.key]));
 }
 
+/** シリーズごとの売れる在庫（FBA の販売可能＋自社出荷できる個体）。在庫を数えられないシリーズは入らない */
+export async function sellableBySeries(): Promise<Map<string, number>> {
+  const [keys, rows] = await Promise.all([
+    seriesKeysOfSkus(),
+    // 広告を在庫切れで止める決まりと同じ数え方：FBA の販売可能（最新）＋ 自社出荷できる出荷待ちの個体
+    query<{ sku_id: number; fulfillable: number }>(
+      `SELECT k.id::int AS sku_id,
+              (coalesce((SELECT s.fulfillable FROM core.fba_inventory_snapshots s WHERE s.sku_id = k.id ORDER BY s.captured_at DESC LIMIT 1), 0)
+               + (SELECT count(*) FROM core.units u
+                   WHERE u.sku_id = k.id AND u.status = 'ready' AND k.amazon_fulfillment IN ('fbm', 'both')
+                     AND NOT EXISTS (SELECT 1 FROM core.fba_shipment_units su JOIN core.fba_shipments f ON f.id = su.shipment_id
+                                      WHERE su.unit_id = u.id AND f.status <> 'cancelled')
+                     AND NOT EXISTS (SELECT 1 FROM core.order_units ou WHERE ou.unit_id = u.id AND ou.unlinked_at IS NULL)))::int AS fulfillable
+         FROM core.skus k
+        WHERE EXISTS (SELECT 1 FROM core.fba_inventory_snapshots s WHERE s.sku_id = k.id) OR k.amazon_fulfillment IN ('fbm', 'both')`,
+    ),
+  ]);
+  const out = new Map<string, number>();
+  for (const r of rows) {
+    const k = keys.get(r.sku_id);
+    if (k) out.set(k, (out.get(k) ?? 0) + r.fulfillable);
+  }
+  return out;
+}
+
+/** キャンペーン → シリーズ（広告している PC の機種の最初の1つ。関連性の仕分けと同じ決め方）。PC の機種がないキャンペーンは入らない */
+export async function campaignSeriesKeys(): Promise<Map<string, string>> {
+  const [rows, keys] = await Promise.all([
+    query<{ campaign_id: string; sku_id: number }>(
+      `SELECT a.campaign_id, min(k.id)::int AS sku_id
+         FROM core.ad_ads a JOIN core.amazon_listings l ON l.asin = ANY(a.asins) JOIN core.skus k ON k.id = l.sku_id
+        WHERE a.state <> 'ARCHIVED' AND k.kind = 'pc' GROUP BY a.campaign_id`,
+    ),
+    seriesKeysOfSkus(),
+  ]);
+  const out = new Map<string, string>();
+  for (const r of rows) {
+    const k = keys.get(r.sku_id);
+    if (k) out.set(r.campaign_id, k);
+  }
+  return out;
+}
+
 export async function setSeriesPolicy(
   userId: number,
   seriesKey: string,

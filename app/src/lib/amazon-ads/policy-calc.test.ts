@@ -1,6 +1,6 @@
 // 方針表と週1回の診断の決まり（追加設計書 5章・6章・9章）。数字・言葉は作ったダミー
 import { describe, expect, it } from "vitest";
-import { diagnosisMetrics, parseDiagnosis, parsePct, suggestRatio, weekStart } from "@/lib/amazon-ads/policy-calc";
+import { diagnosisMetrics, inBudgetPct, irrelevantCostPct, parseDiagnosis, parsePct, suggestRatio, weekStart } from "@/lib/amazon-ads/policy-calc";
 
 describe("TACoS で決めた割合を動かす案", () => {
   const base = { tacosPct: 3, targetPct: 5, ratioPct: 80, clicks: 400, need: 300 };
@@ -17,6 +17,12 @@ describe("TACoS で決めた割合を動かす案", () => {
     expect(suggestRatio({ ...base, clicks: 299 })).toBeNull();
     expect(suggestRatio({ ...base, targetPct: null })).toBeNull();
     expect(suggestRatio({ ...base, tacosPct: null })).toBeNull();
+  });
+  it("上げる案は売れる在庫があるシリーズだけ（在庫0なら出さない。下げる案は在庫に関係なく出す）", () => {
+    expect(suggestRatio({ ...base, sellable: 0 })).toBeNull();
+    expect(suggestRatio({ ...base, sellable: 3 })?.proposed).toBe(90);
+    expect(suggestRatio({ ...base, sellable: null })?.proposed).toBe(90);
+    expect(suggestRatio({ ...base, tacosPct: 6, sellable: 0 })?.proposed).toBe(70);
   });
   it("画面の％の読み方", () => {
     expect(parsePct("", 50, 100)).toBeNull();
@@ -63,5 +69,18 @@ describe("小物：広告が成り立つか（追加設計書 14章）", () => {
     expect(viability(3, 0.05, 80)).toMatchObject({ viable: false, setSize: null }); // 10個でも 1.2円
     expect(viability(0, 0.1, 80)).toBeNull();
     expect(viability(100, 0, 80)).toBeNull();
+  });
+});
+
+describe("診断の割合（追加設計書 9章）", () => {
+  it("関係ない語句に使った広告費の割合", () => {
+    expect(irrelevantCostPct([{ cost: 300, unrelated: true }, { cost: 700, unrelated: false }])).toBe(30);
+    expect(irrelevantCostPct([{ cost: 1, unrelated: true }, { cost: 2, unrelated: false }])).toBe(33.3);
+    expect(irrelevantCostPct([])).toBeNull();
+    expect(irrelevantCostPct([{ cost: 0, unrelated: true }])).toBeNull();
+  });
+  it("予算内で配信できた時間の割合（100%未満の回の割合）", () => {
+    expect(inBudgetPct([10, 50, 99.99, 100, 120])).toBe(60);
+    expect(inBudgetPct([])).toBeNull();
   });
 });
