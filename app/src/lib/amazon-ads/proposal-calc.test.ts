@@ -69,6 +69,7 @@ describe("広告 API に送る中身と返事", () => {
   });
 });
 
+import { relevanceNegativeProposal } from "@/lib/amazon-ads/proposal-calc";
 import { bidProposal, createdTargetId, createKeywordBody, harvestProposal, negativeProposal, normKeyword, targetBidBody } from "@/lib/amazon-ads/proposal-calc";
 
 describe("入札の案（追加設計書 4章：要るクリック数・保留・1クリックの上限）", () => {
@@ -130,5 +131,13 @@ describe("キーワードの追加・除外の案", () => {
     expect((createKeywordBody("sb", "1", "x", false, 110) as { targets: { bid: unknown; adProduct: string }[] }).targets[0]).toMatchObject({ bid: { bid: 110 }, adProduct: "SPONSORED_BRANDS" });
     expect(createdTargetId({ success: [{ index: 0, target: { targetId: "91399" } }] })).toBe("91399");
     expect(createdTargetId({ success: [] })).toBeNull();
+  });
+});
+
+describe("関連性での除外の案", () => {
+  it("Claude の仕分けの理由を付け、種類は「関連性」", () => {
+    const p = relevanceNegativeProposal("ps5 コントローラー", 4, "ゲーム機の周辺機器");
+    expect(p.reason).toContain("ゲーム機の周辺機器");
+    expect(p.basis).toMatchObject({ basisKind: "関連性", clicks: 4 });
   });
 });

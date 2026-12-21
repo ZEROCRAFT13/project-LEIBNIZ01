@@ -7,6 +7,7 @@ import {
   bidProposal,
   budgetProposal,
   componentNegativeProposal,
+  relevanceNegativeProposal,
   campaignUpdateBody,
   createdTargetId,
   createKeywordBody,
@@ -23,6 +24,8 @@ import {
 import { cpcCap, isComponentOnlyTerm, partModelTokens, requiredClicks, windowByClicks, type DayRow } from "@/lib/amazon-ads/judge-calc";
 import { brandName } from "@/lib/brand";
 import { getSeriesPolicies, seriesKeysOfSkus } from "@/lib/amazon-ads/policy";
+import { unrelatedTerms } from "@/lib/amazon-ads/relevance";
+import { termNorm } from "@/lib/amazon-ads/relevance-calc";
 import { query, withActor, type Actor } from "@/lib/db";
 import { addDays } from "@/lib/fba-restock-calc";
 import { todayJst } from "@/lib/format";
@@ -177,14 +180,15 @@ export async function generateProposals(actor: Actor = SYSTEM, now: Date = new D
     const known = skus.map((s) => be.bySku.get(s.id)).filter((x): x is number => typeof x === "number");
     const breakeven = known.length > 0 ? Math.min(...known) : be.overall;
     // 決めた割合：シリーズの方針表にあればそれ、なければ全体の設定（追加設計書 5章）
-    const seriesKey = skus.length > 0 ? keyOfSku.get(skus[0].id) : undefined;
+    // シリーズ：広告している機種のうち id がいちばん小さいもの（関連性の仕分けと同じ決め方）
+    const seriesKey = skus.length > 0 ? keyOfSku.get(Math.min(...skus.map((k) => k.id))) : undefined;
     const target = targetAcosPct(breakeven, (seriesKey ? policies.get(seriesKey)?.ratioPct : null) ?? ratio);
     const stock = stockProposal({ state: c.state, skus: skus.map((s) => ({ code: s.code, sellable: Number(s.sellable) })), pausedByStockProposal: c.paused_by_stock });
     const prices = skus.map((k) => k.price).filter((x): x is number => typeof x === "number" && x > 0);
     const price = prices.length > 0 ? Math.min(...prices) : null; // 仮の上限は、いちばん安い機種の定価から（慎重な側）
     const cap = cpcCap(own, target, { price, groupCvr: gt && gt.orders >= 5 && gt.clicks > 0 ? gt.orders / gt.clicks : null });
     const win = windowByClicks(daysOf.get(c.campaign_id) ?? [], need.n, today);
-    camp.set(c.campaign_id, { target, active: c.state === "ENABLED" && !stock, skuIds: skus.map((s) => s.id), group, need: need.n, cap: cap?.cap ?? null, reached: win.reached });
+    camp.set(c.campaign_id, { target, active: c.state === "ENABLED" && !stock, skuIds: skus.map((s) => s.id), group, need: need.n, cap: cap?.cap ?? null, reached: win.reached, seriesKey: seriesKey ?? null });
     if (stock) {
       cands.push({ kind: stock.kind, adProduct: c.ad_product, campaignId: c.campaign_id, currentValue: null, proposedValue: null, reason: stock.reason, basis: stock.basis });
       continue; // 止める・再開するときは予算の案を出さない
@@ -278,7 +282,7 @@ export async function generateProposals(actor: Actor = SYSTEM, now: Date = new D
 
 type CampInfo = Map<
   string,
-  { target: number | null; active: boolean; skuIds: number[]; group: "pc" | "parts"; need: number; cap: number | null; reached: boolean }
+  { target: number | null; active: boolean; skuIds: number[]; group: "pc" | "parts"; need: number; cap: number | null; reached: boolean; seriesKey: string | null }
 >;
 
 /**
@@ -375,6 +379,7 @@ async function keywordCandidates(camp: CampInfo, today: string): Promise<Candida
     (await query<{ name: string; model_no: string }>(`SELECT name, model_no FROM core.part_models WHERE active AND category IN ('cpu', 'gpu')`)).flatMap((m) => [m.name, m.model_no]),
   );
   const protect = [brandName()];
+  const unrelated = await unrelatedTerms();
   if (terms.length === 0) return [];
   // 今あるキーワード（完全一致の追加先・除外）と、マニュアルの SP の広告グループ（オートから足す先）
   const existing = await query<{ campaign_id: string; ad_group_id: string | null; expression: string; negative: boolean; match_type: string | null }>(
@@ -399,7 +404,8 @@ async function keywordCandidates(camp: CampInfo, today: string): Promise<Candida
     const input = { term: t.search_term, ...w, need: c.need, targetPct: c.target, cap: c.cap };
     const negated = has.has(`neg:${t.ad_group_id}:${normKeyword(t.search_term)}:`) || hasCampNeg.has(`${t.campaign_id}:${normKeyword(t.search_term)}`);
     const component = c.group === "pc" && w.orders === 0 && isComponentOnlyTerm(t.search_term, modelTokens, protect);
-    const neg = component ? componentNegativeProposal(t.search_term, w.clicks) : negativeProposal(input);
+    const why = c.group === "pc" && w.orders === 0 && c.seriesKey ? unrelated.get(`${c.seriesKey}\u0000${termNorm(t.search_term)}`) : undefined;
+    const neg = component ? componentNegativeProposal(t.search_term, w.clicks) : why !== undefined ? relevanceNegativeProposal(t.search_term, w.clicks, why) : negativeProposal(input);
     if (neg && t.ad_group_id && !negated) {
       out.push({ kind: "keyword_negative", adProduct: t.ad_product, campaignId: t.campaign_id, adGroupId: t.ad_group_id, keyword: t.search_term.slice(0, 200), matchType: "EXACT", currentValue: null, proposedValue: null, reason: neg.reason, basis: neg.basis });
       continue;
