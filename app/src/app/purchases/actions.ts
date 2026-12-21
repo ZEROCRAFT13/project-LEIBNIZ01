@@ -24,7 +24,7 @@ import {
 // 仕入れと入荷の操作。どれも最初に requirePurchaser で「代表・工場長がログインしているか」を確かめる。
 
 export type CreateState = { errors: string[]; existingId?: number; at: number } | null;
-export type ReceiveState = { ok: boolean; message: string; at: number } | null;
+export type ReceiveState = { ok: boolean; message: string; at: number; digitsHint?: boolean } | null;
 
 function parseLines(raw: FormDataEntryValue | null): unknown {
   try {
@@ -73,6 +73,7 @@ export async function receiveSerialAction(_prev: ReceiveState, formData: FormDat
     Number(formData.get("lineId")),
     String(formData.get("serial") ?? ""),
     String(formData.get("box") ?? ""),
+    formData.get("digitsOnly") === "on",
   );
   if (r.ok) refresh();
   return { ...r, at: Date.now() };

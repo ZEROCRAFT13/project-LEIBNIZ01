@@ -158,6 +158,23 @@ describe("入荷する", () => {
     expect(r).toMatchObject({ ok: false, message: expect.stringContaining("もう入荷済み") });
   });
 
+  it("JAN（数字だけ・チェックデジットが合う）を読んだら止め、部品の JAN として覚える。ほかの部品の JAN なら知らせる", async () => {
+    const { gpuLine, ssdLine } = await lines();
+    const ean = (body: string) => body + ((10 - (body.split("").reverse().reduce((t, d, i) => t + Number(d) * (i % 2 === 0 ? 3 : 1), 0) % 10)) % 10);
+    const jan = ean("499999990001");
+    const other = ean("499999990002");
+    const [g] = await query<{ id: number }>(`SELECT part_model_id::int AS id FROM core.purchase_lines WHERE id = $1`, [gpuLine.id]);
+    const [sd] = await query<{ id: number }>(`SELECT part_model_id::int AS id FROM core.purchase_lines WHERE id = $1`, [ssdLine.id]);
+    await query(`UPDATE core.part_models SET jan_code = NULL WHERE id = ANY($1::bigint[])`, [[g.id, sd.id]]);
+    expect(await receiveSerial(owner, gpuLine.id, jan, "B-07")).toMatchObject({ ok: false, message: expect.stringContaining("JAN として覚えました") });
+    expect(await query(`SELECT jan_code FROM core.part_models WHERE id = $1`, [g.id])).toEqual([{ jan_code: jan }]);
+    expect(await receiveSerial(owner, gpuLine.id, jan, "B-07")).toMatchObject({ ok: false, message: expect.stringContaining("JANコード") });
+    expect(await receiveSerial(owner, gpuLine.id, other, "B-07")).toMatchObject({ ok: false, digitsHint: true });
+    // SSD の明細で GPU の JAN を読んだ → ちがう部品
+    expect(await receiveSerial(owner, ssdLine.id, jan, "")).toMatchObject({ ok: false, message: expect.stringContaining("ちがう部品") });
+    await query(`UPDATE core.part_models SET jan_code = NULL WHERE id = $1`, [g.id]);
+  });
+
   it("明細の数を超えては入荷できない", async () => {
     const { gpuLine } = await lines();
     expect(await receiveSerial(owner, gpuLine.id, "GPU-NEW-002", "B-08")).toMatchObject({ ok: true });

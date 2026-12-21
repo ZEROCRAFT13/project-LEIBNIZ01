@@ -45,3 +45,15 @@ export function mgmtNoFromLabel(raw: string): string | null {
   const m = t.toUpperCase().match(/\/R\/(ZB-\d{4}-\d{4})(?:[/?#]|$)/);
   return m ? m[1] : null;
 }
+
+/**
+ * JAN・EAN・UPC（GTIN）の形か：数字だけで 8・12・13・14 桁、最後の桁がチェックデジットとして正しい。
+ * 入荷のときに、箱の商品のバーコード（JAN）をシリアルとまちがえて読んだのを見つけるのに使う
+ */
+export function isGtinLike(code: string): boolean {
+  if (!/^(\d{8}|\d{12,14})$/.test(code)) return false;
+  const digits = code.split("").map(Number);
+  const check = digits.pop()!;
+  const sum = digits.reverse().reduce((t, d, i) => t + d * (i % 2 === 0 ? 3 : 1), 0);
+  return (10 - (sum % 10)) % 10 === check;
+}

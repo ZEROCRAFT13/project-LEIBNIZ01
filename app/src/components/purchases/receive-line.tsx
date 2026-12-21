@@ -103,6 +103,12 @@ export function ReceiveLine({
             >
               入荷
             </button>
+            {serialState?.digitsHint && (
+              <label className="flex w-full items-center gap-2 text-sm">
+                <input type="checkbox" name="digitsOnly" />
+                数字だけのシリアル（JAN の形でも、シリアルとして入荷する）
+              </label>
+            )}
           </form>
         ) : (
           <form action={receiveBulk} className="flex flex-wrap items-end gap-2">
