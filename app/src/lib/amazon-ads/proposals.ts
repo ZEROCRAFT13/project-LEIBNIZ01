@@ -416,7 +416,10 @@ async function keywordCandidates(camp: CampInfo, today: string): Promise<Candida
     let dest: { campaignId: string; adGroupId: string } | null = null;
     if (t.ad_group_id && (t.ad_product === "sb" || t.targeting === "manual")) dest = { campaignId: t.campaign_id, adGroupId: t.ad_group_id };
     else if (t.ad_product === "sp") {
-      const g = manualGroups.find((m) => m.sku_ids.some((id) => c.skuIds.includes(Number(id))));
+      // 同じシリーズのマニュアルの広告グループ（追加設計書 8章）。なければ同じ機種を広告しているもの
+      const g =
+        (c.seriesKey ? manualGroups.find((m) => camp.get(m.campaign_id)?.seriesKey === c.seriesKey) : undefined) ??
+        manualGroups.find((m) => m.sku_ids.some((id) => c.skuIds.includes(Number(id))));
       if (g) dest = { campaignId: g.campaign_id, adGroupId: g.ad_group_id };
     }
     if (!dest || has.has(`pos:${dest.adGroupId}:${normKeyword(t.search_term)}:EXACT`)) continue;
@@ -431,7 +434,8 @@ async function keywordCandidates(camp: CampInfo, today: string): Promise<Candida
       currentValue: null,
       proposedValue: add.bid,
       reason: add.reason,
-      basis: { ...add.basis, fromCampaign: t.campaign_id },
+      // オートから昇格するときは、同じ語句をオートの広告グループで完全一致の除外にする（実績が割れないように。追加が成功してから）
+      basis: { ...add.basis, fromCampaign: t.campaign_id, ...(t.targeting === "auto" && t.ad_group_id && dest.campaignId !== t.campaign_id ? { pairAdGroupId: t.ad_group_id, pairCampaignId: t.campaign_id } : {}) },
     });
   }
   return out;
@@ -531,8 +535,9 @@ export async function approveProposal(
     group_keywords: { e: string; neg: boolean; m: string | null }[] | null;
     origin: string;
     pacing_base: number | null;
+    basis: Record<string, unknown> | null;
   }>(
-    `SELECT p.origin, p.kind, p.ad_product, p.campaign_id, p.ad_group_id, p.target_id, p.keyword, p.current_value, p.proposed_value, p.status,
+    `SELECT p.origin, p.kind, p.ad_product, p.campaign_id, p.ad_group_id, p.target_id, p.keyword, p.current_value, p.proposed_value, p.status, p.basis,
             upper(c.state) AS state, c.daily_budget::int AS daily_budget, t.state AS target_state, t.bid AS target_bid,
             (SELECT json_agg(json_build_object('e', k.expression, 'neg', k.negative, 'm', k.match_type)) FROM core.ad_targets k
               WHERE k.target_type = 'keyword' AND k.state <> 'ARCHIVED' AND (k.ad_group_id = p.ad_group_id OR (k.negative AND k.campaign_id = p.campaign_id AND k.level = 'campaign'))) AS group_keywords,
@@ -579,6 +584,7 @@ export async function approveProposal(
   const campaignChange = p.kind === "budget" ? { dailyBudget: p.proposed_value! } : { state: p.kind === "pause" ? ("PAUSED" as const) : ("ENABLED" as const) };
   let result: { ok: true } | { ok: false; error: string };
   let newTargetId: string | null = null;
+  let pair: { ok: true; targetId: string | null; adGroupId: string; campaignId: string } | { ok: false; error: string } | null = null;
   try {
     let body: unknown;
     if (p.kind === "bid") body = await updateTargets(call, p.ad_product, targetBidBody(p.ad_product, p.target_id!, p.proposed_value!), f);
@@ -587,6 +593,18 @@ export async function approveProposal(
     else body = await updateCampaign(call, p.ad_product, campaignUpdateBody(p.ad_product, p.campaign_id, campaignChange), f);
     result = updateResult(p.ad_product, body);
     if (result.ok && (p.kind === "keyword_add" || p.kind === "keyword_negative")) newTargetId = createdTargetId(body);
+    // 昇格の対：追加が成功したら、オートの広告グループで同じ語句を完全一致の除外にする（失敗しても追加はそのまま。結果を伝える）
+    const pairGroup = typeof p.basis?.pairAdGroupId === "string" ? p.basis.pairAdGroupId : null;
+    const pairCampaign = typeof p.basis?.pairCampaignId === "string" ? p.basis.pairCampaignId : null;
+    if (result.ok && p.kind === "keyword_add" && pairGroup && pairCampaign) {
+      try {
+        const nb = await createTargets(call, createKeywordBody("sp", pairGroup, p.keyword!, true, null), f);
+        const nr = updateResult("sp", nb);
+        pair = nr.ok ? { ok: true, targetId: createdTargetId(nb), adGroupId: pairGroup, campaignId: pairCampaign } : { ok: false, error: nr.error };
+      } catch (e) {
+        pair = { ok: false, error: e instanceof AdsError ? e.message : "広告 API につながりませんでした。" };
+      }
+    }
   } catch (e) {
     result = { ok: false, error: e instanceof AdsError ? e.message : "広告 API につながりませんでした。" };
   }
@@ -619,6 +637,21 @@ export async function approveProposal(
          VALUES ($1, $2, $3, $4, 'ad_group', 'keyword', $5, 'EXACT', $6, 'ENABLED', $7) ON CONFLICT (target_id) DO NOTHING`,
         [newTargetId, p.campaign_id, p.ad_group_id, p.ad_product, p.kind === "keyword_negative", p.keyword, p.kind === "keyword_add" ? p.proposed_value : null],
       );
+    if (pair?.ok) {
+      await c.query(
+        `INSERT INTO core.ad_change_proposals (kind, ad_product, campaign_id, ad_group_id, keyword, match_type, reason, basis, status, decided_by, decided_at, applied_at)
+         VALUES ('keyword_negative', 'sp', $1, $2, $3, 'EXACT', $4, $5, 'applied', $6, now(), now())`,
+        [pair.campaignId, pair.adGroupId, p.keyword, `昇格の対：マニュアルに完全一致で足したので、オートでは「${p.keyword}」を完全一致の除外にしました。`, JSON.stringify({ pairOf: id }), userId],
+      );
+      if (pair.targetId)
+        await c.query(
+          `INSERT INTO core.ad_targets (target_id, campaign_id, ad_group_id, ad_product, level, target_type, negative, match_type, expression, state, bid)
+           VALUES ($1, $2, $3, 'sp', 'ad_group', 'keyword', true, 'EXACT', $4, 'ENABLED', NULL) ON CONFLICT (target_id) DO NOTHING`,
+          [pair.targetId, pair.campaignId, pair.adGroupId, p.keyword],
+        );
+      return { ok: true, message: "広告に反映しました（オートの広告グループでは同じ語句を除外にしました）。" };
+    }
+    if (pair && !pair.ok) return { ok: true, message: `マニュアルに足しました。オートでの除外はできませんでした：${pair.error}（あとで手で除外してください）` };
     return { ok: true, message: "広告に反映しました。" };
   });
 }

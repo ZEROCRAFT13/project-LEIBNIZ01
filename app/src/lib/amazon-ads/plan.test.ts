@@ -71,11 +71,14 @@ describe("Claude に新しい広告の設定を考えてもらう", () => {
     // 基本の入札：完全一致のおすすめ（ゲーミングpc 90・rtx5070 pc 60）の真ん中 75。予算 1,500円をマニュアル 900・オート 600 に分ける
     expect(manual).toMatchObject({ name: "RTX テスト SPマニュアル 2026-12", defaultBid: 75, dailyBudget: 900 });
     expect(auto.dailyBudget).toBe(600);
-    expect(manual.keywords).toEqual([
+    expect(manual.keywords.slice(0, 3)).toEqual([
       { keyword: "ゲーミングpc", matchType: "PHRASE", bid: 75 },
       { keyword: "rtx5070 pc", matchType: "EXACT", bid: 60 },
       { keyword: "白いゲーミングpc", matchType: "BROAD", bid: null },
     ]);
+    // そのあとに、機種の名前から作ったスペック指名の語句（完全一致。Claude の案とは別。追加設計書 8章）
+    expect(manual.keywords.slice(3).length).toBeGreaterThan(0);
+    expect(manual.keywords.slice(3).every((k: { matchType: string; keyword: string }) => k.matchType === "EXACT" && /ゲーミングPC|デスクトップ|Ryzen|Core|RTX|RX/i.test(k.keyword))).toBe(true);
     const [call] = await query<{ route: string; purpose: string; contains_pii: boolean; status: string }>(
       `SELECT c.route, c.purpose, c.contains_pii, c.status FROM core.ai_calls c JOIN core.ad_campaign_drafts d ON d.ai_call_id = c.id WHERE d.id = $1`,
       [auto.id],
