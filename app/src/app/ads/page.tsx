@@ -17,6 +17,8 @@ import { latestDiagnosis, type DiagnosisRow } from "@/lib/amazon-ads/diagnosis";
 import { getAiOverall } from "@/lib/amazon-ads/ai-notes";
 import { CLAUDE_MODEL } from "@/lib/ai/claude-calc";
 import { requireAds } from "@/lib/auth/session";
+import { countMySubscriptions, pushPublicKey } from "@/lib/push/push";
+import { PushControl } from "./push";
 import { budgetCapStatus, subcapStatus } from "@/lib/amazon-ads/cap";
 import { componentTermCandidates } from "@/lib/amazon-ads/component-route";
 import type { RouteCandidate } from "@/lib/amazon-ads/component-route-calc";
@@ -59,7 +61,7 @@ const STATUS: Record<ProposalRow["status"], { label: string; tone: "blue" | "gra
 };
 
 async function Ads() {
-  await requireAds("/ads");
+  const viewer = await requireAds("/ads");
   const [open, recent, ratio, terms, overall, drafts, cs] = await Promise.all([
     listOpenProposals(),
     listRecentDecisions(),
@@ -71,7 +73,7 @@ async function Ads() {
   ]);
   const [pacing, campaigns, s30, s90] = await Promise.all([pacingView(), listCampaigns(), seriesSummary(30), seriesSummary(90)]);
   const [policies, roles, diagnosis, sales, subcaps, sellable] = await Promise.all([getSeriesPolicies(), listSkuRoles(), latestDiagnosis(), listSales(), subcapStatus(), sellableBySeries()]);
-  const [componentTerms, manualNeeded] = await Promise.all([componentTermCandidates(), listManualNeeded()]);
+  const [componentTerms, manualNeeded, pushDevices] = await Promise.all([componentTermCandidates(), listManualNeeded(), countMySubscriptions(viewer.user.id)]);
   const viab = roles.some((r) => r.kind === "parts") ? await partsViability(ratio) : new Map<number, Viability>();
   const saleResults = new Map(await Promise.all(sales.filter((x) => x.status === "ended").slice(0, 5).map(async (x) => [x.id, await saleResult(x)] as const)));
   const saleBudget = open.filter((p) => p.kind === "budget" && p.status === "proposed" && p.reason.startsWith("セール「"));
@@ -351,6 +353,7 @@ async function Ads() {
       </section>
 
       <SeriesSection s30={s30} s90={s90} policies={policies} ratio={ratio} sellable={sellable} />
+      <PushControl publicKey={pushPublicKey()} devices={pushDevices} />
       <SalesSection sales={sales} results={saleResults} campaigns={campaigns.filter((c) => c.adProduct === "sp" && c.state === "ENABLED").map((c) => ({ id: c.campaignId, name: c.name }))} />
       <DiagnosisSection d={diagnosis} />
       <RolesSection roles={roles} names={new Map(s90.rows.map((r) => [r.key, r.name]))} viab={viab} />

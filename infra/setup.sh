@@ -193,6 +193,9 @@ fi
 # Gmail（仕入れ用のアドレスの注文確認メールを読む）のトークンを暗号化する鍵。いつも作っておく（使うのは GMAIL_ENABLED のとき）
 secret_exists gmail-token-key || put_secret gmail-token-key "$(openssl rand -base64 32)"
 ok "gmail-token-key（Gmail のトークンを暗号化する鍵。自動で作った）"
+# スマホへの至急の知らせ（Web プッシュ）の鍵（P-256 の秘密鍵）。いつも作っておく（使うのは PUSH_ENABLED のとき）
+secret_exists push-vapid-key || put_secret push-vapid-key "$(openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt)"
+ok "push-vapid-key（スマホへの知らせの鍵。自動で作った）"
 if [[ "$FREEE_READY" == true ]]; then
   secret_exists freee-token-key || put_secret freee-token-key "$(openssl rand -base64 32)"
   ok "freee-token-key（トークンを暗号化する鍵。自動で作った）"
@@ -311,7 +314,7 @@ else
 fi
 
 say "権限"
-RUN_SECRETS=(database-url database-url-pii pii-enc-key pii-hash-key google-client-id google-client-secret zb-job-secret gmail-token-key)
+RUN_SECRETS=(database-url database-url-pii pii-enc-key pii-hash-key google-client-id google-client-secret zb-job-secret gmail-token-key push-vapid-key)
 [[ "$ENV_NAME" == prod ]] && RUN_SECRETS+=(sp-api-client-id sp-api-client-secret sp-api-refresh-token)
 [[ "$FREEE_READY" == true ]] && RUN_SECRETS+=(freee-client-id freee-client-secret freee-token-key)
 [[ "$ADS_READY" == true ]] && RUN_SECRETS+=(ads-client-id ads-client-secret ads-token-key)
@@ -434,6 +437,8 @@ if [[ "$ENV_NAME" == prod ]]; then
     ok "Amazon 広告の実績：3時間ごと（23分。つなぐまでは何もしない）"
     make_job amazon-ads-hourly "3 * * * *" "amazon-ads-hourly"   # 予算の使い具合の記録と、承認した自動運用（入札だけ）
     ok "Amazon 広告の毎時の処理（予算の使い具合を残す・承認した自動運用で入札を変える）：毎時3分"
+    make_job amazon-ads-sale "*/5 * * * *" "amazon-ads-sale"   # セールの始まり・終わりを毎時を待たずに反映し、至急の ToDo をスマホに知らせる
+    ok "セールの見張りとスマホへの至急の知らせ：5分ごと"
   fi
 fi
 

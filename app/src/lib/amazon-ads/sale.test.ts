@@ -1,6 +1,6 @@
 // セールの登録・承認・始まり・終わり（テスト用 DB。名前・数字は作ったダミー）
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { activeSalePcts, approveSale, listSales, registerSale, saleDaySet, stepSales } from "@/lib/amazon-ads/sale";
+import { activeSalePcts, approveSale, listSales, registerSale, saleDaySet, saleTransitionDue, stepSales } from "@/lib/amazon-ads/sale";
 import { getPool, query } from "@/lib/db";
 
 let owner = 0;
@@ -36,7 +36,10 @@ describe("セール", () => {
     const s = (await listSales()).find((x) => x.name === "テスト 冬セール")!;
     expect((await activeSalePcts(new Date("2030-01-11T00:00:00Z"))).get("98701")).toEqual({ pct: 130, name: "テスト 冬セール" });
     expect((await activeSalePcts(new Date("2030-01-13T00:00:00Z"))).get("98701")).toBeUndefined();
+    expect(await saleTransitionDue(new Date("2030-01-10T00:01:00Z"))).toBe(true); // 5分ごとの見張りが、毎時を待たずに動かす
     expect((await stepSales(new Date("2030-01-10T01:00:00Z"))).started).toBe(1);
+    // 上乗せをまだ承認していないので、始まったときに至急の ToDo（スマホへも知らせる）
+    expect(await query(`SELECT count(*)::int AS n FROM core.tasks WHERE source_ref = $1 AND title LIKE '【至急】%'`, [`ads-sale:${s.id}:start`])).toEqual([{ n: 1 }]);
     expect((await stepSales(new Date("2030-01-12T01:00:00Z"))).ended).toBe(1);
     expect((await listSales()).find((x) => x.id === s.id)!.status).toBe("ended");
     // 上乗せを承認しないまま終わったので、上乗せの案は古くなり、戻す案は作らない

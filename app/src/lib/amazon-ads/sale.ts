@@ -139,6 +139,19 @@ export async function stepSales(now: Date = new Date()): Promise<{ started: numb
         return;
       }
       await c.query(`UPDATE core.ad_sales SET status = 'active', started_at = $2 WHERE id = $1`, [s.id, now]);
+      // 始まったのに予算の上乗せをまだ承認していなければ、至急の ToDo にする（スマホへも知らせる）
+      const waiting = (
+        await c.query<{ n: number }>(`SELECT count(*)::int AS n FROM core.ad_change_proposals WHERE status = 'proposed' AND basis ->> 'saleId' = $1::text AND basis ->> 'phase' = 'up'`, [s.id])
+      ).rows[0].n;
+      if (waiting > 0 && !(await findOpenTask(c, "system", `ads-sale:${s.id}:start`)))
+        await createTask(c, { kind: "system" }, {
+          title: `【至急】セール「${s.name}」が始まりました：予算の上乗せがまだです（${waiting}本）`,
+          description: "入札の倍率はもう掛かっています。「広告の運用」のいちばん上で予算の上乗せを承認してください。",
+          roleCode: "ceo",
+          sourceKind: "system",
+          sourceRef: `ads-sale:${s.id}:start`,
+          dueAt: now,
+        });
       out.started += 1;
     });
   }
@@ -182,3 +195,12 @@ export async function saleResult(s: SaleRow): Promise<{ during: Totals; before: 
   return { during: await sum(start, end), before: await sum(shift(start, -n), shift(start, -1)) };
 }
 type Totals = { impressions: number; clicks: number; cost: number; orders: number; sales: number };
+
+/** セールの始まり・終わりの時刻を過ぎたのに、まだ記録していないものがあるか（5分ごとの処理で、毎時を待たずに入札を変えるため） */
+export async function saleTransitionDue(now: Date = new Date()): Promise<boolean> {
+  const [r] = await query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM core.ad_sales WHERE (status = 'approved' AND starts_at <= $1) OR (status = 'active' AND ends_at <= $1)`,
+    [now],
+  );
+  return (r?.n ?? 0) > 0;
+}
