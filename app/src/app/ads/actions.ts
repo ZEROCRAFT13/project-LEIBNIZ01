@@ -6,7 +6,7 @@ import { addAiNotes } from "@/lib/amazon-ads/ai-notes";
 import { approveProposal, generateProposals, rejectProposal, setTargetRatioPct } from "@/lib/amazon-ads/proposals";
 import { createFromDraft, discardDraft, loadSbAssets, recommendKeywords, recommendProductTargets, saveDraft, saveSbDraft, saveSdDraft, type ProductTargetRecs, type SbAssets } from "@/lib/amazon-ads/create";
 import type { KeywordRec, SbFormat } from "@/lib/amazon-ads/create-calc";
-import { parseDraftForm, parseListingIds, parseSbForm, parseSdForm } from "@/lib/amazon-ads/create-calc";
+import { EXTRA_GROUPS_MAX, parseDraftForm, parseExtraGroupsForm, parseListingIds, parseSbForm, parseSdForm } from "@/lib/amazon-ads/create-calc";
 import { redirect } from "next/navigation";
 import { planWithClaude } from "@/lib/amazon-ads/plan";
 import { setBudgetCap, setSubcap } from "@/lib/amazon-ads/cap";
@@ -158,6 +158,16 @@ export async function saveDraftAction(_prev: AdsActionState, formData: FormData)
     targets: formData.get("targets"),
   });
   if (!v.ok) return v;
+  if (v.value.targeting === "manual") {
+    // 手で足す広告グループ（追加設計書 6章）
+    const count = Math.min(EXTRA_GROUPS_MAX + 1, Number(formData.get("extraCount") ?? 0) || 0);
+    const eg = parseExtraGroupsForm(
+      Array.from({ length: count }, (_, i) => ({ name: formData.get(`extraName_${i}`), keywords: formData.get(`extraKeywords_${i}`), listingIds: formData.getAll(`extraListing_${i}`) })),
+      v.value.listingIds,
+    );
+    if (!eg.ok) return eg;
+    if (eg.groups.length > 0) v.value.extraGroups = eg.groups;
+  }
   const r = await saveDraft(viewer.user.id, v.value);
   if (!r.ok) return r;
   redirect("/ads#drafts");

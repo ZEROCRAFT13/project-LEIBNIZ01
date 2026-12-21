@@ -1,6 +1,6 @@
 // シリーズごとの広告の集計と TACoS（追加設計書 5章）。SKU・ASIN・金額は作ったダミー
 import { describe, expect, it } from "vitest";
-import { summarizeSeries, type SeriesRef } from "@/lib/amazon-ads/series-calc";
+import { splitCampaignRows, summarizeSeries, type SeriesRef } from "@/lib/amazon-ads/series-calc";
 
 const meister: SeriesRef = { key: "series:1", name: "テスト MEISTER", inLedger: true };
 const raven: SeriesRef = { key: "series:2", name: "テスト RAVEN", inLedger: true };
@@ -46,5 +46,19 @@ describe("シリーズごとの集計", () => {
   it("広告費の多い順。全体の売上だけのシリーズも出す（広告していないシリーズの TACoS は0%）", () => {
     const r = summarizeSeries(bySku, byAsin, [], [], [{ sellerSku: "R-01", sales: 120000 }]);
     expect(r.rows).toEqual([expect.objectContaining({ name: "テスト RAVEN", cost: 0, totalSales: 120000, tacosPct: 0, acosPct: null })]);
+  });
+});
+
+describe("SB・SD の実績を ASIN で等分する（追加設計書 5章）", () => {
+  it("円・回は整数。割り切れない分は先頭の ASIN へ。ASIN がないキャンペーンは振り分けない", () => {
+    const rows = splitCampaignRows([
+      { impressions: 100, clicks: 10, cost: 1001, sales: 30000, orders: 1, asins: ["B0TESTBBB1", "B0TESTAAA1", "B0TESTAAA1"] },
+      { impressions: 5, clicks: 1, cost: 50, sales: 0, orders: 0, asins: [] },
+    ]);
+    expect(rows.map((r) => [r.asin, r.cost, r.clicks, r.orders, r.sales])).toEqual([
+      ["B0TESTAAA1", 501, 5, 1, 15000],
+      ["B0TESTBBB1", 500, 5, 0, 15000],
+    ]);
+    expect(rows.reduce((a, r) => a + r.cost, 0)).toBe(1001);
   });
 });

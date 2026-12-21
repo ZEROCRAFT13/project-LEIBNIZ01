@@ -10,6 +10,7 @@ const PLAN_KINDS: { kind: SpTargeting; label: string; weight: number }[] = [
   { kind: "manual", label: "マニュアル（キーワード）", weight: 50 },
   { kind: "product", label: "商品ターゲティング", weight: 20 },
 ];
+import { ExtraGroupsFields } from "./extra-groups";
 import { ProductTargetsSection } from "./product-targets";
 
 type Listing = { id: number; skuCode: string; skuName: string; sellerSku: string; asin: string; fulfillment: string };
@@ -26,9 +27,20 @@ const SB_NAME: Partial<Record<Kind, string>> = {
 const input = "rounded-md border border-[#cfcfc8] bg-white px-3 py-2 text-sm";
 
 /** 新しい広告（SP・SD・SB）の下書き。保存しても、承認するまで何も作らない */
-export function NewCampaignForm({ listings, month, capRoom }: { listings: Listing[]; month: string; capRoom: number | null }) {
+export function NewCampaignForm({
+  listings,
+  month,
+  capRoom,
+  initial,
+}: {
+  listings: Listing[];
+  month: string;
+  capRoom: number | null;
+  /** 「マニュアルを作る」案から来たとき：マニュアル・出品・キーワードを入れておく */
+  initial?: { listingIds: string[]; keywords: string } | null;
+}) {
   const [state, action, pending] = useActionState(saveDraftAction, null);
-  const [kind, setKind] = useState<Kind>("auto");
+  const [kind, setKind] = useState<Kind>(initial ? "manual" : "auto");
   const targeting = kind === "auto" ? "auto" : kind === "product" ? "product" : "manual";
   const [targets, setTargets] = useState("");
   const isSd = kind === "T00020" || kind === "T00030";
@@ -39,8 +51,8 @@ export function NewCampaignForm({ listings, month, capRoom }: { listings: Listin
   const [landingType, setLandingType] = useState<"ASIN_LIST" | "STORE">("ASIN_LIST");
   const usesKeywords = kind === "manual" || isSb;
   const [sb, sbAction, sbPending] = useActionState(sbAssetsAction, null);
-  const [listingId, setListingId] = useState<string>(listings[0] ? String(listings[0].id) : "");
-  const [picks, setPicks] = useState<string[]>(listings[0] ? [String(listings[0].id)] : []);
+  const [listingId, setListingId] = useState<string>(initial?.listingIds[0] ?? (listings[0] ? String(listings[0].id) : ""));
+  const [picks, setPicks] = useState<string[]>(initial?.listingIds.length ? initial.listingIds : listings[0] ? [String(listings[0].id)] : []);
   const chosen = isSb ? [listingId] : picks;
   const firstSku = listings.find((l) => String(l.id) === chosen[0])?.skuCode ?? "";
   const sku = chosen.length > 1 ? `${firstSku} 他${chosen.length - 1}` : firstSku;
@@ -50,7 +62,7 @@ export function NewCampaignForm({ listings, month, capRoom }: { listings: Listin
     : isSd
       ? `${sku} SD ${kind === "T00020" ? "商品" : "オーディエンス"} ${month}`
       : `${sku} SP${SP_TARGETING_NAME[targeting]} ${month}`;
-  const [keywords, setKeywords] = useState("");
+  const [keywords, setKeywords] = useState(initial?.keywords ?? "");
   const [rec, recAction, recPending] = useActionState(recommendAction, null);
   const [plan, planRun, planPending] = useActionState(planAction, null);
   const [planTotal, setPlanTotal] = useState<string>(String(capRoom !== null ? Math.max(200, Math.min(1500, Math.floor(capRoom / 100) * 100)) : 1500));
@@ -432,6 +444,8 @@ export function NewCampaignForm({ listings, month, capRoom }: { listings: Listin
           </span>
         </label>
       )}
+
+      {kind === "manual" && <ExtraGroupsFields listings={listings} chosen={chosen} />}
 
       {usesKeywords && (
         <section className="flex flex-col gap-2 rounded-lg border border-stone-300 bg-white px-4 py-3">

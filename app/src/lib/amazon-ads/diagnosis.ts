@@ -3,8 +3,10 @@ import { callClaude, claudeReady } from "@/lib/ai/claude";
 import { extractJson, numbersFromInput } from "@/lib/ai/claude-calc";
 import type { Prompt } from "@/lib/ai/jobs";
 import { addDays } from "@/lib/amazon-ads/calc";
-import { diagnosisMetrics, parseDiagnosis, weekStart, type DiagnosisMetrics, type PeriodNumbers } from "@/lib/amazon-ads/policy-calc";
-import { getSeriesPolicies } from "@/lib/amazon-ads/policy";
+import { diagnosisMetrics, inBudgetPct, irrelevantCostPct, parseDiagnosis, weekStart, type DiagnosisMetrics, type PeriodNumbers } from "@/lib/amazon-ads/policy-calc";
+import { campaignSeriesKeys, getSeriesPolicies } from "@/lib/amazon-ads/policy";
+import { termNorm } from "@/lib/amazon-ads/relevance-calc";
+import { unrelatedTerms } from "@/lib/amazon-ads/relevance";
 import { loadSeries } from "@/lib/amazon-ads/series";
 import { query, withActor } from "@/lib/db";
 import { todayJst } from "@/lib/format";
@@ -17,7 +19,7 @@ import { createTask, findOpenTask } from "@/lib/tasks";
 
 export const DIAGNOSIS_PROMPT: Prompt = {
   name: "ads_weekly_diagnosis",
-  version: 1,
+  version: 2,
   body: `あなたは、Amazon.co.jp でゲーミングPCを組み立てて売る小さな会社の、広告と商品ページの改善の補佐です。
 入力はシリーズ（親 ASIN）ごとの、直近4週（now）とその前の4週（prev）の数字です。
 - ctrPct：広告のクリック率（表示 → クリック）。悪ければ、検索結果で見えるメイン画像・タイトル・価格を疑う
@@ -25,6 +27,8 @@ export const DIAGNOSIS_PROMPT: Prompt = {
 - pageCvrPct：ページ全体の成約率（セッション → 注文の数）。広告以外も含めたページの力
 - organicSessions：セッションから広告のクリックを引いた目安（数え方がちがうもの同士なので目安）
 - tacosPct：広告費 ÷ 全体の売上
+- irrelevantCostPct（now だけ）：関係ないと仕分けた検索語句に使った広告費の割合。高ければ除外のキーワードを疑う
+- inBudgetPct（now だけ）：予算内で配信できた時間の割合。低ければ、予算が足りず1日の途中で止まっている（予算か入札を疑う）
 - targetTacosPct：代表が決めた TACoS の目標（なければ null）
 シリーズごとに「広告で直すこと（adFixes）」と「ページで直すこと（pageFixes）」を、それぞれ3つまで、短い日本語で書いてください。
 根拠の数字を入れてください。数字は入力にあるものだけを使い、自分で計算した数字・新しい数字は書かないでください。
@@ -91,6 +95,40 @@ export async function runDiagnosisIfDue(now: Date = new Date(), opts: { force?: 
       targetTacosPct: policies.get(key)?.tacosTargetPct ?? null,
     };
   });
+
+  // 関係ない語句に使った広告費の割合・予算内で配信できた時間の割合（直近28日。追加設計書 9章）
+  const [campSeries, unrelated, termCosts, usage] = await Promise.all([
+    campaignSeriesKeys(),
+    unrelatedTerms(),
+    query<{ campaign_id: string; search_term: string; cost: number }>(
+      `SELECT campaign_id, search_term, sum(cost)::bigint AS cost FROM core.ad_search_term_daily WHERE metric_date BETWEEN $1 AND $2 GROUP BY campaign_id, search_term`,
+      [addDays(end, -27), end],
+    ),
+    query<{ campaign_id: string; usage_pct: string }>(
+      `SELECT campaign_id, usage_pct FROM core.ad_budget_usage WHERE captured_at >= ($1::date - interval '9 hours') AND captured_at < ($2::date + interval '15 hours')`,
+      [addDays(end, -27), end],
+    ),
+  ]);
+  const termsBy = new Map<string, { cost: number; unrelated: boolean }[]>();
+  for (const t of termCosts) {
+    const key = campSeries.get(t.campaign_id);
+    if (!key) continue;
+    const list = termsBy.get(key) ?? [];
+    list.push({ cost: Number(t.cost), unrelated: unrelated.has(`${key}\u0000${termNorm(t.search_term)}`) });
+    termsBy.set(key, list);
+  }
+  const usageBy = new Map<string, number[]>();
+  for (const u of usage) {
+    const key = campSeries.get(u.campaign_id);
+    if (!key) continue;
+    const list = usageBy.get(key) ?? [];
+    list.push(Number(u.usage_pct));
+    usageBy.set(key, list);
+  }
+  for (const r of rows) {
+    r.now.irrelevantCostPct = irrelevantCostPct(termsBy.get(r.key) ?? []);
+    r.now.inBudgetPct = inBudgetPct(usageBy.get(r.key) ?? []);
+  }
 
   let fixes = new Map<string, { ad: string[]; page: string[] }>();
   let ai: "ok" | "skipped" | "failed" = "skipped";

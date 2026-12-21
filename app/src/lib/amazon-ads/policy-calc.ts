@@ -12,8 +12,10 @@ export const isRole = (v: unknown): v is SkuRole => typeof v === "string" && v i
 
 export type RatioSuggestion = { proposed: number; reason: string };
 
-export function suggestRatio(i: { tacosPct: number | null; targetPct: number | null; ratioPct: number; clicks: number; need: number }): RatioSuggestion | null {
+export function suggestRatio(i: { tacosPct: number | null; targetPct: number | null; ratioPct: number; clicks: number; need: number; sellable?: number | null }): RatioSuggestion | null {
   if (i.targetPct === null || i.tacosPct === null || i.clicks < i.need) return null;
+  // 上げる案は、売れる在庫（FBA の販売可能）があるシリーズだけ。在庫が分からない（取り込み前）ときは止めない（追加設計書 5章）
+  if (i.tacosPct < i.targetPct * RATIO.lowShare && i.ratioPct < RATIO.max && i.sellable === 0) return null;
   if (i.tacosPct < i.targetPct * RATIO.lowShare && i.ratioPct < RATIO.max) {
     const p = Math.min(RATIO.max, i.ratioPct + RATIO.step);
     return { proposed: p, reason: `直近30日の TACoS ${i.tacosPct}% は目標 ${i.targetPct}% より2割以上低いので、割合を ${i.ratioPct}% → ${p}% に上げる案です（目標の ACOS が上がり、入札を強めにできます）。` };
@@ -47,6 +49,10 @@ export type DiagnosisMetrics = {
   cost: number;
   clicks: number;
   sessions: number;
+  /** 関係ない（仕分けで unrelated）と分かった検索語句に使った広告費の割合（追加設計書 9章） */
+  irrelevantCostPct?: number | null;
+  /** 予算内で配信できた時間の割合（毎時に読んだ予算の使い具合が100%未満だった回の割合） */
+  inBudgetPct?: number | null;
 };
 const pct = (a: number, b: number, d = 2) => (b > 0 ? Math.round((a / b) * 100 * 10 ** d) / 10 ** d : null);
 
@@ -62,6 +68,17 @@ export function diagnosisMetrics(p: PeriodNumbers): DiagnosisMetrics {
     clicks: p.clicks,
     sessions: p.sessions,
   };
+}
+
+/** 関係ない語句の広告費の割合：検索語句ごとの広告費のうち、関係ないと仕分けた語句の分（％、小数1桁） */
+export function irrelevantCostPct(terms: { cost: number; unrelated: boolean }[]): number | null {
+  const all = terms.reduce((a, t) => a + t.cost, 0);
+  return pct(terms.filter((t) => t.unrelated).reduce((a, t) => a + t.cost, 0), all, 1);
+}
+
+/** 予算内で配信できた時間の割合：毎時に読んだ予算の使い具合のうち、100%未満だった回の割合（％、整数） */
+export function inBudgetPct(usagePcts: number[]): number | null {
+  return pct(usagePcts.filter((u) => u < 100).length, usagePcts.length, 0);
 }
 
 /** 週のはじめ（月曜。日本時間の日付） */

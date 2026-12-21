@@ -4,12 +4,12 @@ import { Suspense } from "react";
 import { Loading, Tag } from "@/components/ui";
 import { AD_PRODUCT_LABEL } from "@/lib/amazon-ads/calc";
 import { proposalChangeText } from "@/lib/amazon-ads/proposal-calc";
-import { getTargetRatioPct, listOpenProposals, listRecentDecisions, type ProposalRow } from "@/lib/amazon-ads/proposals";
+import { getTargetRatioPct, listManualNeeded, listOpenProposals, listRecentDecisions, type ProposalRow } from "@/lib/amazon-ads/proposals";
 import { listCampaigns, type CampaignRow } from "@/lib/amazon-ads/campaigns";
 import { CampaignEditor, ReadUsageButton } from "./campaigns";
 import { topSearchTerms } from "@/lib/amazon-ads/summary";
 import { seriesSummary, type SeriesView } from "@/lib/amazon-ads/series";
-import { getSeriesPolicies, listSkuRoles, partsViability, type SeriesPolicy, type SkuRoleRow } from "@/lib/amazon-ads/policy";
+import { getSeriesPolicies, listSkuRoles, partsViability, sellableBySeries, type SeriesPolicy, type SkuRoleRow } from "@/lib/amazon-ads/policy";
 import type { Viability } from "@/lib/amazon-ads/policy-calc";
 import { suggestRatio } from "@/lib/amazon-ads/policy-calc";
 import { requiredClicks } from "@/lib/amazon-ads/judge-calc";
@@ -70,8 +70,8 @@ async function Ads() {
     budgetCapStatus(),
   ]);
   const [pacing, campaigns, s30, s90] = await Promise.all([pacingView(), listCampaigns(), seriesSummary(30), seriesSummary(90)]);
-  const [policies, roles, diagnosis, sales, subcaps] = await Promise.all([getSeriesPolicies(), listSkuRoles(), latestDiagnosis(), listSales(), subcapStatus()]);
-  const componentTerms = await componentTermCandidates();
+  const [policies, roles, diagnosis, sales, subcaps, sellable] = await Promise.all([getSeriesPolicies(), listSkuRoles(), latestDiagnosis(), listSales(), subcapStatus(), sellableBySeries()]);
+  const [componentTerms, manualNeeded] = await Promise.all([componentTermCandidates(), listManualNeeded()]);
   const viab = roles.some((r) => r.kind === "parts") ? await partsViability(ratio) : new Map<number, Viability>();
   const saleResults = new Map(await Promise.all(sales.filter((x) => x.status === "ended").slice(0, 5).map(async (x) => [x.id, await saleResult(x)] as const)));
   const saleBudget = open.filter((p) => p.kind === "budget" && p.status === "proposed" && p.reason.startsWith("セール「"));
@@ -350,10 +350,11 @@ async function Ads() {
         )}
       </section>
 
-      <SeriesSection s30={s30} s90={s90} policies={policies} ratio={ratio} />
+      <SeriesSection s30={s30} s90={s90} policies={policies} ratio={ratio} sellable={sellable} />
       <SalesSection sales={sales} results={saleResults} campaigns={campaigns.filter((c) => c.adProduct === "sp" && c.state === "ENABLED").map((c) => ({ id: c.campaignId, name: c.name }))} />
       <DiagnosisSection d={diagnosis} />
       <RolesSection roles={roles} names={new Map(s90.rows.map((r) => [r.key, r.name]))} viab={viab} />
+      <ManualNeededSection rows={manualNeeded} />
       <ComponentTermsSection rows={componentTerms} />
 
       <section aria-labelledby="terms-h" className="flex flex-col gap-3">
@@ -589,7 +590,7 @@ function PacingSection({ v, capSet, nowHour }: { v: PacingView; capSet: boolean;
 }
 
 /** シリーズ（親 ASIN）ごとの広告費・全体の売上・TACoS（追加設計書 5章）。機種ではなくシリーズで良し悪しを見る */
-function SeriesSection({ s30, s90, policies, ratio }: { s30: SeriesView; s90: SeriesView; policies: Map<string, SeriesPolicy>; ratio: number }) {
+function SeriesSection({ s30, s90, policies, ratio, sellable }: { s30: SeriesView; s90: SeriesView; policies: Map<string, SeriesPolicy>; ratio: number; sellable: Map<string, number> }) {
   const tacos90 = new Map(s90.rows.map((r) => [r.key, r.tacosPct]));
   const r90 = new Map(s90.rows.map((r) => [r.key, r]));
   const yen = (n: number) => `${n.toLocaleString("ja-JP")}円`;
@@ -645,10 +646,11 @@ function SeriesSection({ s30, s90, policies, ratio }: { s30: SeriesView; s90: Se
                       const cur = pol?.ratioPct ?? ratio;
                       const n90 = r90.get(r.key);
                       const need = requiredClicks({ clicks: n90?.clicks ?? 0, orders: n90?.adOrders ?? 0 }, null).n;
-                      const sug = suggestRatio({ tacosPct: r.tacosPct, targetPct: pol?.tacosTargetPct ?? null, ratioPct: cur, clicks: r.clicks, need });
+                      const sug = suggestRatio({ tacosPct: r.tacosPct, targetPct: pol?.tacosTargetPct ?? null, ratioPct: cur, clicks: r.clicks, need, sellable: sellable.get(r.key) ?? null });
                       return (
                         <div className="flex flex-col gap-1">
                           {sug && <p className="text-xs leading-5 text-[#1a44b8]">{sug.reason}</p>}
+                          {sellable.get(r.key) === 0 && <p className="text-xs text-stone-600">売れる在庫がないので、割合を上げる案は出しません。</p>}
                           {!pol?.tacosTargetPct && <p className="text-xs text-stone-600">TACoS の目標を決めると、割合の案が出ます（いまの割合 {cur}%）。</p>}
                           <SeriesPolicyForm seriesKey={r.key} tacos={pol?.tacosTargetPct ?? null} ratio={pol?.ratioPct ?? null} auto={pol?.autoSharePct ?? null} suggested={sug?.proposed ?? null} />
                         </div>
@@ -687,6 +689,8 @@ function DiagnosisSection({ d }: { d: { week: string; rows: DiagnosisRow[] } | n
                 クリック率 {p(r.metrics.prev.ctrPct)} → {p(r.metrics.now.ctrPct)}　広告の成約率 {p(r.metrics.prev.adCvrPct)} → {p(r.metrics.now.adCvrPct)}　ページ全体の成約率{" "}
                 {p(r.metrics.prev.pageCvrPct)} → {p(r.metrics.now.pageCvrPct)}　広告を除いた流入（目安） {n(r.metrics.prev.organicSessions)} → {n(r.metrics.now.organicSessions)}　TACoS{" "}
                 {p(r.metrics.prev.tacosPct)} → {p(r.metrics.now.tacosPct)}
+                {r.metrics.now.irrelevantCostPct != null && <>　関係ない語句の広告費 {p(r.metrics.now.irrelevantCostPct)}</>}
+                {r.metrics.now.inBudgetPct != null && <>　予算内で配信できた時間 {p(r.metrics.now.inBudgetPct)}</>}
                 {r.metrics.targetTacosPct !== null && `（目標 ${r.metrics.targetTacosPct}%）`}
               </p>
               {(r.adFixes.length > 0 || r.pageFixes.length > 0) && (
@@ -750,6 +754,34 @@ function RolesSection({ roles, names, viab }: { roles: SkuRoleRow[]; names: Map<
           </tbody>
         </table>
       </div>
+    </section>
+  );
+}
+
+/** 「マニュアルを作る」案（追加設計書 8章）。新しい広告の下書きへつなぐだけで、作るのは承認してから */
+function ManualNeededSection({ rows }: { rows: { seriesKey: string; name: string; listingIds: number[]; terms: { term: string; bid: number | null }[] }[] }) {
+  const list = rows.filter((r) => r.listingIds.length > 0 && r.terms.length > 0);
+  if (list.length === 0) return null;
+  return (
+    <section aria-labelledby="manual-needed-h" className="flex flex-col gap-3">
+      <h2 id="manual-needed-h" className="text-lg font-bold">マニュアルを作る案</h2>
+      <p className="text-sm leading-6 text-stone-700">
+        オートの広告で売れた語句を昇格させたいのに、同じシリーズのマニュアルの広告がありません。「下書きを作る」で、出品とキーワード（完全一致・入札の案）を入れた新しい広告の画面を開きます。保存して承認するまで、Amazon には何も作りません。
+      </p>
+      <ul className="flex flex-col gap-2">
+        {list.map((r) => {
+          const qs = new URLSearchParams();
+          for (const id of r.listingIds.slice(0, 50)) qs.append("listing", String(id));
+          qs.set("kw", r.terms.map((t) => [t.term.replaceAll(",", " "), "完全一致", t.bid ?? ""].filter((x) => x !== "").join(", ")).join("\n"));
+          return (
+            <li key={r.seriesKey} className="flex flex-wrap items-center gap-3 rounded-lg border border-stone-300 bg-white px-4 py-3 text-sm">
+              <span className="font-medium">{r.name}</span>
+              <span className="text-stone-700">昇格させたい語句 {r.terms.length}件（{r.terms.slice(0, 3).map((t) => t.term).join("、")}{r.terms.length > 3 ? " など" : ""}）</span>
+              <Link href={`/ads/new?${qs.toString()}`} className="ml-auto font-medium text-[#1a44b8] underline">下書きを作る</Link>
+            </li>
+          );
+        })}
+      </ul>
     </section>
   );
 }
