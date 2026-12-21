@@ -54,3 +54,14 @@ describe("週1回の診断", () => {
     expect(v.dropped).toBe(2);
   });
 });
+
+import { viability } from "@/lib/amazon-ads/policy-calc";
+describe("小物：広告が成り立つか（追加設計書 14章）", () => {
+  it("1個の粗利 × 成約率 × 割合 が1クリックの上限。2円に届かなければ成り立たず、何個のセットなら成り立つかを出す", () => {
+    expect(viability(100, 0.1, 80)).toEqual({ unitGross: 100, cvrPct: 10, breakevenCpc: 10, cap: 8, viable: true, setSize: null, provisional: false });
+    expect(viability(20, 0.1, 80)).toMatchObject({ breakevenCpc: 2, cap: 1, viable: false, setSize: 2 }); // 2個で 40×0.1×0.8 = 3.2 → 3円
+    expect(viability(3, 0.05, 80)).toMatchObject({ viable: false, setSize: null }); // 10個でも 1.2円
+    expect(viability(0, 0.1, 80)).toBeNull();
+    expect(viability(100, 0, 80)).toBeNull();
+  });
+});

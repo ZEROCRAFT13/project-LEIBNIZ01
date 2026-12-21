@@ -143,6 +143,13 @@ describe("新しい広告の作成", () => {
     expect(d.extraGroups).toHaveLength(1);
   });
 
+  it("PC と小物（部品の出品）は1つの広告に混ぜられない（追加設計書 14章）", async () => {
+    const parts = (await query<{ id: number }>(`SELECT l.id::int AS id FROM core.amazon_listings l JOIN core.skus k ON k.id = l.sku_id WHERE k.kind = 'parts' AND l.active ORDER BY l.id LIMIT 1`))[0];
+    if (!parts) return; // 種データに小物の出品がなければ確かめない
+    const r = await saveSpDrafts(owner, [{ targeting: "auto", name: "テスト 混ぜる", listingId: listing, listingIds: [listing, parts.id], dailyBudget: 1000, defaultBid: 30, keywords: [] }]);
+    expect(r).toMatchObject({ ok: false, message: expect.stringContaining("混ぜられません") });
+  });
+
   it("下書きは破棄できる。破棄・作成したものは書き換えられない", async () => {
     const d = (await saveDraft(owner, { targeting: "auto", name: "テスト 破棄", listingId: listing, dailyBudget: 500, defaultBid: 30, keywords: [] })) as { id: number };
     expect(await discardDraft(owner, d.id)).toMatchObject({ ok: true });
