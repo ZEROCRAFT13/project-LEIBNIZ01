@@ -1,6 +1,6 @@
 // 見込み原価と売価の計算（DB なし。数字はすべて作ったダミー。期待値は手で計算したもの）
 import { describe, expect, it } from "vitest";
-import { childCost, costFactor, evalPrice, invertIssues, parseSettingsInput, priceIssues, roundPrice, suggestPrice, type PricingSettings } from "./pricing-calc";
+import { childCost, costFactor, evalPrice, invertIssues, marginOptions, parseSettingsInput, priceIssues, roundPrice, suggestPrice, type PricingSettings } from "./pricing-calc";
 
 const st: PricingSettings = {
   taxMode: "ex",
@@ -103,5 +103,19 @@ describe("設定の入力", () => {
     expect(parseSettingsInput({ ...ok, costLines: [{ name: "送料", type: "fixed", value: 12.5 }] })).toMatchObject({ ok: false, message: expect.stringContaining("整数") });
     expect(parseSettingsInput({ ...ok, costLines: [{ name: "", type: "fixed", value: 100 }] })).toMatchObject({ ok: false });
     expect(parseSettingsInput(null)).toMatchObject({ ok: false });
+  });
+});
+
+describe("利益率ごとの売価（5%刻み）", () => {
+  it("5〜30% の売価と利益。売価は端数ルールで切り上げるので、利益率は選んだ率以上", () => {
+    const opts = marginOptions(st, 120000);
+    expect(opts.map((o) => o.pct)).toEqual([5, 10, 15, 20, 25, 30]);
+    for (const o of opts) {
+      expect(o.price).toBe(suggestPrice(st, 120000, o.pct));
+      const ev = evalPrice(st, 120000, o.price!);
+      expect(o.profit).toBe(ev.profit);
+      expect(ev.margin! * 100).toBeGreaterThanOrEqual(o.pct - 1e-9);
+    }
+    expect(opts[0].price!).toBeLessThan(opts[5].price!);
   });
 });

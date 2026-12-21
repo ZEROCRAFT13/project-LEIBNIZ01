@@ -14,7 +14,7 @@ export const metadata: Metadata = { title: "商品画像 | 出品台帳" };
 
 export default function SeriesImagesPage({ params }: PageProps<"/listing/series/[id]/images">) {
   return (
-    <main className="flex w-full max-w-7xl flex-1 flex-col gap-5 px-4 py-7 sm:px-8">
+    <main className="flex w-full max-w-[1900px] flex-1 flex-col gap-5 px-4 py-7 sm:px-8">
       <Suspense fallback={<Loading />}>
         <Images params={params} />
       </Suspense>

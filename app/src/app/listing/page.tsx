@@ -14,7 +14,7 @@ export const metadata: Metadata = { title: "出品台帳" };
 
 export default function ListingPage() {
   return (
-    <main className="flex w-full max-w-6xl flex-1 flex-col gap-5 px-4 py-7 sm:px-8">
+    <main className="flex w-full max-w-[1900px] flex-1 flex-col gap-5 px-4 py-7 sm:px-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold">出品台帳</h1>
         <span className="flex gap-4">

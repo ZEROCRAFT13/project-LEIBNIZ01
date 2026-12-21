@@ -6,13 +6,14 @@ import { Card, Loading, Tag } from "@/components/ui";
 import { requireManager } from "@/lib/auth/session";
 import { getSeriesDetail } from "@/lib/listing/ledger";
 import { getSeriesPricing } from "@/lib/listing/pricing";
+import { MarginAllMenu, MarginMenu } from "../../margin-menu";
 import { AckButton, FillSuggestedButton, PriceCell } from "../../price-forms";
 
 export const metadata: Metadata = { title: "シリーズ | 出品台帳" };
 
 export default function SeriesPage({ params }: PageProps<"/listing/series/[id]">) {
   return (
-    <main className="flex w-full max-w-7xl flex-1 flex-col gap-5 px-4 py-7 sm:px-8">
+    <main className="flex w-full max-w-[1900px] flex-1 flex-col gap-5 px-4 py-7 sm:px-8">
       <Link href="/listing" className="text-sm text-blue-800 hover:underline">
         ← 出品台帳
       </Link>
@@ -37,6 +38,13 @@ async function Series({ params }: { params: PageProps<"/listing/series/[id]">["p
   const warns = enabled.filter((c) => c.issues.some((i) => i.level === "warn")).length;
   const fillable = enabled.filter((c) => c.price === null && c.suggested !== null && !c.excluded).length;
   const st = pricing.settings;
+  // まとめて変えるときの、利益率ごとの売価の幅（出品する・組み合わせ不可でない・単価がそろっている構成）
+  const ranges = (enabled[0]?.options ?? kids[0]?.options ?? []).map((o) => {
+    const ps = enabled.filter((c) => !c.excluded).map((c) => c.options.find((x) => x.pct === o.pct)?.price ?? null).filter((p): p is number => p !== null);
+    return { pct: o.pct, lo: ps.length ? Math.min(...ps) : null, hi: ps.length ? Math.max(...ps) : null, count: ps.length };
+  });
+  // 右端に止める列（原価・売価・利益・状態）。部品の列だけ横に流す（前の出品台帳と同じ）。狭い画面では止めない
+  const stk = "xl:sticky bg-white";
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -90,7 +98,7 @@ async function Series({ params }: { params: PageProps<"/listing/series/[id]">["p
           <p className="max-w-3xl leading-6 text-stone-700">
             見込み原価は、出品用の部品の見込みの仕入単価 × 数（固定の部品・ルールの加算を含む）。利益・利益率は
             <Link href="/listing/settings" className="text-blue-800 hover:underline">売価の設定</Link>
-            （販売手数料 {st.feeRate}%・目標 {st.targetMargin}%・下限 {st.minMargin}%）で計算します。売価は税込の円で、Enter か欄を離れると保存します。
+            （販売手数料 {st.feeRate}%・目標 {st.targetMargin}%・下限 {st.minMargin}%）で計算します。売価は税込の円で、Enter か欄を離れると保存します。「利益・利益率」を押すと、利益率（5〜30%）を選んで売価を入れられます（見出しのボタンでまとめて。元に戻せます）。
           </p>
           <FillSuggestedButton seriesId={s.id} count={fillable} />
         </div>
@@ -104,10 +112,12 @@ async function Series({ params }: { params: PageProps<"/listing/series/[id]">["p
                     {a.name}
                   </th>
                 ))}
-                <th className="py-2 pr-3 text-right font-medium">見込み原価</th>
-                <th className="py-2 pr-3 text-right font-medium">売価（税込）</th>
-                <th className="py-2 pr-3 text-right font-medium">利益・利益率</th>
-                <th className="py-2 pr-5 font-medium">状態</th>
+                <th className={`${stk} z-10 w-28 min-w-28 py-2 pr-3 text-right font-medium xl:right-[29rem] xl:shadow-[-10px_0_8px_-8px_rgba(0,0,0,0.16)]`}>見込み原価</th>
+                <th className={`${stk} z-10 w-40 min-w-40 py-2 pr-3 text-right font-medium xl:right-[19rem]`}>売価（税込）</th>
+                <th className={`${stk} z-10 w-36 min-w-36 py-2 pr-3 text-right font-medium xl:right-40`}>
+                  <MarginAllMenu seriesId={s.id} targetPct={st.targetMargin} ranges={ranges} />
+                </th>
+                <th className={`${stk} z-10 w-40 min-w-40 py-2 pr-5 font-medium xl:right-0`}>状態</th>
               </tr>
             </thead>
             <tbody>
@@ -125,7 +135,7 @@ async function Series({ params }: { params: PageProps<"/listing/series/[id]">["p
                       </td>
                     );
                   })}
-                  <td className="whitespace-nowrap py-2 pr-3 text-right font-mono text-xs">
+                  <td className={`${stk} whitespace-nowrap py-2 pr-3 text-right font-mono text-xs xl:right-[29rem] xl:shadow-[-10px_0_8px_-8px_rgba(0,0,0,0.16)]`}>
                     <details>
                       <summary className="cursor-pointer list-none">{yen(c.base)}</summary>
                       <div className="mt-1 flex flex-col items-end gap-0.5 text-[11px] text-stone-600">
@@ -140,13 +150,20 @@ async function Series({ params }: { params: PageProps<"/listing/series/[id]">["p
                       </div>
                     </details>
                   </td>
-                  <td className="py-2 pr-3">{c.enabled ? <PriceCell childId={c.id} price={c.price} suggested={c.suggested} /> : <span className="block text-right font-mono text-xs">{yen(c.price)}</span>}</td>
-                  <td className={`whitespace-nowrap py-2 pr-3 text-right font-mono text-xs ${c.ev.profit !== null && c.ev.profit < 0 ? "text-[#8a1c12]" : ""}`}>
-                    {c.ev.profit === null ? "—" : yen(c.ev.profit)}
-                    {c.ev.margin !== null && <span className="block text-stone-500">{(c.ev.margin * 100).toFixed(1)}%</span>}
-                    {c.suggested !== null && c.suggested !== c.price && <span className="block text-stone-400">提案 {yen(c.suggested)}</span>}
+                  <td className={`${stk} py-2 pr-3 xl:right-[19rem]`}>{c.enabled ? <PriceCell childId={c.id} price={c.price} suggested={c.suggested} /> : <span className="block text-right font-mono text-xs">{yen(c.price)}</span>}</td>
+                  <td className={`${stk} whitespace-nowrap py-2 pr-3 xl:right-40`}>
+                    <MarginMenu
+                      seriesId={s.id}
+                      childId={c.id}
+                      price={c.price}
+                      profit={c.ev.profit}
+                      margin={c.ev.margin}
+                      targetPct={st.targetMargin}
+                      options={c.options}
+                      disabled={!c.enabled || c.excluded}
+                    />
                   </td>
-                  <td className="py-2 pr-5 text-xs">
+                  <td className={`${stk} py-2 pr-5 text-xs xl:right-0`}>
                     <span className="flex flex-wrap gap-1">
                       {c.live && <Tag tone="green">登録済み</Tag>}
                       {!c.enabled && <Tag>出品しない</Tag>}

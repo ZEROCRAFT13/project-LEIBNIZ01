@@ -11,7 +11,7 @@ export const metadata: Metadata = { title: "タイトル・SKU・説明文 | 出
 
 export default function TextsPage({ params }: PageProps<"/listing/series/[id]/texts">) {
   return (
-    <main className="flex w-full max-w-6xl flex-1 flex-col gap-5 px-4 py-7 sm:px-8">
+    <main className="flex w-full max-w-[1900px] flex-1 flex-col gap-5 px-4 py-7 sm:px-8">
       <Suspense fallback={<Loading />}>
         <Texts params={params} />
       </Suspense>

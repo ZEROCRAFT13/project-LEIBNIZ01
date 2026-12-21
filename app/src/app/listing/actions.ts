@@ -5,7 +5,7 @@ import { requireManager } from "@/lib/auth/session";
 import { importLedger } from "@/lib/listing/ledger-import";
 import { applyLedgerSkus } from "@/lib/listing/ledger-skus";
 import { setListingPartModels } from "@/lib/listing/part-models";
-import { ackChildPrice, fillSuggestedPrices, savePricingSettings, setChildPrice, setPartEstCost } from "@/lib/listing/pricing";
+import { ackChildPrice, fillSuggestedPrices, savePricingSettings, setChildPrice, setPartEstCost, restorePrices, setPricesByMargin } from "@/lib/listing/pricing";
 import { parseSettingsInput } from "@/lib/listing/pricing-calc";
 import { alignSkus, saveSeriesTemplates, setChildFeat } from "@/lib/listing/texts";
 import { saveListingFile } from "@/lib/listing/files";
@@ -311,6 +311,25 @@ export async function undoExportAction(_prev: SimpleState, formData: FormData): 
   const id = idOf(formData.get("exportId"));
   if (!id) return { ok: false, message: "指定が正しくありません。" };
   const r = await undoExport(viewer.user.id, id);
+  if (r.ok) refresh();
+  return r;
+}
+
+/** 利益率を選んで売価をまとめて入れ直す（childIds が空ならシリーズの出品する構成すべて） */
+export async function marginPricesAction(seriesId: number, pct: number, childIds: number[] | null): Promise<SimpleState & { before?: { id: number; price: number | null }[] }> {
+  const viewer = await requireManager("/listing");
+  if (!Number.isSafeInteger(seriesId) || seriesId <= 0) return { ok: false, message: "シリーズの指定が正しくありません。" };
+  const ids = childIds === null ? null : childIds.filter((n) => Number.isSafeInteger(n) && n > 0).slice(0, 500);
+  const r = await setPricesByMargin(viewer.user.id, seriesId, pct, ids);
+  if (r.ok) refresh();
+  return r;
+}
+
+/** まとめて変えた売価を元に戻す */
+export async function restorePricesAction(seriesId: number, before: unknown): Promise<SimpleState> {
+  const viewer = await requireManager("/listing");
+  if (!Number.isSafeInteger(seriesId) || seriesId <= 0) return { ok: false, message: "シリーズの指定が正しくありません。" };
+  const r = await restorePrices(viewer.user.id, seriesId, before);
   if (r.ok) refresh();
   return r;
 }

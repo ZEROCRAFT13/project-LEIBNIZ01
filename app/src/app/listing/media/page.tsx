@@ -12,7 +12,7 @@ export const metadata: Metadata = { title: "素材と共通の文言 | 出品台
 
 export default function MediaPage() {
   return (
-    <main className="flex w-full max-w-6xl flex-1 flex-col gap-5 px-4 py-7 sm:px-8">
+    <main className="flex w-full max-w-[1900px] flex-1 flex-col gap-5 px-4 py-7 sm:px-8">
       <Link href="/listing" className="text-sm text-blue-800 hover:underline">
         ← 出品台帳
       </Link>
