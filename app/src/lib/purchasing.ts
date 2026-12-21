@@ -1,6 +1,6 @@
 import "server-only";
 import { DatabaseError, type PoolClient } from "pg";
-import { normalizeCode } from "@/lib/codes";
+import { isGtinLike, normalizeCode } from "@/lib/codes";
 import { query, withActor } from "@/lib/db";
 import { todayJst } from "@/lib/format";
 import { issueReceivedIfInternal } from "@/lib/internal-parts";
@@ -244,7 +244,7 @@ export async function getPurchase(id: number): Promise<PurchaseView | null> {
 // 入荷
 // ---------------------------------------------------------------------
 
-export type ReceiveResult = { ok: true; message: string } | { ok: false; message: string };
+export type ReceiveResult = { ok: true; message: string } | { ok: false; message: string; digitsHint?: boolean };
 
 type LineForReceive = {
   id: number;
@@ -294,6 +294,8 @@ export async function receiveSerial(
   lineId: number,
   rawSerial: string,
   rawBox: string,
+  /** 数字だけのシリアル（JAN の形でも、シリアルとして入荷する） */
+  digitsOnly = false,
 ): Promise<ReceiveResult> {
   const line = await lineForReceive(lineId);
   if (!line || line.partModelId === null) return { ok: false, message: "この明細には入荷できません。" };
@@ -304,6 +306,28 @@ export async function receiveSerial(
   if (serial.length > 60) return { ok: false, message: "読み取った文字が長すぎます。別のバーコードを読んでいませんか。" };
   if (line.janCode && serial === line.janCode) {
     return { ok: false, message: "それは商品のJANコードです。箱の「S/N」「Serial」と書かれたバーコードを読んでください。" };
+  }
+  // JAN の形（数字だけ・チェックデジットが合う）なら、シリアルではなく商品のバーコードを読んだとみる
+  if (!digitsOnly && isGtinLike(serial)) {
+    const [other] = await query<{ id: number; name: string }>(`SELECT id::int AS id, name FROM core.part_models WHERE jan_code = $1`, [serial]);
+    if (other && other.id !== line.partModelId) {
+      return { ok: false, message: `それは「${other.name}」の JAN コードです。ちがう部品の箱を読んでいないか、明細をまちがえていないか確かめてください。` };
+    }
+    if (!line.janCode) {
+      // この部品の JAN として覚える（次からは、読んでもすぐ分かる）
+      await withActor({ kind: "user", userId: actorId }, (c) =>
+        c.query(`UPDATE core.part_models SET jan_code = $2 WHERE id = $1 AND jan_code IS NULL`, [line.partModelId, serial]),
+      );
+      return {
+        ok: false,
+        message: "それは商品の JAN コードです（この部品の JAN として覚えました）。箱の「S/N」「Serial」と書かれたバーコードを読んでください。",
+      };
+    }
+    return {
+      ok: false,
+      digitsHint: true,
+      message: "JAN コードの形をしています。箱の「S/N」「Serial」と書かれたバーコードを読んでください。数字だけのシリアルなら「数字だけのシリアル」に印を付けて読み直してください。",
+    };
   }
   const box = boxFor(line, rawBox);
   if (!box.ok) return box;
