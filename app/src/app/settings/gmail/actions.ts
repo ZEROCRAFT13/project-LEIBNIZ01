@@ -2,6 +2,8 @@
 
 import { refresh } from "next/cache";
 import { enqueueReadOrderMail } from "@/lib/ai/gateway";
+import { runClaudeFallbacks } from "@/lib/ai/fallback";
+import { runPurchaseAutomation } from "@/lib/purchase-auto";
 import { requirePurchaser } from "@/lib/auth/session";
 import { gmailConfigFromEnv } from "@/lib/gmail/client";
 import { disconnectGmail } from "@/lib/gmail/connection";
@@ -16,14 +18,18 @@ export async function readGmailNowAction(_prev: GmailState, formData: FormData):
   const viewer = await requirePurchaser("/settings/gmail");
   const config = gmailConfigFromEnv();
   if (!config) return { ok: false, message: "この環境には Gmail の鍵がありません。", at: Date.now() };
-  const days = formData.get("days") === "14" ? 14 : 3;
+  const d = formData.get("days");
+  const days = d === "60" ? 60 : d === "14" ? 14 : 3;
   const r = await importPurchaseMails(config, { kind: "user", userId: viewer.user.id }, "manual", days);
   if (!r.ok) return { ok: false, message: `読めませんでした：${r.error}`, at: Date.now() };
+  // 読めた注文はすぐ自動で仕入れにする（事務所の AI で読めなかったものは Claude に回す）
+  await runClaudeFallbacks();
+  const auto = await runPurchaseAutomation();
   refresh();
   const s = r.summary;
   return {
     ok: true,
-    message: `最近${days}日のメール ${s.listed}通のうち、新しく ${s.read}通を読みました：下書き ${s.drafts}件、発送・配達の知らせ ${s.shipping}件、もうある ${s.duplicate}件、注文のメールではない ${s.notOrder}件${s.errors ? `、読めなかった ${s.errors}件` : ""}。`,
+    message: `最近${days}日のメール ${s.listed}通のうち、新しく ${s.read}通を読みました：下書き ${s.drafts}件、発送・配達の知らせ ${s.shipping}件、もうある ${s.duplicate}件、注文のメールではない ${s.notOrder}件${s.errors ? `、AI が読む・読めなかった ${s.errors}件` : ""}。自動で仕入れにした ${auto.confirmed}件・経費に回した ${auto.expense}件。${s.remaining ? `まだ ${s.remaining}通あります。もう一度押すと続きを読みます。` : ""}`,
     at: Date.now(),
   };
 }

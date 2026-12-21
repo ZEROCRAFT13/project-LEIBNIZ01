@@ -45,11 +45,13 @@ async function Drafts() {
                   href={`/purchases/drafts/${d.id}`}
                   className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-3 hover:bg-blue-50"
                 >
-                  <span className="text-sm text-stone-700">{d.orderedOn ? ymd(d.orderedOn) : "日付不明"}</span>
+                  <span className="text-sm text-stone-700">注文日 {d.orderedOn ? ymd(d.orderedOn) : "不明"}</span>
                   <span className="font-medium">{d.supplier ?? "仕入先不明"}</span>
-                  <span className="font-mono text-sm text-stone-600">{d.orderNo ?? "—"}</span>
-                  <span className="font-mono">{d.total !== null ? yen(d.total) : "—"}</span>
-                  <span className="text-xs text-stone-500">{d.lineCount}行・{ymdHm(d.createdAt)}</span>
+                  <span className="font-mono text-sm text-stone-600">注文番号 {d.orderNo ?? "—"}</span>
+                  <span className="font-mono">{d.total !== null ? yen(d.total) : "合計不明"}</span>
+                  <span className="text-xs text-stone-500">
+                    明細 {d.lineCount}行・メールを読んだ日時 {ymdHm(d.createdAt)}
+                  </span>
                   {d.issues.length > 0 && <Tag tone="amber">気になる点 {d.issues.length}</Tag>}
                 </Link>
               </li>

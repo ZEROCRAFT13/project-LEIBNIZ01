@@ -179,7 +179,7 @@ const readDocument: JobKind = {
 
 export const READ_ORDER_MAIL_PROMPT: Prompt = {
   name: "read_order_mail",
-  version: 3,
+  version: 4,
   body: [
     "あなたはパソコン部品を仕入れる会社の係です。ショップから届いたメールを読み、書いてある値を JSON だけで返してください。",
     "mail_type：注文を受け付けた・確定したメールなら order、発送・出荷のお知らせなら shipping、配達済み・お届け済みのお知らせなら delivered、そのほか（広告など）は other",
@@ -191,6 +191,7 @@ export const READ_ORDER_MAIL_PROMPT: Prompt = {
     "lines：注文の明細。商品ごとに description（商品名・型番）、qty（数量）、unit_price（税込の単価。なければ null）、line_total（税込の金額）、kind（商品は item、送料・手数料は fee）",
     "lines の商品ごとに、is_pc_part（パソコンの部品なら true。CPU・グラボ・マザーボード・メモリ・SSD・電源・CPUクーラー・ケース・ケースファン・OS。工具・梱包材・ケーブル・消耗品・送料などは false）、category（cpu・gpu・motherboard・memory・ssd・psu・cooler・case・fan・os・other のどれか）、maker（メーカー名。分からなければ null）、model_no（商品名に書いてある型番をそのまま。なければ null）も入れてください",
     "shop_name：メールを送ってきたショップの名前（メールに書いてあるとおり）。分からなければ null",
+    "1通のメールに注文が2つ以上あるとき（注文番号が2つ以上）：1つ目の注文を order_no・ordered_on・payment・total・tax・lines に、2つ目からを other_orders に同じ形で入れてください。1つだけなら other_orders は空にしてください",
     "shipments：発送のお知らせの荷物。荷物ごとに order_no（その荷物の注文番号）、carrier（yamato＝ヤマト運輸、sagawa＝佐川急便、japanpost＝日本郵便、seino＝西濃運輸、amazon＝Amazon の配送、other＝そのほか）、tracking_no（追跡番号・伝票番号・送り状番号）",
     "金額と番号は書いてあるとおりに読み、自分で計算したり作ったりしないでください。書いていない値は推測で埋めず null にしてください。",
     "お届け先・ご注文者の名前・住所・電話番号・メールアドレスは、どの項目にも入れないでください。",
@@ -284,6 +285,10 @@ const readOrderMail: JobKind = {
       return { mailType: reading.mailType, events: reading.events.length, dropped: reading.dropped };
     }
     if (reading.mailType !== "order") return null; // ここには来ない（型を絞るため）
+    // 1通に注文が2つ以上なら注文ごとに下書きを作る（2つ目からは「#2」…を付ける）
+    for (const [i, extra] of reading.orders.slice(1).entries()) {
+      await insertDraft(c, null, extra, "email", `gmail:${row.message_id}#${i + 2}`);
+    }
     const d = await insertDraft(c, null, reading.order, "email", `gmail:${row.message_id}`);
     if (!d.ok) {
       await c.query(`UPDATE core.gmail_messages SET result = 'duplicate', ai_read_at = now(), detail = $2 WHERE id = $1`, [
@@ -302,6 +307,7 @@ const readOrderMail: JobKind = {
       mailType: "order",
       draftId: d.id,
       lines: reading.order.lines.length,
+      ...(reading.orders.length > 1 ? { orders: reading.orders.length } : {}),
       dropped: reading.dropped,
       issues: reading.order.issues.filter((i) => i !== AI_DRAFT_NOTE).length,
     };

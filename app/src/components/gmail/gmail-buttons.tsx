@@ -12,13 +12,13 @@ function Message({ state }: { state: GmailState }) {
   );
 }
 
-/** 今すぐ読む（最近3日・14日） */
+/** 今すぐ読む（最近3日・14日・60日） */
 export function ReadGmailButtons() {
   const [state, action, pending] = useActionState<GmailState, FormData>(readGmailNowAction, null);
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap gap-2">
-        {(["3", "14"] as const).map((d) => (
+        {(["3", "14", "60"] as const).map((d) => (
           <form key={d} action={action}>
             <input type="hidden" name="days" value={d} />
             <button type="submit" disabled={pending} className="h-11 rounded-md border border-blue-800 px-4 font-bold text-blue-800 disabled:opacity-60">

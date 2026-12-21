@@ -15,7 +15,7 @@ export type DraftLine = ParsedLine & { itemKey: string };
 export type DraftResult =
   /** ids：作った下書き（1通に注文が2つ以上あれば2つ以上。id は最初のもの） */
   | { ok: true; id: number; ids: number[] }
-  | { ok: false; message: string; existingDraftId?: number; existingPurchaseId?: number };
+  | { ok: false; message: string; existingDraftId?: number; existingPurchaseId?: number; needsAi?: string };
 
 /** 注文確認メールの本文から下書きを作る（貼り付け、または Gmail から自動で） */
 export async function createDraftFromMail(
@@ -38,6 +38,11 @@ export async function createDraftFromMail(
       ok: false,
       message: `対応しているショップの注文確認メールではないようです（今の対応：${SUPPORTED_SHOPS.join("・")}）。`,
     };
+  }
+  // Gmail から読んだメールで、明細か合計が読めない注文があれば、決まった形では読まずに AI に読ませる
+  //（ショップがメールの形を変えたとき。中途半端な下書きを作らない）
+  if (source.kind === "email" && orders.some((o) => o.lines.length === 0 || o.total === null)) {
+    return { ok: false, message: "決まった形では明細か合計が読めない", needsAi: orders[0].parser };
   }
   // 1通に注文が2つ以上あれば注文ごとに下書きを作る。もうある注文は飛ばす
   const ids: number[] = [];
@@ -88,9 +93,18 @@ export async function insertDraft(
   sourceKind: "paste" | "email",
   sourceRef: string | null,
 ): Promise<{ ok: true; id: number } | Extract<DraftResult, { ok: false }>> {
-  const supplier = (await c.query<{ id: number }>(`SELECT id FROM core.suppliers WHERE name = $1`, [parsed.supplierName])).rows[0];
+  // 仕入先がなければ自動で登録する（自動で作った印を付ける）
+  let supplier = (await c.query<{ id: number }>(`SELECT id FROM core.suppliers WHERE name = $1`, [parsed.supplierName])).rows[0];
+  if (!supplier && parsed.supplierName.trim()) {
+    supplier = (
+      await c.query<{ id: number }>(
+        `INSERT INTO core.suppliers (name, kind, auto_created, notes) VALUES ($1, 'shop', true, '注文のメールから自動で登録')
+         ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name RETURNING id`,
+        [parsed.supplierName.trim().slice(0, 100)],
+      )
+    ).rows[0];
+  }
   const issues = [...parsed.issues];
-  if (!supplier) issues.push(`仕入先「${parsed.supplierName}」が登録されていません（自動で確定するときに作ります）。`);
 
   if (supplier && parsed.orderNo) {
     const dup = (
@@ -156,7 +170,7 @@ export type DraftRow = {
 
 export async function listOpenDrafts(): Promise<DraftRow[]> {
   return query<DraftRow>(
-    `SELECT d.id, d.parser, s.name AS supplier, d.supplier_order_no AS "orderNo", d.ordered_on AS "orderedOn",
+    `SELECT d.id, d.parser, coalesce(s.name, d.supplier_name) AS supplier, d.supplier_order_no AS "orderNo", d.ordered_on AS "orderedOn",
             d.total_amount AS total, d.issues, jsonb_array_length(d.lines) AS "lineCount", d.created_at AS "createdAt"
        FROM core.purchase_drafts d LEFT JOIN core.suppliers s ON s.id = d.supplier_id
       WHERE d.status = 'open'
