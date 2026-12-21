@@ -64,3 +64,24 @@ export function fallbackOrderNo(sourceRef: string | null, day: string): string {
   const h = createHash("sha256").update(sourceRef ?? day).digest("hex").slice(0, 6).toUpperCase();
   return `MAIL-${day.replace(/-/g, "")}-${h}`;
 }
+
+/** 商品名から部品の種類の見当を付ける（下書きの画面で「新しい部品として登録」の初めの種類にする。人が直せる） */
+export function guessCategory(description: string): PartCat | null {
+  const t = description.normalize("NFKC");
+  const rules: [PartCat, RegExp][] = [
+    ["gpu", /(RTX|GTX|GeForce|Radeon|\bRX ?\d{4}|Arc A\d|グラボ|グラフィック)/i],
+    ["cpu", /(Ryzen|Core ?(i\d|Ultra)|Celeron|Pentium|Athlon|\bCPU\b(?!.?クーラー))/i],
+    ["memory", /(DDR[45]|PC[45]-\d|メモリ)/i],
+    ["ssd", /(SSD|NVMe|M\.2 ?2280|\bGen ?[345]\b.*(TB|GB))/i],
+    ["motherboard", /(\b[ABHXZ]\d{3}[A-Z]?M?\b|マザーボード|MicroATX|Mini-ITX|LGA ?1[78]\d{2}|AM[45]\b)/i],
+    ["psu", /(電源|PLUS ?(Bronze|Gold|Platinum|Titanium)|\b\d{3,4} ?W\b)/i],
+    ["cooler", /(クーラー|COOLING|Hyper ?\d|水冷|簡易水冷|\bAK\d{3}|CPU ?FAN)/i],
+    ["case", /(ケース|タワー|\bCASE\b)/i],
+    ["fan", /(ファン|\bFAN\b)/i],
+    ["os", /(Windows|\bOS\b)/i],
+  ];
+  // クーラーは「CPU」「Hyper」などで CPU に当たらないよう先に見る
+  if (rules[6][1].test(t)) return "cooler";
+  for (const [cat, re] of rules) if (re.test(t)) return cat;
+  return null;
+}

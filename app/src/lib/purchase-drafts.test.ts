@@ -226,4 +226,28 @@ describe("Joshin と Amazon のメール", () => {
     expect(d?.lines.map((l) => l.itemKey)).toEqual(["applied:0000-0000000000001-ds", "applied:0000-0000000000002-ds"]);
     expect(d?.orderedOn).toBe("2026-11-24");
   });
+  it("一覧にない商品は「新しい部品として登録」で確定でき、部品ができて覚える。部品以外だけでは確定できない", async () => {
+    const r0 = await createDraftFromMail(owner, dosparaMail({ orderNo: "EC0000000199", shipping: 880 }));
+    if (!r0.ok) throw new Error(r0.message);
+    const d = (await getDraft(r0.id))!;
+    expect(
+      await confirmDraft(owner, r0.id, { supplierId: dospara, orderedOn: "2026-10-30", paymentMethod: "card", choices: [{ other: true }, { other: true }, { other: true }] }),
+    ).toMatchObject({ ok: false, message: "部品の明細が1行もありません。" });
+    const r = await confirmDraft(owner, r0.id, {
+      supplierId: dospara,
+      orderedOn: "2026-10-30",
+      paymentMethod: "card",
+      choices: [{ newPart: "motherboard" }, { newPart: "ssd" }, { other: true }],
+    });
+    if (!r.ok) throw new Error(r.message);
+    const p = await getPurchase(r.purchaseId);
+    const made = p!.lines.filter((l) => l.model).map((l) => l.model!.id);
+    expect(made).toHaveLength(2);
+    expect(await query(`SELECT category, maker, auto_created AS auto FROM core.part_models WHERE id = ANY($1::bigint[]) ORDER BY id`, [made])).toEqual([
+      { category: "motherboard", maker: "不明", auto: true },
+      { category: "ssd", maker: "不明", auto: true },
+    ]);
+    expect(d.lines[0].description).toBeTruthy();
+  });
+
 });
