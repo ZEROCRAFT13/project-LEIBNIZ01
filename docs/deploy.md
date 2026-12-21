@@ -73,6 +73,29 @@ Cloud Shell は、ブラウザの中で動くコマンドの画面です。何�
 
 途中で止まったら、表示を見て直し、同じコマンドをもう一度動かせば続きから進みます。
 
+### 環境の一覧（コマンドに入れる値。秘密ではない）
+
+| 会社 | 環境 | プロジェクト ID | ドメイン | 反映の対象（Actions） |
+| --- | --- | --- | --- | --- |
+| ZERO-BIT | 検証 | `zerobit-stg` | `stg.zerocraft.studio` | `staging` |
+| ZERO-BIT | 本番 | `zerobit-prod` | `app.zerocraft.studio` | `production` |
+| LUX GAMING（ブランド2） | 検証 | `luxarc-stg` | `stg.luxgaming.co.jp` | `brand2-staging` |
+| LUX GAMING（ブランド2） | 本番 | `luxarc-prod` | `app.luxgaming.co.jp` | `brand2-production` |
+
+そのまま貼れる `setup.sh` のコマンド：
+
+```
+bash setup.sh stg  zerobit-stg  stg.zerocraft.studio
+bash setup.sh prod zerobit-prod app.zerocraft.studio
+```
+
+LUX GAMING は、Cloud Shell が LUX GAMING のアカウントになっていることを `gcloud config get-value account` で確かめてから：
+
+```
+bash setup.sh stg  luxarc-stg  stg.luxgaming.co.jp
+bash setup.sh prod luxarc-prod app.luxgaming.co.jp
+```
+
 ### `setup.sh` を動かし直すとき（毎回この手順）
 
 あとの手順で「新しい `setup.sh` を動かし直す」と書いてあるときは、いつもこの手順です。何度動かしても、作ってあるものは飛ばします。
