@@ -44,7 +44,7 @@ describe("スマホへの知らせ", () => {
     sent.length = 0;
     const r = await pushUrgentTasks(sender((e) => (e.endsWith("-gone") ? 410 : 201)));
     expect(r.tasks).toBeGreaterThanOrEqual(1);
-    const mine = sent.filter((x) => x.endpoint.includes(stamp));
+    const mine = sent.filter((x) => x.endpoint.includes(stamp) && x.payload.includes("テスト セール：予算を戻す")); // ほかのテストのセールの ToDo も送られる
     expect(mine.map((x) => x.endpoint.split("-").pop()).sort()).toEqual(["a", "gone"]);
     expect(JSON.parse(mine[0].payload)).toEqual({ title: "ZERO-BIT", body: "【至急】テスト セール：予算を戻す案を承認", url: "/ads" });
     expect(sent.some((x) => x.payload.includes("ふつうの ToDo"))).toBe(false);
