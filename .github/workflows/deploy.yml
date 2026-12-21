@@ -106,6 +106,8 @@ jobs:
       CLAUDE_ON: ${{ vars.CLAUDE_ENABLED == 'true' }}
       # 個人情報の窓口（受信箱）。infra/setup.sh で鍵とパスワードを作ってから、変数 PII_ENABLED を true にする
       PII_ON: ${{ vars.PII_ENABLED == 'true' }}
+      # スマホへの至急の知らせ（Web プッシュ）。infra/setup.sh で push-vapid-key を作ってから、変数 PUSH_ENABLED を true にする
+      PUSH_ON: ${{ vars.PUSH_ENABLED == 'true' }}
     steps:
       - name: この Environment の Variables を確かめる（環境の取り違えを防ぐ）
         env:
@@ -174,6 +176,9 @@ jobs:
           fi
           if [ "$PII_ON" = true ]; then
             SECRETS="$SECRETS,DATABASE_URL_PII=database-url-pii:latest,PII_ENC_KEY=pii-enc-key:latest,PII_HASH_KEY=pii-hash-key:latest"
+          fi
+          if [ "$PUSH_ON" = true ]; then
+            SECRETS="$SECRETS,PUSH_VAPID_KEY=push-vapid-key:latest"
           fi
           if [ "$IS_PROD" = true ] && [ "$CLAUDE_ON" = true ]; then
             SECRETS="$SECRETS,ANTHROPIC_API_KEY=anthropic-api-key:latest"

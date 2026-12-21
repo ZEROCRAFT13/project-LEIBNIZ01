@@ -10,6 +10,7 @@ import { EXTRA_GROUPS_MAX, parseDraftForm, parseExtraGroupsForm, parseListingIds
 import { redirect } from "next/navigation";
 import { planWithClaude } from "@/lib/amazon-ads/plan";
 import { setBudgetCap, setSubcap } from "@/lib/amazon-ads/cap";
+import { removeSubscription, saveSubscription, sendTestPush } from "@/lib/push/push";
 import { readBudgetUsageNow, startPacing, stopPacing } from "@/lib/amazon-ads/pacing";
 import { changeCampaign, type CampaignChange } from "@/lib/amazon-ads/campaigns";
 import { parsePacingForm } from "@/lib/amazon-ads/pacing-calc";
@@ -324,4 +325,22 @@ export async function subcapAction(_prev: AdsActionState, formData: FormData): P
   const r = await setSubcap(viewer.user.id, formData.get("grp"), formData.get("cap"));
   refresh();
   return r;
+}
+
+/** この端末で至急の知らせ（Web プッシュ）を受け取る・やめる・試す */
+export async function pushSubscribeAction(subscription: unknown, label: string | null): Promise<AdsActionState> {
+  const viewer = await requireAds("/ads");
+  const r = await saveSubscription(viewer.user.id, subscription, label);
+  refresh();
+  return r;
+}
+export async function pushUnsubscribeAction(endpoint: string): Promise<AdsActionState> {
+  const viewer = await requireAds("/ads");
+  const r = await removeSubscription(viewer.user.id, endpoint);
+  refresh();
+  return r;
+}
+export async function pushTestAction(): Promise<AdsActionState> {
+  const viewer = await requireAds("/ads");
+  return sendTestPush(viewer.user.id);
 }
