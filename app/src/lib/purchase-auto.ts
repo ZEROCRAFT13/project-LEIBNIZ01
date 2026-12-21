@@ -3,8 +3,8 @@ import type { PoolClient } from "pg";
 import { notifyOnce } from "@/lib/amazon/order-sync";
 import { query, withActor } from "@/lib/db";
 import { todayJst } from "@/lib/format";
-import { UNKNOWN_SHOP_PREFIX } from "@/lib/ai/read-order-mail-calc";
-import { syncDraftTodo } from "@/lib/gmail/import";
+import { MAIL_SHOPS, SHOP_OF_PARSER, UNKNOWN_SHOP_PREFIX } from "@/lib/ai/read-order-mail-calc";
+import { enqueueOrderMailJob, syncDraftTodo } from "@/lib/gmail/import";
 import { splitLineTotal, type LineHint } from "@/lib/order-mail";
 import { decideLines, fallbackOrderNo, type DraftLineIn, type LineDecision } from "@/lib/purchase-auto-calc";
 import { PAYMENT_METHODS, splitTax10, type LineInput, type PaymentMethod } from "@/lib/purchase-calc";
@@ -26,6 +26,7 @@ const MAX_PER_RUN = 50;
 type DraftRow = {
   id: number;
   source_ref: string | null;
+  parser: string;
   supplier_id: number | null;
   supplier_name: string | null;
   supplier_order_no: string | null;
@@ -43,6 +44,8 @@ export type AutoResult = { confirmed: number; expense: number; waiting: number; 
 /** 開いている、メールから作った下書きを、自動で確定する */
 export async function runPurchaseAutomation(): Promise<AutoResult> {
   const out: AutoResult = { confirmed: 0, expense: 0, waiting: 0, duplicate: 0, failed: 0 };
+  // 決まった形で読んだが明細か合計が読めていない下書き（前の読み方で作ったもの）は、AI に読み直させる
+  await withActor({ kind: "system" }, (c) => resendIncompleteDrafts(c));
   const ids = await query<{ id: number }>(`SELECT id::int AS id FROM core.purchase_drafts WHERE status = 'open' AND source = 'email' ORDER BY id LIMIT $1`, [MAX_PER_RUN]);
   for (const { id } of ids) {
     try {
@@ -64,7 +67,7 @@ export async function runPurchaseAutomation(): Promise<AutoResult> {
 export async function autoConfirmDraft(c: PoolClient, draftId: number): Promise<"confirmed" | "expense" | "waiting" | "duplicate"> {
   const d = (
     await c.query<DraftRow>(
-      `SELECT id::int AS id, source_ref, supplier_id::int AS supplier_id, supplier_name, supplier_order_no, to_char(ordered_on, 'YYYY-MM-DD') AS ordered_on,
+      `SELECT id::int AS id, source_ref, parser, supplier_id::int AS supplier_id, supplier_name, supplier_order_no, to_char(ordered_on, 'YYYY-MM-DD') AS ordered_on,
               payment_method, total_amount::int AS total_amount, tax_amount::int AS tax_amount, lines, line_hints, created_at
          FROM core.purchase_drafts WHERE id = $1 AND status = 'open' FOR UPDATE`,
       [draftId],
@@ -169,7 +172,9 @@ export async function autoConfirmDraft(c: PoolClient, draftId: number): Promise<
 }
 
 async function ensureSupplier(c: PoolClient, d: DraftRow): Promise<number> {
-  const name = (d.supplier_name ?? "").trim() || "不明なショップ";
+  // 名前：下書きに残した名前、なければ読み方（決まったショップ）から
+  const byParser = MAIL_SHOPS[SHOP_OF_PARSER[d.parser] ?? ""]?.supplierName;
+  const name = (d.supplier_name ?? "").trim() || byParser || "不明なショップ";
   const domain = await c
     .query<{ shop: string | null }>(`SELECT shop FROM core.gmail_messages WHERE draft_id = $1 OR ('gmail:' || message_id) = $2 LIMIT 1`, [d.id, d.source_ref])
     .then((r) => r.rows[0]?.shop ?? null);
@@ -207,4 +212,32 @@ async function enqueueClassify(c: PoolClient, draftId: number): Promise<void> {
   const failed = await c.query(`SELECT 1 FROM core.ai_jobs WHERE kind = 'classify_purchase_lines' AND subject_type = 'purchase_draft' AND subject_id = $1 AND route = 'claude'`, [draftId]);
   if (failed.rowCount) return; // Claude でも仕分けられなかった（手で確かめる）
   await c.query(`INSERT INTO core.ai_jobs (kind, route, subject_type, subject_id) VALUES ('classify_purchase_lines', 'local', 'purchase_draft', $1)`, [draftId]);
+}
+
+/** 明細か合計がない、メールから作った下書きを捨てて、そのメールを AI に読み直させる */
+async function resendIncompleteDrafts(c: PoolClient): Promise<number> {
+  const bad = (
+    await c.query<{ ref: string; parser: string }>(
+      `SELECT DISTINCT split_part(source_ref, '#', 1) AS ref, parser FROM core.purchase_drafts
+        WHERE status = 'open' AND source = 'email' AND source_ref LIKE 'gmail:%' AND parser <> 'ai'
+          AND (jsonb_array_length(lines) = 0 OR total_amount IS NULL)`,
+    )
+  ).rows;
+  for (const b of bad) {
+    const messageId = b.ref.slice("gmail:".length);
+    await c.query(
+      `UPDATE core.purchase_drafts SET status = 'discarded', auto_note = '明細か合計が読めていないので、AI に読み直させました。'
+        WHERE status = 'open' AND (source_ref = $1 OR source_ref LIKE $1 || '#%')`,
+      [b.ref],
+    );
+    const m = (
+      await c.query<{ id: number }>(
+        `UPDATE core.gmail_messages SET result = 'error', draft_id = NULL, shop = coalesce(shop, $2), detail = '決まった形では明細か合計が読めないので、AI が読む'
+          WHERE message_id = $1 RETURNING id::int AS id`,
+        [messageId, SHOP_OF_PARSER[b.parser] ?? null],
+      )
+    ).rows[0];
+    if (m) await enqueueOrderMailJob(c, m.id, null);
+  }
+  return bad.length;
 }

@@ -20,7 +20,9 @@ const good = {
 
 describe("ローカルLLMが読んだ注文確認メール", () => {
   it("ショップ（読み方・仕入先）はプログラムが決め、値は形をそろえて下書きの形にする。検算が合えば気になる点は AI の注意だけ", () => {
-    const r = parseOrderMailReading(good, "ソフマップ", "2026-12-02", TODAY, MAIL);
+    const full = parseOrderMailReading(good, "ソフマップ", "2026-12-02", TODAY, MAIL);
+    expect(full && "orders" in full ? full.orders : null).toHaveLength(1);
+    const r = full && "orders" in full ? { ...full, orders: undefined } : full;
     expect(r).toEqual({
       mailType: "order",
       dropped: 0,
@@ -152,5 +154,11 @@ describe("ローカルLLMが読んだ注文確認メール", () => {
     expect(looksLikePersonalInfo("大阪府テスト市")).toBe(true);
     expect(looksLikePersonalInfo("法人仕様 ケース ATX")).toBe(false);
     expect(looksLikePersonalInfo("DDR5-5600 16GB×2")).toBe(false);
+  });
+
+  it("1通に注文が2つ以上：2つ目からは other_orders を同じ確かめ方で読み、注文ごとに分ける（同じ注文番号は1つに）", () => {
+    const second = { order_no: null, ordered_on: "2026-12-01", payment: "card", total: 1200, tax: null, lines: [{ description: "送料", qty: 1, unit_price: 1200, line_total: 1200, kind: "fee" }] };
+    const r = parseOrderMailReading({ ...good, other_orders: [second, { ...second, order_no: good.order_no }] }, "ソフマップ", null, TODAY, MAIL);
+    expect(r && "orders" in r ? r.orders.length : 0).toBe(2);
   });
 });

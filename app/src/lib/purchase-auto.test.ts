@@ -28,6 +28,12 @@ afterAll(async () => {
 });
 
 describe("後仕入れの自動化", () => {
+  it("下書きを作るときに、仕入先がなければ自動で登録する", async () => {
+    const name = `テスト新ショップ${stamp}`;
+    const d = await draft(order(`Z${stamp}`, [{ description: "送料", qty: 1, unitPrice: 500, lineTotal: 500, kind: "fee" }], 500, name), `gmail:auto${stamp}z`);
+    expect(await query(`SELECT s.auto_created AS auto FROM core.purchase_drafts d JOIN core.suppliers s ON s.id = d.supplier_id WHERE d.id = $1`, [d.id])).toEqual([{ auto: true }]);
+  });
+
   it("読めた注文は自動で確定：仕入先・新しい部品を作り、送料は部品以外。次から同じ商品は覚えた部品にする", async () => {
     const d = await draft(
       order(`A${stamp}`, [

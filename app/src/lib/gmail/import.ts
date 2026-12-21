@@ -21,7 +21,9 @@ import { completeTask, findOpenTask } from "@/lib/tasks";
 //   ・下書きができたら、確かめる ToDo（工場長）を出す。確定待ちがなくなれば閉じる
 
 const KIND = "gmail_purchases";
-const MAX_MESSAGES = 200;
+const MAX_MESSAGES = 1000;
+/** 1回で読むメールの数（多いときは、もう一度押すと続きを読む） */
+const MAX_READ_PER_RUN = 150;
 const DRAFT_TODO = "purchase-drafts:open";
 const UNREADABLE_TODO = "gmail:unreadable";
 
@@ -34,6 +36,8 @@ export type GmailImportSummary = {
   notOrder: number;
   duplicate: number;
   errors: number;
+  /** まだ読んでいないメール（多すぎて次に回したもの） */
+  remaining?: number;
 };
 export type GmailImportResult = { ok: true; summary: GmailImportSummary } | { ok: false; error: string; needsReauth?: boolean };
 
@@ -88,7 +92,9 @@ export async function importPurchaseMails(
     );
 
     const unreadable: string[] = []; // 読めなかったショップのメール
-    for (const id of ids.filter((x) => !done.has(x))) {
+    const todo = ids.filter((x) => !done.has(x));
+    if (todo.length > MAX_READ_PER_RUN) summary.remaining = todo.length - MAX_READ_PER_RUN;
+    for (const id of todo.slice(0, MAX_READ_PER_RUN)) {
       let msg: MessageReply;
       try {
         msg = (await gmailGet(access.accessToken, `/messages/${id}`, { format: "full" }, f)) as MessageReply;
@@ -133,6 +139,12 @@ export async function importPurchaseMails(
           result = "draft";
           draftId = d.id;
           detail = "下書きを作った";
+        } else if (d.needsAi) {
+          // 決まった形では明細か合計が読めない（ショップがメールの形を変えた）→ AI に読ませる
+          const aiName = SHOP_OF_PARSER[d.needsAi] ?? null;
+          result = "error";
+          detail = `${aiName ?? "ショップ"}の注文のメール：決まった形では明細か合計が読めないので、AI が読む`;
+          aiShop = aiName;
         } else if (d.existingDraftId || d.existingPurchaseId) {
           result = "duplicate";
           detail = d.message.slice(0, 200);
