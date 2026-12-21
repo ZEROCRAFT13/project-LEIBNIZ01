@@ -8,6 +8,7 @@ import { getTargetRatioPct, listOpenProposals, listRecentDecisions, type Proposa
 import { listCampaigns, type CampaignRow } from "@/lib/amazon-ads/campaigns";
 import { CampaignEditor, ReadUsageButton } from "./campaigns";
 import { topSearchTerms } from "@/lib/amazon-ads/summary";
+import { seriesSummary, type SeriesView } from "@/lib/amazon-ads/series";
 import { getAiOverall } from "@/lib/amazon-ads/ai-notes";
 import { CLAUDE_MODEL } from "@/lib/ai/claude-calc";
 import { requireAds } from "@/lib/auth/session";
@@ -60,7 +61,7 @@ async function Ads() {
     listDrafts(),
     budgetCapStatus(),
   ]);
-  const [pacing, campaigns] = await Promise.all([pacingView(), listCampaigns()]);
+  const [pacing, campaigns, s30, s90] = await Promise.all([pacingView(), listCampaigns(), seriesSummary(30), seriesSummary(90)]);
   const nowHour = jstHourMinute(new Date()).hour;
   return (
     <>
@@ -311,6 +312,8 @@ async function Ads() {
         )}
       </section>
 
+      <SeriesSection s30={s30} s90={s90} />
+
       <section aria-labelledby="terms-h" className="flex flex-col gap-3">
         <h2 id="terms-h" className="text-lg font-bold">
           検索語句（広告費の多い順）
@@ -539,6 +542,66 @@ function PacingSection({ v, capSet, nowHour }: { v: PacingView; capSet: boolean;
       <p className="text-xs text-stone-600">
         今は {PERIOD_LABEL[periodOf(nowHour, { peakStart: v.rule?.peakStart ?? 17, peakEnd: v.rule?.peakEnd ?? 23 })]} の時間帯です。予算の使い具合は、自動運用を止めていても毎時読んで残します（時間ごとの広告費のデータになります）。
       </p>
+    </section>
+  );
+}
+
+/** シリーズ（親 ASIN）ごとの広告費・全体の売上・TACoS（追加設計書 5章）。機種ではなくシリーズで良し悪しを見る */
+function SeriesSection({ s30, s90 }: { s30: SeriesView; s90: SeriesView }) {
+  const tacos90 = new Map(s90.rows.map((r) => [r.key, r.tacosPct]));
+  const yen = (n: number) => `${n.toLocaleString("ja-JP")}円`;
+  const p = (v: number | null) => (v === null ? "—" : `${v}%`);
+  return (
+    <section aria-labelledby="series-h" className="flex flex-col gap-3">
+      <h2 id="series-h" className="text-lg font-bold">
+        シリーズごとの広告と TACoS
+        <span className="ml-2 text-sm font-normal text-stone-600">
+          直近30日（{s30.start} 〜 {s30.end}）
+        </span>
+      </h2>
+      <p className="text-sm leading-6 text-stone-700">
+        お客様は広告で入った機種のページで別の構成に切り替えて買うので、シリーズ（出品台帳の親）でまとめます。TACoS ＝ 広告費 ÷ 全体の売上（広告を通らない売上も含む）。
+        広告は SP の「広告した商品」の実績、全体の売上は Amazon の取引（入金に載った日）から。
+      </p>
+      {!s30.hasData ? (
+        <p className="text-sm text-stone-600">まだ広告した商品ごとの実績がありません。広告の実績を読むついでに、日ごとに残していきます。</p>
+      ) : (
+        <div className="overflow-x-auto rounded-lg border border-stone-300 bg-white">
+          <table className="w-full min-w-[60rem] text-sm tabular-nums">
+            <thead className="text-left text-stone-600">
+              <tr className="border-b border-stone-300">
+                <th className="px-4 py-2 font-medium">シリーズ</th>
+                <th className="px-4 py-2 text-right font-medium">クリック</th>
+                <th className="px-4 py-2 text-right font-medium">広告費</th>
+                <th className="px-4 py-2 text-right font-medium">広告経由の売上</th>
+                <th className="px-4 py-2 text-right font-medium">うちほかの機種（中／外）</th>
+                <th className="px-4 py-2 text-right font-medium">全体の売上</th>
+                <th className="px-4 py-2 text-right font-medium">ACOS</th>
+                <th className="px-4 py-2 text-right font-medium">TACoS（30日）</th>
+                <th className="px-4 py-2 text-right font-medium">TACoS（90日）</th>
+              </tr>
+            </thead>
+            <tbody>
+              {s30.rows.map((r) => (
+                <tr key={r.key} className="border-b border-stone-200 last:border-b-0">
+                  <td className="px-4 py-2 font-medium">{r.name}</td>
+                  <td className="px-4 py-2 text-right">{r.clicks.toLocaleString("ja-JP")}</td>
+                  <td className="px-4 py-2 text-right">{yen(r.cost)}</td>
+                  <td className="px-4 py-2 text-right">{yen(r.adSales)}</td>
+                  <td className="px-4 py-2 text-right">
+                    {yen(r.otherInSeries)}／{yen(r.otherOutside)}
+                  </td>
+                  <td className="px-4 py-2 text-right">{yen(r.totalSales)}</td>
+                  <td className="px-4 py-2 text-right">{p(r.acosPct)}</td>
+                  <td className="px-4 py-2 text-right font-medium">{p(r.tacosPct)}</td>
+                  <td className="px-4 py-2 text-right">{p(tacos90.get(r.key) ?? null)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {s30.unknownCost > 0 && <p className="text-xs text-stone-600">シリーズの分からない出品の広告費：{yen(s30.unknownCost)}（機種にひもづいていない出品）</p>}
     </section>
   );
 }
