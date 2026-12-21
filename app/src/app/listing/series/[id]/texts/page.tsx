@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { Card, Loading, Tag } from "@/components/ui";
@@ -30,9 +29,6 @@ async function Texts({ params }: { params: PageProps<"/listing/series/[id]/texts
   const errors = enabled.filter((c) => c.issues.some((i) => i.level === "error")).length;
   return (
     <>
-      <Link href={`/listing/series/${t.id}`} className="text-sm text-blue-800 hover:underline">
-        ← {t.name}
-      </Link>
       <h1 className="text-2xl font-bold">タイトル・SKU・説明文</h1>
       <Card title="親">
         <dl className="grid gap-x-6 gap-y-2 px-5 py-4 text-sm sm:grid-cols-[8rem_1fr]">

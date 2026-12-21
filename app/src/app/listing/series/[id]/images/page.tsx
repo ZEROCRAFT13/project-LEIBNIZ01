@@ -30,9 +30,6 @@ async function Images({ params }: { params: PageProps<"/listing/series/[id]/imag
   if (!s) notFound();
   return (
     <>
-      <Link href={`/listing/series/${s.id}`} className="text-sm text-blue-800 hover:underline">
-        ← {s.name}
-      </Link>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold">商品画像</h1>
         <Link href="/listing/media" className="text-sm text-blue-800 hover:underline">

@@ -5,33 +5,17 @@ import { Card, Loading, Tag } from "@/components/ui";
 import { requireManager } from "@/lib/auth/session";
 import { getLedgerSummary } from "@/lib/listing/ledger";
 import { planLedgerSkus, type PlanRow } from "@/lib/listing/ledger-skus";
-import { ApplySkusButton, ImportLedgerForm } from "./forms";
+import { ApplySkusButton } from "./forms";
 
 export const metadata: Metadata = { title: "出品台帳" };
 
-// 出品台帳（仕様書 F15）。いまは台帳のバックアップの取り込みと、中身の確認まで。
+// 出品台帳（仕様書 F15）。シリーズの一覧と、機種と構成表をそろえる。取り込みは /listing/import、パーツ原価は /listing/parts。
 // 売価・タイトル・説明文・画像・在庫ファイルの書き出しは、このあと順に足す。
 
 export default function ListingPage() {
   return (
     <main className="flex w-full max-w-[1900px] flex-1 flex-col gap-5 px-4 py-7 sm:px-8">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold">出品台帳</h1>
-        <span className="flex gap-4">
-          <Link href="/listing/export" className="text-sm font-medium text-blue-800 hover:underline">
-            在庫ファイルの書き出し
-          </Link>
-          <Link href="/listing/media" className="text-sm text-blue-800 hover:underline">
-            素材と共通の文言
-          </Link>
-          <Link href="/listing/variance" className="text-sm text-blue-800 hover:underline">
-            見込みと実績の差
-          </Link>
-          <Link href="/listing/settings" className="text-sm text-blue-800 hover:underline">
-            売価の設定（手数料・共通コスト・利益率）
-          </Link>
-        </span>
-      </div>
+      <h1 className="text-2xl font-bold">シリーズ</h1>
       <Suspense fallback={<Loading />}>
         <Ledger />
       </Suspense>
@@ -39,35 +23,17 @@ export default function ListingPage() {
   );
 }
 
-const yen = (n: number | null) => (n === null ? "—" : `${n.toLocaleString("ja-JP")}円`);
 
 async function Ledger() {
   await requireManager("/listing");
-  const [{ lastImport, series, categories }, plan] = await Promise.all([getLedgerSummary(), planLedgerSkus()]);
+  const [{ series }, plan] = await Promise.all([getLedgerSummary(), planLedgerSkus()]);
   const todo = plan.counts.create + plan.counts.link + plan.counts.update;
   const shown = plan.rows.filter((r) => r.action !== "same").slice(0, 200);
-  const partCount = categories.reduce((t, k) => t + k.parts.length, 0);
   return (
     <>
-      <Card title="台帳のバックアップを取り込む">
-        <div className="flex flex-col gap-3 px-5 py-4 text-sm">
-          <p className="leading-6 text-stone-700">
-            いま使っている「ゲーミングPC出品台帳」の「設定 → バックアップを保存（JSON）」で保存したファイルを選んでください。
-            パーツ（見込みの仕入単価）・シリーズ・子の構成・型・設定を取り込みます。取り込み直すと上書きします。
-            在庫ファイルのテンプレートと台帳に読み込んだ写真は取り込みません（書き出し・画像の作成のところで読み込み直します）。
-          </p>
-          {lastImport && (
-            <p className="text-xs text-stone-600">
-              最後に取り込んだもの：{lastImport.fileName}（{lastImport.at.toLocaleString("ja-JP")}、{lastImport.by}）
-            </p>
-          )}
-          <ImportLedgerForm hasData={series.length > 0 || partCount > 0} />
-        </div>
-      </Card>
-
       <Card title="シリーズ（親 ASIN）" aside={`${series.length}件`}>
         {series.length === 0 ? (
-          <p className="px-5 py-4 text-sm text-stone-600">まだありません。台帳のバックアップを取り込んでください。</p>
+          <p className="px-5 py-4 text-sm text-stone-600">まだありません。「取り込み」のタブで、前の台帳のバックアップを取り込んでください。</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[48rem] text-sm">
@@ -148,40 +114,6 @@ async function Ledger() {
         </div>
       </Card>
 
-      <Card title="出品用の部品（見込みの仕入単価）" aside={`${partCount}件`}>
-        {partCount === 0 ? (
-          <p className="px-5 py-4 text-sm text-stone-600">まだありません。</p>
-        ) : (
-          <div className="grid gap-x-8 gap-y-5 px-5 py-4 md:grid-cols-2">
-            {categories
-              .filter((k) => k.parts.length > 0)
-              .map((k) => (
-                <div key={k.key} className="flex flex-col gap-1.5">
-                  <h3 className="text-sm font-bold">
-                    {k.name} <span className="font-normal text-stone-500">（{k.parts.length}）</span>
-                  </h3>
-                  <table className="w-full text-sm">
-                    <tbody>
-                      {k.parts.map((p) => (
-                        <tr key={p.id} className={`border-b border-stone-100 last:border-0 ${p.active ? "" : "text-stone-400"}`}>
-                          <td className="py-1 pr-2">
-                            <Link href={`/listing/parts/${p.id}`} className="text-blue-800 hover:underline">
-                              {p.name}
-                            </Link>
-                            {!p.active && <span className="ml-1 text-xs">（台帳にない）</span>}
-                            <span className={`ml-2 text-xs ${p.models === 0 ? "text-[#7a2e05]" : "text-stone-500"}`}>{p.models === 0 ? "型番なし" : `型番 ${p.models}`}</span>
-                          </td>
-                          <td className="py-1 pr-2 font-mono text-xs text-stone-500">{p.code}</td>
-                          <td className={`py-1 text-right font-mono text-xs ${p.estCost === null ? "text-[#8a1c12]" : ""}`}>{p.estCost === null ? "単価なし" : yen(p.estCost)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              ))}
-          </div>
-        )}
-      </Card>
     </>
   );
 }
