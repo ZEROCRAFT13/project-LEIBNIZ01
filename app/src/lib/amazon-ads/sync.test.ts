@@ -80,7 +80,11 @@ describe("Amazon 広告の実績の読み込み", () => {
     expect((await adsUnavailable()).filter((u) => u.what === "実績")).toEqual([{ ...sbNo, what: "実績" }]);
     const types = calls.filter((c) => c.method === "POST" && c.url.endsWith("/reporting/reports")).map((c) => JSON.parse(String(c.body)).configuration.reportTypeId);
     // キャンペーンのあとに、キーワード・検索語句（SB はキャンペーンを頼めなかったので飛ばす）
-    expect(types).toEqual(["spCampaigns", "sbCampaigns", "sdCampaigns", "spTargeting", "spSearchTerm", "sdTargeting"]);
+    expect(types).toEqual([
+      "spCampaigns", "sbCampaigns", "sdCampaigns", "spTargeting", "spSearchTerm", "sdTargeting",
+      // 日ごとの行のレポート（中身は daily-reports.test.ts で確かめる）
+      "spTargeting", "spSearchTerm", "spAdvertisedProduct", "spPurchasedProduct", "sdTargeting",
+    ]);
     const post = calls.find((c) => c.method === "POST" && c.url.endsWith("/reporting/reports"))!;
     expect(post.headers).toMatchObject({
       Authorization: "Bearer Atza|test",
