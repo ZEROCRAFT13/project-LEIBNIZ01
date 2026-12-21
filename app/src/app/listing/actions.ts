@@ -5,13 +5,14 @@ import { requireManager } from "@/lib/auth/session";
 import { importLedger } from "@/lib/listing/ledger-import";
 import { applyLedgerSkus } from "@/lib/listing/ledger-skus";
 import { setListingPartModels } from "@/lib/listing/part-models";
-import { ackChildPrice, fillSuggestedPrices, savePricingSettings, setChildPrice, setPartEstCost } from "@/lib/listing/pricing";
+import { ackChildPrice, fillSuggestedPrices, savePricingSettings, setChildPrice, setPartEstCost, restorePrices, setPricesByMargin } from "@/lib/listing/pricing";
 import { parseSettingsInput } from "@/lib/listing/pricing-calc";
 import { alignSkus, saveSeriesTemplates, setChildFeat } from "@/lib/listing/texts";
 import { saveListingFile } from "@/lib/listing/files";
 import { savePartImage, saveSeriesImageGen, saveSharedImageGen, setGenDefaults, setLogo, setPartPhoto } from "@/lib/listing/images";
 import { confirmPriceColumn, runExport, saveColumnRule, undoExport, uploadTemplate, type Preset } from "@/lib/listing/export";
 import { parseLedgerBackup } from "@/lib/listing/ledger-import-calc";
+import { importNeedsConfirm } from "@/lib/listing/edit";
 
 // 出品台帳のバックアップ（JSON）を取り込む。代表・管理者だけ。
 
@@ -24,6 +25,9 @@ export async function importLedgerAction(_prev: ImportState, formData: FormData)
   const file = formData.get("file");
   if (!(file instanceof File) || file.size === 0) return { ok: false, message: "ファイルが選ばれていません。", notes: [] };
   if (file.size > MAX_BYTES) return { ok: false, message: "ファイルが大きすぎます（20MB まで）。", notes: [] };
+  // アプリで直したあとの取り込み直しは、上書きで消えるので確かめてから
+  if ((await importNeedsConfirm()) && formData.get("overwrite") !== "yes")
+    return { ok: false, message: "最後の取り込みのあと、アプリで台帳を直しています。取り込み直すと、その分が消えます。消してよければ「アプリで直した分を消して上書きする」に印を付けてください。", notes: [] };
   const parsed = parseLedgerBackup(await file.text());
   if (!parsed.ok) return { ok: false, message: parsed.message, notes: [] };
   const name = String(formData.get("fileName") ?? file.name).slice(0, 200);
@@ -311,6 +315,25 @@ export async function undoExportAction(_prev: SimpleState, formData: FormData): 
   const id = idOf(formData.get("exportId"));
   if (!id) return { ok: false, message: "指定が正しくありません。" };
   const r = await undoExport(viewer.user.id, id);
+  if (r.ok) refresh();
+  return r;
+}
+
+/** 利益率を選んで売価をまとめて入れ直す（childIds が空ならシリーズの出品する構成すべて） */
+export async function marginPricesAction(seriesId: number, pct: number, childIds: number[] | null): Promise<SimpleState & { before?: { id: number; price: number | null }[] }> {
+  const viewer = await requireManager("/listing");
+  if (!Number.isSafeInteger(seriesId) || seriesId <= 0) return { ok: false, message: "シリーズの指定が正しくありません。" };
+  const ids = childIds === null ? null : childIds.filter((n) => Number.isSafeInteger(n) && n > 0).slice(0, 500);
+  const r = await setPricesByMargin(viewer.user.id, seriesId, pct, ids);
+  if (r.ok) refresh();
+  return r;
+}
+
+/** まとめて変えた売価を元に戻す */
+export async function restorePricesAction(seriesId: number, before: unknown): Promise<SimpleState> {
+  const viewer = await requireManager("/listing");
+  if (!Number.isSafeInteger(seriesId) || seriesId <= 0) return { ok: false, message: "シリーズの指定が正しくありません。" };
+  const r = await restorePrices(viewer.user.id, seriesId, before);
   if (r.ok) refresh();
   return r;
 }

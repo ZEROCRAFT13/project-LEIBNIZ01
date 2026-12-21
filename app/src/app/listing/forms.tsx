@@ -7,9 +7,10 @@ import { applyLedgerSkusAction, importLedgerAction, savePartModelsAction } from 
  * 台帳のバックアップを選んで取り込む。
  * 台帳に読み込んだ写真（settings.media）は取り込まないので、送る前に画面で外す（ファイルが小さくなる）
  */
-export function ImportLedgerForm({ hasData }: { hasData: boolean }) {
+export function ImportLedgerForm({ hasData, needConfirm = false }: { hasData: boolean; needConfirm?: boolean }) {
   const [s, act, pending] = useActionState(importLedgerAction, null);
   const [file, setFile] = useState<File | null>(null);
+  const [overwrite, setOverwrite] = useState(false);
   const submit = async () => {
     if (!file) return;
     if (hasData && !window.confirm("今の出品台帳のデータを、このバックアップの内容で上書きします（同じシリーズ・パーツ・構成は置き換え、バックアップにないものは消します）。よろしいですか？")) return;
@@ -26,10 +27,19 @@ export function ImportLedgerForm({ hasData }: { hasData: boolean }) {
     const fd = new FormData();
     fd.set("file", body, file.name);
     fd.set("fileName", file.name);
+    if (overwrite) fd.set("overwrite", "yes");
     startTransition(() => act(fd));
   };
   return (
     <div className="flex flex-col gap-3">
+      {needConfirm && (
+        <label className="flex items-start gap-2 rounded-md border border-[#c0392b] bg-[#fbe1de] px-3 py-2 text-sm text-[#8a1c12]">
+          <input type="checkbox" checked={overwrite} onChange={(e) => setOverwrite(e.target.checked)} className="mt-1" />
+          <span>
+            最後の取り込みのあと、アプリで台帳を直しています。取り込み直すと、その分が消えます。<b>アプリで直した分を消して上書きする</b>
+          </span>
+        </label>
+      )}
       <div className="flex flex-wrap items-center gap-3">
         <input
           type="file"
@@ -40,7 +50,7 @@ export function ImportLedgerForm({ hasData }: { hasData: boolean }) {
         />
         <button
           type="button"
-          disabled={!file || pending}
+          disabled={!file || pending || (needConfirm && !overwrite)}
           onClick={submit}
           className="inline-flex min-h-9 items-center rounded-md border border-blue-800 bg-blue-800 px-3.5 text-sm font-medium text-white disabled:opacity-60"
         >

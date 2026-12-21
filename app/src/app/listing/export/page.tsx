@@ -14,10 +14,7 @@ export const metadata: Metadata = { title: "在庫ファイルの書き出し | 
 
 export default function ExportPage({ searchParams }: PageProps<"/listing/export">) {
   return (
-    <main className="flex w-full max-w-7xl flex-1 flex-col gap-5 px-4 py-7 sm:px-8">
-      <Link href="/listing" className="text-sm text-blue-800 hover:underline">
-        ← 出品台帳
-      </Link>
+    <main className="flex w-full max-w-[1900px] flex-1 flex-col gap-5 px-4 py-7 sm:px-8">
       <h1 className="text-2xl font-bold">在庫ファイルの書き出し</h1>
       <Suspense fallback={<Loading />}>
         <Export searchParams={searchParams} />

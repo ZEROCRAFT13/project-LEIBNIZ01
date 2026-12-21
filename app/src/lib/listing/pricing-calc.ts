@@ -218,3 +218,15 @@ export function parseSettingsInput(raw: unknown): { ok: true; value: PricingSett
     },
   };
 }
+
+/** 利益率から売価を決めるときの選び先（％。前の出品台帳と同じ5%刻み） */
+export const MARGIN_STEPS = [5, 10, 15, 20, 25, 30] as const;
+export type MarginOption = { pct: number; price: number | null; profit: number | null };
+
+/** 原価から、利益率ごとの売価（端数ルールで切り上げ）とそのときの利益 */
+export function marginOptions(st: PricingSettings, baseCost: number): MarginOption[] {
+  return MARGIN_STEPS.map((pct) => {
+    const price = suggestPrice(st, baseCost, pct);
+    return { pct, price, profit: price === null ? null : evalPrice(st, baseCost, price).profit };
+  });
+}

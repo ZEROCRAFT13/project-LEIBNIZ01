@@ -4,7 +4,7 @@ import { getPool, query } from "@/lib/db";
 import { ledgerBackup } from "@/lib/listing/ledger-fixture";
 import { importLedger } from "@/lib/listing/ledger-import";
 import { parseLedgerBackup } from "@/lib/listing/ledger-import-calc";
-import { ackChildPrice, fillSuggestedPrices, getPricingSettings, getSeriesPricing, savePricingSettings, setChildPrice, setPartEstCost } from "@/lib/listing/pricing";
+import { ackChildPrice, fillSuggestedPrices, getPricingSettings, getSeriesPricing, restorePrices, savePricingSettings, setChildPrice, setPartEstCost, setPricesByMargin } from "@/lib/listing/pricing";
 import { suggestPrice } from "@/lib/listing/pricing-calc";
 
 let owner = 0;
@@ -83,5 +83,30 @@ describe("見込み原価と売価", () => {
     const k1 = await child("pk1");
     expect(k1.suggested).toBe(suggestPrice({ ...st, targetMargin: 20 }, 125700));
     await savePricingSettings(owner, st);
+  });
+
+  it("利益率を選んで売価を入れる（5%刻み。1つ・まとめて）。まとめては元に戻せる", async () => {
+    const st = await getPricingSettings();
+    const k1 = await child("pk1");
+    expect(k1.options.map((o) => o.pct)).toEqual([5, 10, 15, 20, 25, 30]);
+    expect(k1.options.find((o) => o.pct === 15)!.price).toBe(suggestPrice(st, k1.base, 15));
+    expect(await setPricesByMargin(owner, seriesId, 12, null)).toMatchObject({ ok: false });
+    // 1つだけ
+    const one = await setPricesByMargin(owner, seriesId, 15, [k1.id]);
+    expect(one).toMatchObject({ ok: true, message: "1 件の売価を、利益率 15% になる額に変えました。" });
+    expect((await child("pk1")).price).toBe(suggestPrice(st, k1.base, 15));
+    expect(await setPricesByMargin(owner, seriesId, 15, [k1.id])).toMatchObject({ ok: false, message: "すべて、すでに利益率 15% の売価です。" });
+    // まとめて → 元に戻す
+    const before = await getSeriesPricing(seriesId);
+    const all = await setPricesByMargin(owner, seriesId, 25, null);
+    expect(all.ok).toBe(true);
+    const after = await getSeriesPricing(seriesId);
+    for (const c of after!.children.filter((c) => c.enabled && !c.excluded && c.missing.length === 0)) expect(c.price).toBe(suggestPrice(st, c.base, 25));
+    expect(await restorePrices(owner, seriesId, all.before)).toMatchObject({ ok: true });
+    const back = await getSeriesPricing(seriesId);
+    expect(back!.children.map((c) => [c.id, c.price])).toEqual(before!.children.map((c) => [c.id, c.price]));
+    // ほかのシリーズの構成は戻さない・形の違う内容は読まない
+    expect(await restorePrices(owner, seriesId + 99999, all.before)).toMatchObject({ ok: true, message: "0 件の売価を元に戻しました。" });
+    expect(await restorePrices(owner, seriesId, [{ id: "x", price: 1 }])).toMatchObject({ ok: false });
   });
 });

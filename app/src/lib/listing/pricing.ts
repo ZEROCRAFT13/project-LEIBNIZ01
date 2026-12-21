@@ -6,9 +6,12 @@ import {
   childCost,
   evalPrice,
   invertIssues,
+  marginOptions,
+  MARGIN_STEPS,
   priceIssues,
   suggestPrice,
   type CostLine,
+  type MarginOption,
   type PriceEval,
   type PriceIssue,
   type PricingSettings,
@@ -61,6 +64,10 @@ export type PricedChild = {
   prev: number | null;
   ev: PriceEval;
   suggested: number | null;
+  /** この構成だけの原価の調整（円） */
+  adj: number;
+  /** 利益率ごとの売価（5%刻み） */
+  options: MarginOption[];
   issues: PriceIssue[];
   excluded: boolean;
 };
@@ -149,6 +156,9 @@ export async function getSeriesPricing(seriesId: number): Promise<{ settings: Pr
       prev,
       ev,
       suggested: cost.missing.length === 0 ? suggestPrice(settings, cost.base) : null,
+      adj: Number(c.adj),
+      // 単価がそろっていない構成は、利益率から売価を出せない
+      options: cost.missing.length === 0 ? marginOptions(settings, cost.base) : marginOptions(settings, cost.base).map((o) => ({ ...o, price: null, profit: null })),
       issues: c.enabled ? priceIssues(settings, { missing: cost.missing, price, ev, prev, ackLoss: c.ack_loss === null ? null : Number(c.ack_loss), ackJump: c.ack_jump === null ? null : Number(c.ack_jump) }) : [],
       excluded: r.excluded,
     };
@@ -205,4 +215,43 @@ export async function savePricingSettings(userId: number, s: PricingSettings): P
       [s.taxMode, s.costIn, s.taxRate, s.feeRate, s.feeTax, s.targetMargin, s.minMargin, s.roundUnit, s.roundEnding, s.jumpPct, JSON.stringify(s.costLines.map((l, i) => ({ key: `l${i + 1}`, ...l })))],
     );
   });
+}
+
+/**
+ * 利益率を選んで、売価をまとめて入れ直す（前の出品台帳の「利益・利益率」のプルダウン）。
+ * 対象は出品する・組み合わせ不可でない構成（childIds があればその中だけ）。元に戻せるように、変える前の売価を返す
+ */
+export async function setPricesByMargin(
+  userId: number,
+  seriesId: number,
+  pct: number,
+  childIds: number[] | null,
+): Promise<{ ok: boolean; message: string; before?: { id: number; price: number | null }[] }> {
+  if (!(MARGIN_STEPS as readonly number[]).includes(pct)) return { ok: false, message: "利益率は 5〜30% の5%刻みから選んでください。" };
+  const p = await getSeriesPricing(seriesId);
+  if (!p) return { ok: false, message: "そのシリーズはありません。" };
+  const targets = p.children.filter((c) => c.enabled && !c.excluded && (childIds === null || childIds.includes(c.id)));
+  const changes = targets
+    .map((c) => ({ c, price: c.options.find((o) => o.pct === pct)?.price ?? null }))
+    .filter((x): x is { c: PricedChild; price: number } => x.price !== null && x.price !== x.c.price);
+  if (changes.length === 0) return { ok: false, message: targets.length === 0 ? "対象の構成がありません（出品しないもの・組み合わせ不可は対象外）。" : `すべて、すでに利益率 ${pct}% の売価です。` };
+  await withActor({ kind: "user", userId }, async (c) => {
+    for (const x of changes) await c.query(`UPDATE core.listing_children SET price = $2 WHERE id = $1 AND series_id = $3`, [x.c.id, x.price, seriesId]);
+  });
+  return { ok: true, message: `${changes.length} 件の売価を、利益率 ${pct}% になる額に変えました。`, before: changes.map((x) => ({ id: x.c.id, price: x.c.price })) };
+}
+
+/** まとめて変えた売価を元に戻す（同じシリーズの構成だけ） */
+export async function restorePrices(userId: number, seriesId: number, before: unknown): Promise<{ ok: boolean; message: string }> {
+  const list = Array.isArray(before) ? before : [];
+  const rows = list
+    .map((b) => b as { id?: unknown; price?: unknown })
+    .filter((b): b is { id: number; price: number | null } => Number.isSafeInteger(b.id) && (b.price === null || (Number.isSafeInteger(b.price) && (b.price as number) > 0 && (b.price as number) <= MAX_PRICE)));
+  if (rows.length === 0 || rows.length > 500) return { ok: false, message: "元に戻す内容が読めません。" };
+  const n = await withActor({ kind: "user", userId }, async (c) => {
+    let k = 0;
+    for (const r of rows) k += (await c.query(`UPDATE core.listing_children SET price = $2 WHERE id = $1 AND series_id = $3`, [r.id, r.price, seriesId])).rowCount ?? 0;
+    return k;
+  });
+  return { ok: true, message: `${n} 件の売価を元に戻しました。` };
 }
