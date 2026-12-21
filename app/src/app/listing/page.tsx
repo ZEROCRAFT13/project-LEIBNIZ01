@@ -5,6 +5,7 @@ import { Card, Loading, Tag } from "@/components/ui";
 import { requireManager } from "@/lib/auth/session";
 import { getLedgerSummary } from "@/lib/listing/ledger";
 import { planLedgerSkus, type PlanRow } from "@/lib/listing/ledger-skus";
+import { CreateSeriesForm } from "./create-series";
 import { ApplySkusButton } from "./forms";
 
 export const metadata: Metadata = { title: "出品台帳" };
@@ -32,8 +33,9 @@ async function Ledger() {
   return (
     <>
       <Card title="シリーズ（親 ASIN）" aside={`${series.length}件`}>
+        <CreateSeriesForm />
         {series.length === 0 ? (
-          <p className="px-5 py-4 text-sm text-stone-600">まだありません。「取り込み」のタブで、前の台帳のバックアップを取り込んでください。</p>
+          <p className="px-5 py-4 text-sm text-stone-600">まだありません。上で作るか、「取り込み」のタブで前の台帳のバックアップを取り込んでください。</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[48rem] text-sm">

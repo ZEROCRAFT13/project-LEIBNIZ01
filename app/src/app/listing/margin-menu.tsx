@@ -118,7 +118,22 @@ export function MarginMenu({
 }
 
 /** まとめて：列の見出しのボタン。出品する構成すべて（組み合わせ不可・出品しないは対象外）。変えたあと「元に戻す」 */
-export function MarginAllMenu({ seriesId, targetPct, ranges }: { seriesId: number; targetPct: number; ranges: { pct: number; lo: number | null; hi: number | null; count: number }[] }) {
+export function MarginAllMenu({
+  seriesId,
+  targetPct,
+  ranges,
+  childIds = null,
+  label = "利益・利益率",
+  title = "出品する構成の売価をまとめて変える",
+}: {
+  seriesId: number;
+  targetPct: number;
+  ranges: { pct: number; lo: number | null; hi: number | null; count: number }[];
+  /** 選んだ構成だけ（null ならシリーズの出品する構成すべて） */
+  childIds?: number[] | null;
+  label?: string;
+  title?: string;
+}) {
   const { open, setOpen, ref } = usePopover();
   const [pending, start] = useTransition();
   const [toast, setToast] = useState<{ ok: boolean; message: string; before?: { id: number; price: number | null }[] } | null>(null);
@@ -132,12 +147,12 @@ export function MarginAllMenu({ seriesId, targetPct, ranges }: { seriesId: numbe
         onClick={() => setOpen((o) => !o)}
         className="inline-flex items-center gap-1 rounded-md border border-stone-300 bg-white px-2 py-1 text-xs font-medium"
       >
-        利益・利益率 <span aria-hidden className="text-[10px] text-stone-500">▾</span>
+        {label} <span aria-hidden className="text-[10px] text-stone-500">▾</span>
       </button>
       {open && (
         <div role="menu" className={menuCls}>
           <div className="border-b border-stone-200 px-2 pb-2 pt-1">
-            <b className="text-sm">出品する構成の売価をまとめて変える</b>
+            <b className="text-sm">{title}</b>
             <span className="block text-xs text-stone-600">利益率を選ぶと、それぞれの原価から売価を入れ直します（単価がそろっていない構成はそのまま）。</span>
           </div>
           {ranges.map((r) => (
@@ -149,7 +164,7 @@ export function MarginAllMenu({ seriesId, targetPct, ranges }: { seriesId: numbe
               className={itemCls}
               onClick={() => {
                 setOpen(false);
-                start(async () => setToast(await marginPricesAction(seriesId, r.pct, null)));
+                start(async () => setToast(await marginPricesAction(seriesId, r.pct, childIds)));
               }}
             >
               <span className="font-medium">

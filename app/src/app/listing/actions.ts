@@ -12,6 +12,7 @@ import { saveListingFile } from "@/lib/listing/files";
 import { savePartImage, saveSeriesImageGen, saveSharedImageGen, setGenDefaults, setLogo, setPartPhoto } from "@/lib/listing/images";
 import { confirmPriceColumn, runExport, saveColumnRule, undoExport, uploadTemplate, type Preset } from "@/lib/listing/export";
 import { parseLedgerBackup } from "@/lib/listing/ledger-import-calc";
+import { importNeedsConfirm } from "@/lib/listing/edit";
 
 // 出品台帳のバックアップ（JSON）を取り込む。代表・管理者だけ。
 
@@ -24,6 +25,9 @@ export async function importLedgerAction(_prev: ImportState, formData: FormData)
   const file = formData.get("file");
   if (!(file instanceof File) || file.size === 0) return { ok: false, message: "ファイルが選ばれていません。", notes: [] };
   if (file.size > MAX_BYTES) return { ok: false, message: "ファイルが大きすぎます（20MB まで）。", notes: [] };
+  // アプリで直したあとの取り込み直しは、上書きで消えるので確かめてから
+  if ((await importNeedsConfirm()) && formData.get("overwrite") !== "yes")
+    return { ok: false, message: "最後の取り込みのあと、アプリで台帳を直しています。取り込み直すと、その分が消えます。消してよければ「アプリで直した分を消して上書きする」に印を付けてください。", notes: [] };
   const parsed = parseLedgerBackup(await file.text());
   if (!parsed.ok) return { ok: false, message: parsed.message, notes: [] };
   const name = String(formData.get("fileName") ?? file.name).slice(0, 200);

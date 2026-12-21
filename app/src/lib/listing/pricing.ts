@@ -64,6 +64,8 @@ export type PricedChild = {
   prev: number | null;
   ev: PriceEval;
   suggested: number | null;
+  /** この構成だけの原価の調整（円） */
+  adj: number;
   /** 利益率ごとの売価（5%刻み） */
   options: MarginOption[];
   issues: PriceIssue[];
@@ -154,6 +156,7 @@ export async function getSeriesPricing(seriesId: number): Promise<{ settings: Pr
       prev,
       ev,
       suggested: cost.missing.length === 0 ? suggestPrice(settings, cost.base) : null,
+      adj: Number(c.adj),
       // 単価がそろっていない構成は、利益率から売価を出せない
       options: cost.missing.length === 0 ? marginOptions(settings, cost.base) : marginOptions(settings, cost.base).map((o) => ({ ...o, price: null, profit: null })),
       issues: c.enabled ? priceIssues(settings, { missing: cost.missing, price, ev, prev, ackLoss: c.ack_loss === null ? null : Number(c.ack_loss), ackJump: c.ack_jump === null ? null : Number(c.ack_jump) }) : [],

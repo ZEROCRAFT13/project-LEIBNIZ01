@@ -47,6 +47,7 @@ export function SeriesSwitch({ series }: { series: { id: number; name: string; c
     { sub: "", label: "構成と売価" },
     { sub: "/texts", label: "タイトル・SKU・説明文" },
     { sub: "/images", label: "商品画像" },
+    { sub: "/settings", label: "シリーズの設定" },
   ];
   return (
     <div className="flex flex-col gap-3 px-4 pt-4 sm:px-8">
