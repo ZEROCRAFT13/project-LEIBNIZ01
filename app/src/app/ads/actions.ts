@@ -6,7 +6,7 @@ import { addAiNotes } from "@/lib/amazon-ads/ai-notes";
 import { approveProposal, generateProposals, rejectProposal, setTargetRatioPct } from "@/lib/amazon-ads/proposals";
 import { createFromDraft, discardDraft, loadSbAssets, recommendKeywords, recommendProductTargets, saveDraft, saveSbDraft, saveSdDraft, type ProductTargetRecs, type SbAssets } from "@/lib/amazon-ads/create";
 import type { KeywordRec, SbFormat } from "@/lib/amazon-ads/create-calc";
-import { EXTRA_GROUPS_MAX, parseDraftForm, parseExtraGroupsForm, parseListingIds, parseSbForm, parseSdForm } from "@/lib/amazon-ads/create-calc";
+import { EXTRA_GROUPS_MAX, parseDraftForm, parseEndsAt, parseExtraGroupsForm, parseListingIds, parseSbForm, parseSdForm } from "@/lib/amazon-ads/create-calc";
 import { redirect } from "next/navigation";
 import { planWithClaude } from "@/lib/amazon-ads/plan";
 import { setBudgetCap, setSubcap } from "@/lib/amazon-ads/cap";
@@ -159,6 +159,10 @@ export async function saveDraftAction(_prev: AdsActionState, formData: FormData)
     targets: formData.get("targets"),
   });
   if (!v.ok) return v;
+  // セール専用のキャンペーンの終わる日時（追加設計書 7章）
+  const ends = parseEndsAt(formData.get("endsAt"), new Date());
+  if (!ends.ok) return ends;
+  v.value.endsAt = ends.endsAt;
   if (v.value.targeting === "manual") {
     // 手で足す広告グループ（追加設計書 6章）
     const count = Math.min(EXTRA_GROUPS_MAX + 1, Number(formData.get("extraCount") ?? 0) || 0);

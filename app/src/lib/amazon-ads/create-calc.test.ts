@@ -1,6 +1,7 @@
 // 新しい広告の作成：入力の確かめ方と、Ads API v1 に送る中身（作ったダミーの値）
 import { describe, expect, it } from "vitest";
 import {
+  parseEndsAt,
   parseExtraGroupsForm,
   createAdBody,
   createAdGroupBody,
@@ -419,5 +420,21 @@ describe("手で足す広告グループ（追加設計書 6章）", () => {
     expect(parseExtraGroupsForm([{ name: "a", keywords: "", listingIds: ["1"] }], [1])).toMatchObject({ ok: false, message: expect.stringContaining("キーワード") });
     expect(parseExtraGroupsForm([{ name: "a", keywords: "x", listingIds: ["1"] }, { name: "a", keywords: "y", listingIds: ["1"] }], [1])).toMatchObject({ ok: false, message: expect.stringContaining("重なって") });
     expect(parseExtraGroupsForm(Array.from({ length: 10 }, (_, i) => ({ name: `g${i}`, keywords: "x", listingIds: ["1"] })), [1])).toMatchObject({ ok: false });
+  });
+});
+
+describe("セール専用のキャンペーンの終わる日時（追加設計書 7章）", () => {
+  const now = new Date("2026-12-21T03:00:00Z"); // 日本時間 12:00
+  it("画面の日時は日本時間。空なら終わりなし。1時間より先・92日以内", () => {
+    expect(parseEndsAt("", now)).toEqual({ ok: true, endsAt: null });
+    expect(parseEndsAt("2026-12-24T23:59", now)).toEqual({ ok: true, endsAt: new Date("2026-12-24T14:59:00Z") });
+    expect(parseEndsAt("2026-12-21T12:30", now)).toMatchObject({ ok: false, message: expect.stringContaining("1時間") });
+    expect(parseEndsAt("2027-04-01T00:00", now)).toMatchObject({ ok: false, message: expect.stringContaining("92日") });
+    expect(parseEndsAt("12/24", now)).toMatchObject({ ok: false });
+  });
+  it("作るときは Amazon のキャンペーンの終了日時にする", () => {
+    const b = createCampaignBody({ name: "テスト セール専用", targeting: "auto", dailyBudget: 1000, endsAt: new Date("2026-12-24T14:59:00Z") }, now);
+    expect(b.campaigns[0]).toMatchObject({ startDateTime: "2026-12-21T03:00:00Z", endDateTime: "2026-12-24T14:59:00Z" });
+    expect(createCampaignBody({ name: "x", targeting: "auto", dailyBudget: 1000 }, now).campaigns[0]).not.toHaveProperty("endDateTime");
   });
 });

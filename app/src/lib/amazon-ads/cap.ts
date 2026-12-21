@@ -8,10 +8,13 @@ import { query, withActor } from "@/lib/db";
 export type CapStatus = { cap: number | null; used: number; drafts: number; room: number | null; setAt: Date | null };
 
 /** 上限と、配信中のキャンペーンの予算の合計・まだ作っていない下書きの予算の合計・残り */
+/** 配信中に数えるキャンペーン：有効で、セール専用の終わる日時（このシステムで作ったもの）を過ぎていない */
+const LIVE = `upper(c.state) = 'ENABLED' AND NOT EXISTS (SELECT 1 FROM core.ad_campaign_drafts d WHERE d.campaign_id = c.campaign_id AND d.ends_at <= now())`;
+
 export async function budgetCapStatus(): Promise<CapStatus> {
   const [[c], [u], [d]] = await Promise.all([
     query<{ daily_cap: number; set_at: Date }>(`SELECT daily_cap, set_at FROM core.ad_budget_cap WHERE id = 1`),
-    query<{ n: number }>(`SELECT coalesce(sum(daily_budget), 0)::int AS n FROM core.ad_campaigns WHERE upper(state) = 'ENABLED'`),
+    query<{ n: number }>(`SELECT coalesce(sum(daily_budget), 0)::int AS n FROM core.ad_campaigns c WHERE ${LIVE}`),
     query<{ n: number }>(`SELECT coalesce(sum(daily_budget), 0)::int AS n FROM core.ad_campaign_drafts WHERE status IN ('draft', 'failed') AND campaign_id IS NULL`),
   ]);
   const cap = c ? c.daily_cap : null;
@@ -95,7 +98,7 @@ export type SubcapStatus = Record<Grp, { cap: number | null; used: number }>;
 export async function subcapStatus(): Promise<SubcapStatus> {
   const [caps, live, groups] = await Promise.all([
     query<{ grp: Grp; daily_cap: number }>(`SELECT grp, daily_cap FROM core.ad_budget_subcaps`),
-    query<{ campaign_id: string; b: number }>(`SELECT campaign_id, coalesce(daily_budget, 0)::int AS b FROM core.ad_campaigns WHERE upper(state) = 'ENABLED'`),
+    query<{ campaign_id: string; b: number }>(`SELECT campaign_id, coalesce(daily_budget, 0)::int AS b FROM core.ad_campaigns c WHERE ${LIVE}`),
     campaignGroups(),
   ]);
   const out: SubcapStatus = { pc: { cap: null, used: 0 }, parts: { cap: null, used: 0 } };

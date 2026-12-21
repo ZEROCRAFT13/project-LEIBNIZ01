@@ -51,7 +51,7 @@ export type SpTargeting = "auto" | "manual" | "product";
 /** listingIds：広告する出品（SKU）。1つのキャンペーンに複数入れられる（バリエーションの子など）。listingId は最初のもの。spTargets は商品ターゲティングだけ */
 /** 追加の広告グループ（SP マニュアル。GPU ごとのスペック指名など。追加設計書 6章） */
 export type ExtraGroup = { key: string; name: string; listingIds: number[]; keywords: DraftKeyword[] };
-export type DraftInput = { targeting: SpTargeting; name: string; listingId: number; listingIds: number[]; dailyBudget: number; defaultBid: number; keywords: DraftKeyword[]; spTargets?: SpTarget[]; extraGroups?: ExtraGroup[] };
+export type DraftInput = { targeting: SpTargeting; name: string; listingId: number; listingIds: number[]; dailyBudget: number; defaultBid: number; keywords: DraftKeyword[]; spTargets?: SpTarget[]; extraGroups?: ExtraGroup[]; endsAt?: Date | null };
 
 /** 広告する出品の並び（重なりは1つに）。空・多すぎる・形のちがうものは null */
 export function parseListingIds(v: unknown[]): number[] | null {
@@ -104,6 +104,22 @@ export function parseDraftForm(f: {
   return { ok: true, value: { targeting, name, listingId, listingIds, dailyBudget, defaultBid, keywords } };
 }
 
+/**
+ * セール専用のキャンペーンの終わる日時（画面の「YYYY-MM-DDTHH:mm」は日本時間）。空なら終わりなし。
+ * 1時間より先・92日以内（Amazon の日付は分まで）
+ */
+export function parseEndsAt(v: unknown, now: Date): { ok: true; endsAt: Date | null } | { ok: false; message: string } {
+  const s = typeof v === "string" ? v.trim() : "";
+  if (s === "") return { ok: true, endsAt: null };
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(s);
+  if (!m) return { ok: false, message: "終わる日時の形が読めません。" };
+  const t = Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:00+09:00`);
+  if (!Number.isFinite(t)) return { ok: false, message: "終わる日時の形が読めません。" };
+  if (t < now.getTime() + 3_600_000) return { ok: false, message: "終わる日時は、いまから1時間より先にしてください。" };
+  if (t > now.getTime() + 92 * 86_400_000) return { ok: false, message: "終わる日時は92日以内にしてください。" };
+  return { ok: true, endsAt: new Date(t) };
+}
+
 /** マニュアルの下書きに足す広告グループ（手で作るとき。追加設計書 6章）。9つまで（主力と合わせて10）。出品はキャンペーンの出品の中から */
 export const EXTRA_GROUPS_MAX = 9;
 export function parseExtraGroupsForm(
@@ -141,7 +157,7 @@ export const SP_TARGETING_NAME: Record<SpTargeting, string> = { auto: "オート
 const SP = "SPONSORED_PRODUCTS";
 
 /** キャンペーン：オートは Amazon にターゲットを作らせる（autoCreateTargets）。開始は今 */
-export function createCampaignBody(d: { name: string; targeting: SpTargeting; dailyBudget: number }, now: Date) {
+export function createCampaignBody(d: { name: string; targeting: SpTargeting; dailyBudget: number; endsAt?: Date | null }, now: Date) {
   return {
     campaigns: [
       {
@@ -152,6 +168,8 @@ export function createCampaignBody(d: { name: string; targeting: SpTargeting; da
         // 配信する国（Amazon.co.jp）。Amazon は countries か marketplaceId のどちらかを求める
         countries: ["JP"],
         startDateTime: now.toISOString().replace(/\.\d{3}Z$/, "Z"),
+        // セール専用のキャンペーン（追加設計書 7章）：終わる日時を過ぎたら Amazon が配信を止める
+        ...(d.endsAt ? { endDateTime: d.endsAt.toISOString().replace(/\.\d{3}Z$/, "Z") } : {}),
         autoCreationSettings: { autoCreateTargets: d.targeting === "auto" },
         budgets: [{ budgetType: "MONETARY", recurrenceTimePeriod: "DAILY", budgetValue: { monetaryBudgetValue: { monetaryBudget: { value: d.dailyBudget } } } }],
       },

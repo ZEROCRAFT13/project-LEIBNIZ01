@@ -32,12 +32,15 @@ export function NewCampaignForm({
   month,
   capRoom,
   initial,
+  sale,
 }: {
   listings: Listing[];
   month: string;
   capRoom: number | null;
   /** 「マニュアルを作る」案から来たとき：マニュアル・出品・キーワードを入れておく */
   initial?: { listingIds: string[]; keywords: string } | null;
+  /** 機種を選ぶセールから来たとき：終わる日時を目立たせる */
+  sale?: boolean;
 }) {
   const [state, action, pending] = useActionState(saveDraftAction, null);
   const [kind, setKind] = useState<Kind>(initial ? "manual" : "auto");
@@ -237,6 +240,13 @@ export function NewCampaignForm({
           <span className="font-bold">1日の予算（円）</span>
           <input name="dailyBudget" type="number" min={100} step={100} defaultValue={1000} className={`${input} w-36 text-right font-mono`} />
         </label>
+        {(kind === "auto" || kind === "manual" || kind === "product") && (
+          <label className={`flex flex-col gap-1.5 text-sm ${sale ? "rounded-md bg-[#fdebd9] px-2 py-1" : ""}`}>
+            <span className="font-bold">終わる日時（セール専用のときだけ）</span>
+            <input name="endsAt" type="datetime-local" className={`${input} w-56 font-mono`} />
+            <span className="text-xs text-stone-600">日本時間。この日時に Amazon が配信を止めます。空なら終わりなし。</span>
+          </label>
+        )}
         <label className="flex flex-col gap-1.5 text-sm">
           <span className="font-bold">入札（円）</span>
           <input name="defaultBid" type="number" min={2} step={1} defaultValue={50} className={`${input} w-28 text-right font-mono`} />
