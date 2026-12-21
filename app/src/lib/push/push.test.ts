@@ -9,10 +9,10 @@ const stamp = String(Date.now()).slice(-8);
 const sub = (n: string) => ({ endpoint: `https://push.example.test/${stamp}-${n}`, keys: { p256dh: "B".repeat(87), auth: "a".repeat(22) } });
 const sent: { endpoint: string; payload: string }[] = [];
 const sender =
-  (status: (endpoint: string) => number): Sender =>
+  (status: (endpoint: string, payload: string) => number): Sender =>
   async (s, payload) => {
     sent.push({ endpoint: s.endpoint, payload });
-    return status(s.endpoint);
+    return status(s.endpoint, payload);
   };
 
 beforeAll(async () => {
@@ -42,7 +42,8 @@ describe("スマホへの知らせ", () => {
       createTask(c, { kind: "system" }, { title: "ふつうの ToDo", roleCode: "ceo", sourceKind: "system", sourceRef: `other:${stamp}` }),
     );
     sent.length = 0;
-    const r = await pushUrgentTasks(sender((e) => (e.endsWith("-gone") ? 410 : 201)));
+    // 「使えない宛先」はこのテストの ToDo を送ったときだけ 410 にする（ほかのテストのセールの ToDo が先に送られても消えないように）
+    const r = await pushUrgentTasks(sender((e, payload) => (e.endsWith("-gone") && payload.includes("テスト セール：予算を戻す") ? 410 : 201)));
     expect(r.tasks).toBeGreaterThanOrEqual(1);
     const mine = sent.filter((x) => x.endpoint.includes(stamp) && x.payload.includes("テスト セール：予算を戻す")); // ほかのテストのセールの ToDo も送られる
     expect(mine.map((x) => x.endpoint.split("-").pop()).sort()).toEqual(["a", "gone"]);

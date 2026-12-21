@@ -21,6 +21,8 @@ import { countMySubscriptions, pushPublicKey } from "@/lib/push/push";
 import { PushControl } from "./push";
 import { budgetCapStatus, subcapStatus } from "@/lib/amazon-ads/cap";
 import { componentTermCandidates } from "@/lib/amazon-ads/component-route";
+import { relevanceApprovalWeeks } from "@/lib/amazon-ads/relevance";
+import { AUTO_RULE, type RateWeek } from "@/lib/amazon-ads/relevance-calc";
 import type { RouteCandidate } from "@/lib/amazon-ads/component-route-calc";
 import { pacingView, type PacingView } from "@/lib/amazon-ads/pacing";
 import { jstHourMinute, PERIOD_LABEL, periodOf } from "@/lib/amazon-ads/pacing-calc";
@@ -73,7 +75,12 @@ async function Ads() {
   ]);
   const [pacing, campaigns, s30, s90] = await Promise.all([pacingView(), listCampaigns(), seriesSummary(30), seriesSummary(90)]);
   const [policies, roles, diagnosis, sales, subcaps, sellable] = await Promise.all([getSeriesPolicies(), listSkuRoles(), latestDiagnosis(), listSales(), subcapStatus(), sellableBySeries()]);
-  const [componentTerms, manualNeeded, pushDevices] = await Promise.all([componentTermCandidates(), listManualNeeded(), countMySubscriptions(viewer.user.id)]);
+  const [componentTerms, manualNeeded, pushDevices, relevanceRate] = await Promise.all([
+    componentTermCandidates(),
+    listManualNeeded(),
+    countMySubscriptions(viewer.user.id),
+    relevanceApprovalWeeks(),
+  ]);
   const viab = roles.some((r) => r.kind === "parts") ? await partsViability(ratio) : new Map<number, Viability>();
   const saleResults = new Map(await Promise.all(sales.filter((x) => x.status === "ended").slice(0, 5).map(async (x) => [x.id, await saleResult(x)] as const)));
   const saleBudget = open.filter((p) => p.kind === "budget" && p.status === "proposed" && p.reason.startsWith("セール「"));
@@ -361,6 +368,7 @@ async function Ads() {
       <PushControl publicKey={pushPublicKey()} devices={pushDevices} />
       <SalesSection sales={sales} results={saleResults} campaigns={campaigns.filter((c) => c.adProduct === "sp" && c.state === "ENABLED").map((c) => ({ id: c.campaignId, name: c.name }))} />
       <DiagnosisSection d={diagnosis} />
+      <RelevanceRateSection r={relevanceRate} />
       <RolesSection roles={roles} names={new Map(s90.rows.map((r) => [r.key, r.name]))} viab={viab} />
       <ManualNeededSection rows={manualNeeded} />
       <ComponentTermsSection rows={componentTerms} />
@@ -757,6 +765,46 @@ function RolesSection({ roles, names, viab }: { roles: SkuRoleRow[]; names: Map<
                     );
                   })()}
                 </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+/** 関連性の除外を自動にするかの材料（追加設計書 11章）。読むだけ。自動にするかは代表が決める（CLAUDE.md ルール4の書き換えが要る） */
+function RelevanceRateSection({ r }: { r: { weeks: RateWeek[]; ready: boolean; streak: number } }) {
+  if (r.weeks.length === 0) return null;
+  return (
+    <section aria-labelledby="rel-rate-h" className="flex flex-col gap-3">
+      <h2 id="rel-rate-h" className="text-lg font-bold">関連性の除外：承認した割合（週ごと）</h2>
+      <p className="text-sm leading-6 text-stone-700">
+        Claude が「関係ない」と仕分けた語句の除外の案を、どれだけ承認したか。承認した割合 ＝ 承認 ÷（承認＋却下）。目安：終わった週が{AUTO_RULE.weeks}週続けて、決めた案が{AUTO_RULE.minDecided}件以上・承認した割合が{AUTO_RULE.overPct}%を超えたら、自動にするかを決める。
+      </p>
+      <p className={`text-sm font-medium ${r.ready ? "text-[#1d5b2a]" : "text-stone-700"}`}>
+        {r.ready ? `目安を${AUTO_RULE.weeks}週続けて満たしました。自動にするかを決められます。` : `目安を満たした週：${r.streak}／${AUTO_RULE.weeks}週（続けて）`}
+      </p>
+      <div className="overflow-x-auto rounded-lg border border-stone-300 bg-white">
+        <table className="w-full min-w-[32rem] text-sm">
+          <thead className="text-left text-stone-600">
+            <tr className="border-b border-stone-300">
+              <th className="px-4 py-2 font-medium">週（月曜から）</th>
+              <th className="px-4 py-2 text-right font-medium">承認</th>
+              <th className="px-4 py-2 text-right font-medium">却下</th>
+              <th className="px-4 py-2 text-right font-medium">期限切れ</th>
+              <th className="px-4 py-2 text-right font-medium">承認した割合</th>
+            </tr>
+          </thead>
+          <tbody>
+            {r.weeks.map((w) => (
+              <tr key={w.week} className="border-b border-stone-200 last:border-b-0">
+                <td className="px-4 py-2 font-mono text-xs">{w.week}</td>
+                <td className="px-4 py-2 text-right tabular-nums">{w.approved}</td>
+                <td className="px-4 py-2 text-right tabular-nums">{w.rejected}</td>
+                <td className="px-4 py-2 text-right tabular-nums">{w.expired}</td>
+                <td className="px-4 py-2 text-right tabular-nums">{w.ratePct === null ? "—" : `${w.ratePct}%`}</td>
               </tr>
             ))}
           </tbody>

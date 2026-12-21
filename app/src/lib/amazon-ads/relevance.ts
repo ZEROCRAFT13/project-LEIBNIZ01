@@ -4,7 +4,8 @@ import { extractJson, numbersFromInput } from "@/lib/ai/claude-calc";
 import type { Prompt } from "@/lib/ai/jobs";
 import { isComponentOnlyTerm, partModelTokens } from "@/lib/amazon-ads/judge-calc";
 import { seriesKeysOfSkus } from "@/lib/amazon-ads/policy";
-import { RELEVANCE, isProtectedTerm, parseRelevance, termNorm } from "@/lib/amazon-ads/relevance-calc";
+import { RELEVANCE, autoReady, isProtectedTerm, parseRelevance, termNorm, weeklyRelevanceRate, type RateWeek } from "@/lib/amazon-ads/relevance-calc";
+import { weekStart } from "@/lib/amazon-ads/policy-calc";
 import { brandName } from "@/lib/brand";
 import { query, withActor } from "@/lib/db";
 import { todayJst } from "@/lib/format";
@@ -129,4 +130,18 @@ export async function classifyTermsIfDue(now: Date = new Date(), opts: { force?:
 export async function unrelatedTerms(): Promise<Map<string, string>> {
   const rows = await query<{ series_key: string; term_norm: string; reason: string }>(`SELECT series_key, term_norm, reason FROM core.ad_term_relevance WHERE verdict = 'unrelated'`);
   return new Map(rows.map((r) => [`${r.series_key}\u0000${r.term_norm}`, r.reason]));
+}
+
+/** 関連性の除外の案の、週ごとの承認した割合（直近12週。追加設計書 11章）。読むだけ */
+export async function relevanceApprovalWeeks(now: Date = new Date()): Promise<{ weeks: RateWeek[]; ready: boolean; streak: number }> {
+  const thisWeek = weekStart(todayJst(now));
+  const rows = await query<{ week: string; status: string }>(
+    `SELECT to_char(date_trunc('week', (coalesce(decided_at, created_at) AT TIME ZONE 'Asia/Tokyo')), 'YYYY-MM-DD') AS week, status
+       FROM core.ad_change_proposals
+      WHERE kind = 'keyword_negative' AND basis ->> 'basisKind' = '関連性' AND status <> 'proposed'
+        AND coalesce(decided_at, created_at) >= ($1::date - 84)::timestamp AT TIME ZONE 'Asia/Tokyo'`,
+    [thisWeek],
+  );
+  const weeks = weeklyRelevanceRate(rows);
+  return { weeks, ...autoReady(weeks, thisWeek) };
 }
