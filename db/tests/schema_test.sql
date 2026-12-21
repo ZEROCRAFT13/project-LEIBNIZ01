@@ -1642,9 +1642,10 @@ INSERT INTO core.gmail_messages (message_id, connection_id, result, detail, shop
 SELECT '18c2f0a1b2c3d4f9', id, 'error', '読めない', 'ソフマップ' FROM core.gmail_connections;
 SELECT pg_temp.check((SELECT id IS NOT NULL FROM core.gmail_messages WHERE message_id = '18c2f0a1b2c3d4f9'), 'メールの記録に番号が付く（アプリの役割でも入れられる）');
 SELECT pg_temp.check((SELECT count(*) = count(id) FROM core.gmail_messages), '前からある記録にも番号が付いている');
+-- 0090 から、決まったショップ以外のメールも AI が読むので、ショップの名前は空でなければよい
 SELECT pg_temp.expect_error(
-  $$UPDATE core.gmail_messages SET shop = 'どこかの店' WHERE message_id = '18c2f0a1b2c3d4f9'$$,
-  'メールのショップに、決まっていない名前を入れる');
+  $$UPDATE core.gmail_messages SET shop = '  ' WHERE message_id = '18c2f0a1b2c3d4f9'$$,
+  'メールのショップを空白にする');
 RESET ROLE;
 
 -- ---------- ローカルLLMが読んだ発送の知らせ（0049_mail_event_by_ai） ----------
@@ -2355,5 +2356,15 @@ UPDATE core.listing_settings SET app_edited_at = now() WHERE id = 1;
 RESET app.actor_kind;
 RESET ROLE;
 SELECT pg_temp.check((SELECT app_edited_at IS NOT NULL FROM core.listing_settings WHERE id = 1), 'アプリが台帳を直した時刻を残せる');
+
+-- ---------- 後仕入れの自動化（0090_purchase_auto） ----------
+SELECT pg_temp.check((SELECT count(*) = 3 FROM information_schema.columns WHERE table_schema = 'core' AND table_name = 'purchase_drafts' AND column_name IN ('supplier_name', 'line_hints', 'auto_note')), '下書きに仕入先の名前・明細の見立て・自動で確定した理由がある');
+SELECT pg_temp.check((SELECT count(*) = 2 FROM information_schema.columns WHERE table_schema = 'core' AND column_name = 'auto_created' AND table_name IN ('suppliers', 'part_models')), '自動で作った仕入先・部品に印がある');
+SET ROLE zb_app;
+SET app.actor_kind = 'system';
+SELECT pg_temp.expect_error($$UPDATE core.purchase_drafts SET line_hints = '{}'::jsonb WHERE false OR id = (SELECT min(id) FROM core.purchase_drafts)$$, '明細の見立てを配列でない形で入れる');
+RESET app.actor_kind;
+RESET ROLE;
+SELECT pg_temp.check((SELECT pg_get_constraintdef(oid) LIKE '%classify_purchase_lines%' FROM pg_constraint WHERE conname = 'ai_jobs_kind_check'), 'AI の仕事に「仕入れの明細の仕分け」がある');
 
 \echo ALL TESTS PASSED

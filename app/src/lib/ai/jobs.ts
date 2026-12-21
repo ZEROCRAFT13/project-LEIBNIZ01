@@ -10,7 +10,8 @@ import {
   READ_DOCUMENT_FORMAT,
   READABLE_IMAGES,
 } from "@/lib/ai/read-document-calc";
-import { AI_DRAFT_NOTE, MAIL_SHOPS, MAX_MAIL_CHARS, parseOrderMailReading, READ_ORDER_MAIL_FORMAT } from "@/lib/ai/read-order-mail-calc";
+import { AI_DRAFT_NOTE, MAIL_SHOPS, MAX_MAIL_CHARS, parseLineHint, parseOrderMailReading, READ_ORDER_MAIL_FORMAT, shopInfoOf, UNKNOWN_SHOP_PREFIX } from "@/lib/ai/read-order-mail-calc";
+import { PART_CATEGORIES, type LineHint } from "@/lib/order-mail";
 import { pdfText } from "@/lib/documents";
 import { readMailText, syncDraftTodo } from "@/lib/gmail/import";
 import { looksLikeShopMail, normalizeMailText } from "@/lib/order-mail";
@@ -178,7 +179,7 @@ const readDocument: JobKind = {
 
 export const READ_ORDER_MAIL_PROMPT: Prompt = {
   name: "read_order_mail",
-  version: 2,
+  version: 3,
   body: [
     "あなたはパソコン部品を仕入れる会社の係です。ショップから届いたメールを読み、書いてある値を JSON だけで返してください。",
     "mail_type：注文を受け付けた・確定したメールなら order、発送・出荷のお知らせなら shipping、配達済み・お届け済みのお知らせなら delivered、そのほか（広告など）は other",
@@ -188,6 +189,8 @@ export const READ_ORDER_MAIL_PROMPT: Prompt = {
     "total：お支払いの合計金額（税込・円・整数）。書いてある合計をそのまま読む",
     "tax：うち消費税（円・整数）。書いていなければ null",
     "lines：注文の明細。商品ごとに description（商品名・型番）、qty（数量）、unit_price（税込の単価。なければ null）、line_total（税込の金額）、kind（商品は item、送料・手数料は fee）",
+    "lines の商品ごとに、is_pc_part（パソコンの部品なら true。CPU・グラボ・マザーボード・メモリ・SSD・電源・CPUクーラー・ケース・ケースファン・OS。工具・梱包材・ケーブル・消耗品・送料などは false）、category（cpu・gpu・motherboard・memory・ssd・psu・cooler・case・fan・os・other のどれか）、maker（メーカー名。分からなければ null）、model_no（商品名に書いてある型番をそのまま。なければ null）も入れてください",
+    "shop_name：メールを送ってきたショップの名前（メールに書いてあるとおり）。分からなければ null",
     "shipments：発送のお知らせの荷物。荷物ごとに order_no（その荷物の注文番号）、carrier（yamato＝ヤマト運輸、sagawa＝佐川急便、japanpost＝日本郵便、seino＝西濃運輸、amazon＝Amazon の配送、other＝そのほか）、tracking_no（追跡番号・伝票番号・送り状番号）",
     "金額と番号は書いてあるとおりに読み、自分で計算したり作ったりしないでください。書いていない値は推測で埋めず null にしてください。",
     "お届け先・ご注文者の名前・住所・電話番号・メールアドレスは、どの項目にも入れないでください。",
@@ -210,13 +213,16 @@ const readOrderMail: JobKind = {
     const mail = await readMailText(row.message_id);
     if (!mail.ok) return { error: mail.error };
     const shop = row.shop ?? looksLikeShopMail(mail.text);
-    if (!shop || !MAIL_SHOPS[shop]) return { error: "対応しているショップのメールではありません" };
+    if (!shop) return { error: "ショップのメールではありません" };
     if (!row.shop) await c.query(`UPDATE core.gmail_messages SET shop = $2 WHERE id = $1`, [job.subjectId, shop]);
     const text = clipText(normalizeMailText(mail.text), MAX_MAIL_CHARS);
     return {
       messages: [
         { role: "system", content: READ_ORDER_MAIL_PROMPT.body },
-        { role: "user", content: `ショップ：${shop}\n次のメールを読んでください。\n---\n${text}` },
+        {
+          role: "user",
+          content: `ショップ：${MAIL_SHOPS[shop] ? shop : `不明（送り主：${shop.startsWith(UNKNOWN_SHOP_PREFIX) ? shop.slice(1) : shop}）`}\n次のメールを読んでください。\n---\n${text}`,
+        },
       ],
       format: READ_ORDER_MAIL_FORMAT,
     };
@@ -242,7 +248,7 @@ const readOrderMail: JobKind = {
     if (reading.mailType === "other") {
       await c.query(`UPDATE core.gmail_messages SET ai_read_at = now(), detail = $2 WHERE id = $1`, [
         job.subjectId,
-        `${row.shop}のメール。ローカルLLMの見立てでは、注文・発送のメールではない`,
+        `${row.shop}のメール。AI の見立てでは、注文・発送のメールではない`,
       ]);
       return { mailType: "other" };
     }
@@ -251,22 +257,27 @@ const readOrderMail: JobKind = {
       if (reading.events.length === 0) {
         await c.query(`UPDATE core.gmail_messages SET ai_read_at = now(), detail = $2 WHERE id = $1`, [
           job.subjectId,
-          `${row.shop}の${label}（ローカルLLMの見立て）。注文番号・追跡番号がメールに見つからないので、手で登録してください`,
+          `${row.shop}の${label}（AI の見立て）。注文番号・追跡番号がメールに見つからないので、手で登録してください`,
         ]);
         return { mailType: reading.mailType, events: 0, dropped: reading.dropped };
       }
-      const supplierName = MAIL_SHOPS[row.shop].supplierName;
+      const info = shopInfoOf(row.shop, null);
+      // 決まったショップでなければ、送り主のドメインで自動で作った仕入先を探す（注文のメールで作った仕入先と同じ名前にする）
+      const byDomain = row.shop.startsWith(UNKNOWN_SHOP_PREFIX)
+        ? (await c.query<{ name: string }>(`SELECT name FROM core.suppliers WHERE website = $1 ORDER BY id LIMIT 1`, [row.shop.slice(1)])).rows[0]?.name
+        : undefined;
+      const supplierName = byDomain ?? info.supplierName;
       for (const e of reading.events) {
         await c.query(
           `INSERT INTO core.purchase_mail_events (message_id, parser, supplier_name, order_no, event, carrier, tracking_no, occurred_at, by_ai)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true) ON CONFLICT DO NOTHING`,
-          [row.message_id, MAIL_SHOPS[row.shop].parser, supplierName, e.orderNo, e.event, e.carrier, e.trackingNo, row.received_at ?? new Date()],
+          [row.message_id, info.parser, supplierName, e.orderNo, e.event, e.carrier, e.trackingNo, row.received_at ?? new Date()],
         );
       }
       const shipped = reading.events.filter((e) => e.event === "shipped").length;
       await c.query(`UPDATE core.gmail_messages SET result = 'shipping', ai_read_at = now(), detail = $2 WHERE id = $1`, [
         job.subjectId,
-        `${row.shop}：ローカルLLMが読んだ${shipped > 0 ? `発送の知らせ（${shipped}個口）` : "配達済みの知らせ"}`,
+        `${row.shop}：AI が読んだ${shipped > 0 ? `発送の知らせ（${shipped}個口）` : "配達済みの知らせ"}`,
       ]);
       // 見つかった仕入れに反映する（下書きのままなら、確定されるのを待つ）
       await applyWaitingMailEvents(c);
@@ -277,12 +288,12 @@ const readOrderMail: JobKind = {
     if (!d.ok) {
       await c.query(`UPDATE core.gmail_messages SET result = 'duplicate', ai_read_at = now(), detail = $2 WHERE id = $1`, [
         job.subjectId,
-        `ローカルLLMが読んだ：${d.message}`.slice(0, 200),
+        `AI が読んだ：${d.message}`.slice(0, 200),
       ]);
       return { mailType: "order", duplicate: true };
     }
     await c.query(
-      `UPDATE core.gmail_messages SET result = 'draft', draft_id = $2, ai_read_at = now(), detail = 'ローカルLLMが読んで下書きを作った' WHERE id = $1`,
+      `UPDATE core.gmail_messages SET result = 'draft', draft_id = $2, ai_read_at = now(), detail = 'AI が読んで仕入れを作る' WHERE id = $1`,
       [job.subjectId, d.id],
     );
     await syncDraftTodo(c);
@@ -297,7 +308,78 @@ const readOrderMail: JobKind = {
   },
 };
 
-export const JOB_KINDS: Record<string, JobKind> = { ping, read_document: readDocument, read_order_mail: readOrderMail, draft_reply: replyDraftJob, classify_mail: classifyMailJob };
+
+// ---------- 後仕入れの自動化：仕入れの明細を「PC の部品か・種類・メーカー・型番」に仕分ける ----------
+//   入れるのは商品名と数量だけ（宛名・住所は入らない）。結果は下書きの line_hints に入れ、次の自動の確定で使う
+
+export const CLASSIFY_PURCHASE_LINES_PROMPT: Prompt = {
+  name: "classify_purchase_lines",
+  version: 1,
+  body: [
+    "あなたはパソコンを組み立てる会社の係です。ショップで買った商品の一覧を見て、商品ごとに JSON だけで答えてください。",
+    "lines：商品ごとに index（与えた番号）、is_pc_part（パソコンの部品なら true。CPU・グラボ・マザーボード・メモリ・SSD・電源・CPUクーラー・ケース・ケースファン・OS。工具・梱包材・ケーブル・消耗品・事務用品などは false）、category（cpu・gpu・motherboard・memory・ssd・psu・cooler・case・fan・os・other）、maker（メーカー名。分からなければ null）、model_no（商品名に書いてある型番をそのまま。なければ null）",
+    "型番は商品名に書いてあるものだけを使い、作らないでください。",
+  ].join("\n"),
+};
+
+const CLASSIFY_FORMAT = {
+  type: "object",
+  properties: {
+    lines: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          index: { type: "integer" },
+          is_pc_part: { type: "boolean" },
+          category: { type: "string", enum: [...PART_CATEGORIES] },
+          maker: { type: ["string", "null"] },
+          model_no: { type: ["string", "null"] },
+        },
+        required: ["index", "is_pc_part", "category", "maker", "model_no"],
+      },
+    },
+  },
+  required: ["lines"],
+} as const;
+
+const classifyPurchaseLines: JobKind = {
+  kind: "classify_purchase_lines",
+  prompt: CLASSIFY_PURCHASE_LINES_PROMPT,
+  containsPii: false,
+  async build(c, job) {
+    const d = (await c.query<{ lines: { description: string; qty: number; kind: string }[]; status: string }>(`SELECT lines, status FROM core.purchase_drafts WHERE id = $1`, [job.subjectId])).rows[0];
+    if (!d || d.status !== "open") return { error: "その下書きはもう閉じています" };
+    const list = d.lines.map((l, i) => (l.kind === "item" ? `${i}. ${l.description}（${l.qty}個）` : null)).filter(Boolean);
+    if (list.length === 0) return { error: "商品の明細がありません" };
+    return {
+      messages: [
+        { role: "system", content: CLASSIFY_PURCHASE_LINES_PROMPT.body },
+        { role: "user", content: `次の商品を仕分けてください。\n${list.join("\n")}` },
+      ],
+      format: CLASSIFY_FORMAT,
+    };
+  },
+  async accept(c, job, output) {
+    const d = (await c.query<{ lines: { description: string; kind: string }[]; status: string }>(`SELECT lines, status FROM core.purchase_drafts WHERE id = $1 FOR UPDATE`, [job.subjectId])).rows[0];
+    if (!d || d.status !== "open") return { note: "下書きはもう閉じていた" };
+    const o = (output ?? {}) as { lines?: unknown };
+    if (!Array.isArray(o.lines)) return null;
+    const hints: (LineHint | null)[] = d.lines.map(() => null);
+    for (const raw of o.lines.slice(0, 200)) {
+      const r = (raw ?? {}) as Record<string, unknown>;
+      const i = typeof r.index === "number" && Number.isInteger(r.index) ? r.index : -1;
+      if (i < 0 || i >= d.lines.length || d.lines[i].kind !== "item") continue;
+      hints[i] = parseLineHint(r, d.lines[i].description);
+    }
+    const missing = d.lines.filter((l, i) => l.kind === "item" && !hints[i]).length;
+    if (missing > 0) return null; // 足りなければもう一度
+    await c.query(`UPDATE core.purchase_drafts SET line_hints = $2 WHERE id = $1`, [job.subjectId, JSON.stringify(hints)]);
+    return { lines: hints.filter(Boolean).length, parts: hints.filter((h) => h?.isPart).length };
+  },
+};
+
+export const JOB_KINDS: Record<string, JobKind> = { ping, read_document: readDocument, read_order_mail: readOrderMail, draft_reply: replyDraftJob, classify_mail: classifyMailJob, classify_purchase_lines: classifyPurchaseLines };
 
 export function supportedKinds(): string[] {
   return Object.keys(JOB_KINDS);
