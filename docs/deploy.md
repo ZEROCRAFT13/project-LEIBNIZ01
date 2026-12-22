@@ -190,6 +190,21 @@ app.自社ドメイン.   A   （本番の IP）
 
    どれも秘密の値ではありません（鍵は Google Cloud の中だけにあります）。チャットに貼ってもらえれば、こちらで入れることもできます。
 5. はじめの1回は、HTTPS の証明書ができる前に反映が終わることがあります。そのときは Variables に `ZB_SMOKE_TEST` = `off` を入れておき、証明書ができたら消します。
+6. `main` を、PR からだけ変えられるようにする：「Settings」→「Rulesets」→「New ruleset」→「New branch ruleset」で次を入れ、「Create」を押す
+
+   | 項目 | 設定 |
+   | --- | --- |
+   | Ruleset Name | `main を守る` |
+   | Enforcement status | Active |
+   | Bypass list | 空のまま（自分を入れると、自分の権限で動くツールも素通りする） |
+   | Target branches | 「Include default branch」（`main` だけ） |
+   | Restrict deletions・Block force pushes | オン |
+   | Require a pull request before merging | オン。Required approvals は `0` |
+   | ほかのルール | オフ |
+
+   - 次の3つは、マージできなくなるので変えない：Required approvals を1以上にする（自分の PR は自分で承認できない）、Require status checks to pass をオンにする（「テスト」は `main` に入ったあとに動く）、Require linear history をオンにする（「Merge pull request」の形が使えなくなる）
+   - GitHub の画面で `main` のファイルを直接編集・アップロードすることは、できなくなる。ブランチに入れて PR にする
+   - 急いで外すときは、同じ画面で「main を守る」を開き、Enforcement status を「Disabled」にして保存する
 
 ## 手順8　はじめての反映
 
