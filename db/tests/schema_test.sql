@@ -2372,6 +2372,8 @@ SELECT pg_temp.check(
   (SELECT array_agg(core.share_of(1000, 3, k) ORDER BY k) = '{334,333,333}' AND (SELECT array_agg(core.share_of(-1000, 3, j) ORDER BY j) FROM generate_series(1, 3) j) = '{-334,-333,-333}'
      FROM generate_series(1, 3) k), '1個ずつに分けた額は、マイナスでも合計がぴったり合う');
 SET ROLE zb_app;
+-- 登録したあとの金額の変更は 0092 が守るので、ここは登録と同じトランザクションの中で確かめる
+BEGIN;
 INSERT INTO core.purchases (supplier_id, supplier_order_no, ordered_on, total_amount, tax_amount, payment_method)
 VALUES (1, 'SO-MINUS', '2026-12-10', 32000, 2909, 'card');
 CREATE TEMP VIEW mn AS SELECT id FROM core.purchases WHERE supplier_order_no = 'SO-MINUS';
@@ -2385,10 +2387,8 @@ INSERT INTO core.part_items (part_model_id, purchase_line_id, cost_excl_tax, cos
 SELECT pg_temp.check((SELECT array_agg(alloc_cost ORDER BY id) = '{-334,-333}' FROM core.part_items WHERE purchase_line_id = (SELECT id FROM mnl)),
   '入荷のとき、値引きを1個ずつに分けて引く');
 -- 入荷したあとにポイントの行を足す（税抜 200円）→ 入荷済みの部品にも当て直す
-BEGIN;
 INSERT INTO core.purchase_lines (purchase_id, part_model_id, description, qty, unit_price, unit_tax, extra_kind) SELECT id, NULL, 'ポイント', 1, -220, -20, 'points' FROM mn;
 UPDATE core.purchase_lines SET alloc_excl_tax = -1200 WHERE id = (SELECT id FROM mnl);
-COMMIT;
 INSERT INTO core.part_items (part_model_id, purchase_line_id, cost_excl_tax, cost_tax) SELECT 3, id, 10000, 1000 FROM mnl;
 SELECT pg_temp.check((SELECT sum(alloc_cost) = -1200 AND count(*) = 3 FROM core.part_items WHERE purchase_line_id = (SELECT id FROM mnl)),
   '入荷したあとに足したポイントも、入荷済みの部品に当て直し、全部入荷すると合計が合う');
@@ -2406,6 +2406,49 @@ SELECT pg_temp.expect_error($$INSERT INTO core.purchase_lines (purchase_id, part
 SELECT pg_temp.expect_error($$INSERT INTO core.purchase_lines (purchase_id, part_model_id, description, qty, unit_price, unit_tax, extra_kind) SELECT id, NULL, '値引き', 1, 500, 45, 'discount' FROM mn$$, '値引きをプラスにする');
 SELECT pg_temp.expect_error($$INSERT INTO core.purchase_lines (purchase_id, part_model_id, description, qty, unit_price, unit_tax, extra_kind) SELECT id, 3, 'ファン', 1, 500, 45, 'shipping' FROM mn$$, '部品の行に部品以外の種類を付ける');
 DROP VIEW mnl; DROP VIEW mn;
+COMMIT;
+RESET ROLE;
+
+-- ---------- 仕入れの金額を直した記録と守り（0092_purchase_corrections） ----------
+SET ROLE zb_app;
+INSERT INTO core.purchases (supplier_id, supplier_order_no, ordered_on, total_amount, tax_amount, payment_method) VALUES (1, 'SO-FIX', '2026-12-10', 11000, 1000, 'card');
+INSERT INTO core.purchase_lines (purchase_id, part_model_id, description, qty, unit_price, unit_tax) SELECT id, 3, 'ケースファン', 1, 11000, 1000 FROM core.purchases WHERE supplier_order_no = 'SO-FIX';
+CREATE TEMP VIEW fx AS SELECT id FROM core.purchases WHERE supplier_order_no = 'SO-FIX';
+SET app.actor_user_id = '1';
+SET app.actor_kind = 'system';
+SELECT pg_temp.expect_error($$INSERT INTO core.purchase_corrections (purchase_id, kind, reason, before, after, created_by) SELECT id, 'fix', '自動', '{}', '{}', 1 FROM fx$$, '自動の処理が直した記録を作る');
+SELECT pg_temp.expect_error($$UPDATE core.purchases SET total_amount = 10000 WHERE id = (SELECT id FROM fx)$$, '自動の処理が仕入れの合計を変える');
+SET app.actor_kind = 'ai';
+SELECT pg_temp.expect_error($$INSERT INTO core.purchase_corrections (purchase_id, kind, reason, before, after, created_by) SELECT id, 'fix', 'AI', '{}', '{}', 1 FROM fx$$, 'AI が直した記録を作る');
+SELECT pg_temp.expect_error($$UPDATE core.purchases SET tax_amount = 0 WHERE id = (SELECT id FROM fx)$$, 'AI が仕入れの消費税を変える');
+SELECT pg_temp.expect_error($$UPDATE core.purchase_lines SET unit_price = 1 WHERE purchase_id = (SELECT id FROM fx)$$, 'AI が明細の単価を変える');
+SELECT pg_temp.expect_error($$DELETE FROM core.purchase_lines WHERE purchase_id = (SELECT id FROM fx)$$, 'AI が明細を消す');
+SET app.actor_kind = 'user';
+SELECT pg_temp.expect_error($$UPDATE core.purchases SET total_amount = 10000 WHERE id = (SELECT id FROM fx)$$, '記録を残さずに合計を変える');
+SELECT pg_temp.expect_error($$INSERT INTO core.purchase_lines (purchase_id, description, qty, unit_price, unit_tax, extra_kind) SELECT id, '値引き', 1, -100, -9, 'discount' FROM fx$$, '記録を残さずに値引きの行を足す');
+SELECT pg_temp.expect_error($$INSERT INTO core.purchase_corrections (purchase_id, kind, reason, before, after, created_by) SELECT id, 'fix', '別の人', '{}', '{}', 2 FROM fx$$, 'ほかの人の名前で記録する');
+SELECT pg_temp.expect_error($$INSERT INTO core.purchase_corrections (purchase_id, kind, reason, before, after, created_by) SELECT id, 'fix', '  ', '{}', '{}', 1 FROM fx$$, '理由なしで直す');
+SELECT pg_temp.expect_error($$INSERT INTO core.purchase_corrections (purchase_id, kind, reason, before, after, created_by) SELECT id, 'keep', 'x', '{"total": 1}', '{"total": 2}', 1 FROM fx$$, '「このままでよい」で値を変える');
+SELECT pg_temp.expect_error($$INSERT INTO core.purchase_corrections (purchase_id, kind, reason, before, after, created_by) SELECT id, 'fix', 'x', '{}', '{}', 1 FROM core.purchases WHERE supplier_order_no = 'IMP-1'$$, '輸入の買い付けをここで直す');
+BEGIN;
+INSERT INTO core.purchase_corrections (purchase_id, kind, reason, before, after, created_by, txid) SELECT id, 'fix', '値引きの読み落とし', '{"total": 11000}', '{"total": 9900}', 1, 0 FROM fx;
+INSERT INTO core.purchase_lines (purchase_id, description, qty, unit_price, unit_tax, extra_kind) SELECT id, '値引き', 1, -1100, -100, 'discount' FROM fx;
+UPDATE core.purchase_lines SET alloc_excl_tax = -1000 WHERE purchase_id = (SELECT id FROM fx) AND part_model_id IS NOT NULL;
+UPDATE core.purchases SET total_amount = 9900, tax_amount = 900 WHERE id = (SELECT id FROM fx);
+COMMIT;
+SELECT pg_temp.check((SELECT total_amount = 9900 FROM core.purchases WHERE id = (SELECT id FROM fx)), '人が記録を残せば直せる');
+SELECT pg_temp.expect_error($$UPDATE core.purchases SET total_amount = 1 WHERE id = (SELECT id FROM fx)$$, '前に直した記録を使って、もう一度変える');
+SELECT pg_temp.expect_error($$UPDATE core.purchase_corrections SET reason = '書き換え' WHERE purchase_id = (SELECT id FROM fx)$$, '直した記録を書き換える');
+SELECT pg_temp.expect_error($$DELETE FROM core.purchase_corrections WHERE purchase_id = (SELECT id FROM fx)$$, '直した記録を消す');
+SELECT pg_temp.expect_error($$INSERT INTO core.freee_deals (source_type, source_id, company_id, status, issue_date, amount, settled, payload, created_by) SELECT 'purchase', id, 9000001, 'sending', '2026-12-10', 11000, false, '{}', 1 FROM fx$$, '直す前の額で freee に送る');
+INSERT INTO core.freee_deals (source_type, source_id, company_id, status, issue_date, amount, settled, payload, created_by) SELECT 'purchase', id, 9000001, 'sending', '2026-12-10', 9900, false, '{}', 1 FROM fx;
+SELECT pg_temp.expect_error($q$DO $do$ BEGIN
+  INSERT INTO core.purchase_corrections (purchase_id, kind, reason, before, after, created_by) SELECT id, 'fix', 'x', '{}', '{}', 1 FROM fx;
+  UPDATE core.purchases SET total_amount = 11000 WHERE id = (SELECT id FROM fx);
+END $do$$q$, 'freee に送っている途中の仕入れを直す');
+DROP VIEW fx;
+RESET app.actor_kind;
+RESET app.actor_user_id;
 RESET ROLE;
 
 \echo ALL TESTS PASSED

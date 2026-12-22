@@ -3,6 +3,7 @@ import { query } from "@/lib/db";
 
 // メールの合計と、登録した合計がちがう仕入れ（docs/purchase-fix-design.md）。
 //   ・メールの合計は、確定した下書き（purchase_drafts.total_amount）に残っている。仕入れの合計（明細の合計）と比べる
+//   ・直したもの・「このままでよい」としたもの（purchase_corrections がある）は出ない
 //   ・取消の仕入れと、メールの合計が読めなかったもの・手で登録したもの（下書きがない）は出ない
 
 export type MismatchRow = {
@@ -38,6 +39,7 @@ export async function listMismatchedPurchases(): Promise<MismatchRow[]> {
        JOIN core.suppliers s ON s.id = p.supplier_id
        LEFT JOIN core.freee_deals f ON f.source_type = 'purchase' AND f.source_id = p.id
       WHERE p.kind = 'domestic' AND p.status <> 'cancelled' AND d.total_amount <> p.total_amount
+        AND NOT EXISTS (SELECT 1 FROM core.purchase_corrections x WHERE x.purchase_id = p.id)
       ORDER BY p.ordered_on DESC, p.id DESC`,
   );
 }
