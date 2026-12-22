@@ -15,7 +15,7 @@ export function MismatchList({ rows }: { rows: MismatchRow[] }) {
   return (
     <Card title={`メールと合計がちがう仕入れ ${rows.length}件`} aside="注文日の新しい順">
       <p className="px-5 pt-4 text-sm text-stone-700">
-        明細の合計で登録しています。引き落としの額と合わないことがあるので、freee に登録する前に確かめてください。金額を直す画面は準備中です。
+        明細の合計で登録しています。引き落としの額と合わないことがあるので、freee に登録する前に確かめてください。行を開いて「明細と合計を直す」で直すと、この一覧から外れます。
       </p>
       <ul className="pt-2">
         {rows.map((r) => (

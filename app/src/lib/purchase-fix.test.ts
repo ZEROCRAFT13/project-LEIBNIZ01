@@ -1,7 +1,7 @@
 // 国内の仕入れの「明細と合計を直す」（テスト用 DB。仕入れ・明細・金額は作ったダミー）
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getPool, query, withActor, type Actor } from "@/lib/db";
-import { fixPurchase, keepPurchase } from "@/lib/purchase-fix";
+import { fixPurchase, getFixView, keepPurchase } from "@/lib/purchase-fix";
 import { listMismatchedPurchases } from "@/lib/purchase-mismatch";
 import { closeLine, createPurchase, getPurchase, receiveBulk } from "@/lib/purchasing";
 import { addStatementName, autoMatchStatements, matchStatement } from "@/lib/statement-matching";
@@ -148,6 +148,34 @@ describe("断る状態", () => {
       await expect(run(`INSERT INTO core.purchase_corrections (purchase_id, kind, reason, before, after, created_by) VALUES ($1, 'fix', 'x', '{}', '{}', $2)`, [id, owner])).rejects.toThrow("人だけ");
     }
     await unchanged(id);
+  });
+});
+
+describe("画面に出すもの", () => {
+  it("メールの合計・照合した額・確かめたか・最後の記録。直したら変わる。その番号で続けて直せる", async () => {
+    const { id } = await buy(17_500);
+    await matchStatement(owner, await charge(17_500), id);
+    const v = (await getFixView(id))!;
+    expect(v).toMatchObject({ lastId: 0, mailTotal: 17_500, unchecked: true, sent: false, frozen: { internal: 0, sold: 0 }, current: { total: 18_000, tax: 1_636, matched: 17_500 } });
+    expect(v.current.lines).toMatchObject([{ part: true, qty: 2, unitPrice: 9000 }]);
+    await fix(id, [extra("shipping", 100)], v.lastId);
+    const v2 = (await getFixView(id))!;
+    expect(v2).toMatchObject({ lastId: (await log(id))[0].id, unchecked: false, current: { total: 18_100 } });
+    expect(await fix(id, [], v2.lastId)).toMatchObject({ ok: true });
+  });
+  it("自社用に払い出した部品の数、freee に送ったか。手で登録した仕入れにメールの合計はない。輸入は出さない", async () => {
+    const [cat] = await query<{ id: number }>(`SELECT id FROM core.expense_categories WHERE active ORDER BY id LIMIT 1`);
+    const { id, line } = await buy();
+    await receiveBulk(owner, line, 2, "");
+    await withActor({ kind: "user", userId: owner }, async (c) => {
+      await c.query(
+        `INSERT INTO core.internal_parts (part_item_id, issued_on, cost, purpose, expense_category_id, location, created_by)
+         SELECT min(id), '2020-01-10', 8182, 'テスト', $2, '棚', $3 FROM core.part_items WHERE purchase_line_id = $1`, [line, cat.id, owner]);
+      await c.query(`INSERT INTO core.freee_deals (source_type, source_id, company_id, status, issue_date, amount, settled, payload, created_by) VALUES ('purchase', $1, 7000032, 'sending', '2026-11-28', 18000, false, '{}', $2)`, [id, owner]);
+    });
+    expect(await getFixView(id)).toMatchObject({ mailTotal: null, unchecked: false, sent: true, frozen: { internal: 1, sold: 0 } });
+    const [imp] = await query<{ id: number }>(`INSERT INTO core.purchases (supplier_id, ordered_on, total_amount, payment_method, kind) VALUES ($1, '2026-11-28', 1, 'prepaid', 'import') RETURNING id`, [shop]);
+    expect(await getFixView(imp.id)).toBeNull();
   });
 });
 

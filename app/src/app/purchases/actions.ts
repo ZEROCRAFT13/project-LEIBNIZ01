@@ -6,6 +6,7 @@ import { requirePurchaser } from "@/lib/auth/session";
 import { markLineInternal, unmarkLineInternal } from "@/lib/internal-parts";
 import { todayJst } from "@/lib/format";
 import { parsePurchaseInput } from "@/lib/purchase-calc";
+import { fixPurchase } from "@/lib/purchase-fix";
 import {
   PurchaseError,
   addShipment,
@@ -183,6 +184,18 @@ export async function lineInternalAction(_prev: ReceiveState, formData: FormData
           location: formData.get("location"),
           categoryId: formData.get("categoryId"),
         });
+  if (r.ok) refresh();
+  return { ...r, at: Date.now() };
+}
+
+/** 明細と合計を直す（部品以外の行と消費税。前後の値と理由が残る） */
+export async function fixPurchaseAction(_prev: ReceiveState, formData: FormData): Promise<ReceiveState> {
+  const viewer = await requirePurchaser(purchasePath(formData));
+  const r = await fixPurchase(viewer.user.id, Number(formData.get("purchaseId")), Number(formData.get("lastId")), {
+    extras: parseLines(formData.get("extras")),
+    tax: formData.get("tax"),
+    reason: formData.get("reason"),
+  });
   if (r.ok) refresh();
   return { ...r, at: Date.now() };
 }

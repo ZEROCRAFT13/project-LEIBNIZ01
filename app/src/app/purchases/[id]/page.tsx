@@ -5,6 +5,7 @@ import { Suspense } from "react";
 import { ReceiveLine } from "@/components/purchases/receive-line";
 import { AddCostForm, CostButton, DutyForm } from "@/components/imports/import-forms";
 import { CloseLine } from "@/components/purchases/close-line";
+import { FixPanel } from "@/components/purchases/fix-panel";
 import { LineInternal } from "@/components/purchases/line-internal";
 import { ShipmentPanel } from "@/components/purchases/shipment-panel";
 import { StatusPanel } from "@/components/purchases/status-panel";
@@ -17,6 +18,7 @@ import { documentKindLabel, label, partCategoryLabel, paymentMethodLabel, purcha
 import { basisLabel } from "@/lib/import-calc";
 import { getImportPlan, type ImportPlan } from "@/lib/imports";
 import { perUnitAlloc } from "@/lib/purchase-calc";
+import { getFixView } from "@/lib/purchase-fix";
 import { getPurchase, type PurchaseLineView } from "@/lib/purchasing";
 import { listExpenseCategories } from "@/lib/expenses";
 import { lineInternalMarks, listInternalAssets, type LineInternalMark } from "@/lib/internal-parts";
@@ -49,9 +51,10 @@ async function Purchase({
   if (!purchase) notFound();
 
   const open = purchase.status !== "cancelled";
-  const [documents, importPlan, marks, assets, categories] = await Promise.all([
+  const [documents, importPlan, fixView, marks, assets, categories] = await Promise.all([
     documentsForPurchase(purchase.id),
     purchase.kind === "import" ? getImportPlan(purchase.id) : null,
+    getFixView(purchase.id),
     lineInternalMarks(purchase.lines.map((l) => l.id)),
     listInternalAssets(),
     listExpenseCategories(),
@@ -116,6 +119,12 @@ async function Purchase({
             paidOn={purchase.paidOn}
             paidSource={purchase.paidSource}
           />
+        </Card>
+      )}
+
+      {fixView && (
+        <Card title="明細と合計" aside={fixView.unchecked ? "メールの合計とちがいます" : undefined}>
+          <FixPanel purchaseId={purchase.id} view={fixView} open={open} />
         </Card>
       )}
 

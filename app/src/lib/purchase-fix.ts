@@ -1,6 +1,6 @@
 import "server-only";
 import type { PoolClient } from "pg";
-import { withActor } from "@/lib/db";
+import { query, withActor } from "@/lib/db";
 import { parseFixInput, parseReason, planFix, type FixCurrent, type FixLine, type PlannedLine } from "@/lib/purchase-fix-calc";
 
 // 国内の仕入れの「明細と合計を直す」（docs/purchase-fix-design.md。仕様書 F3）。
@@ -10,6 +10,10 @@ import { parseFixInput, parseReason, planFix, type FixCurrent, type FixLine, typ
 // actorId は、呼ぶ側が requirePurchaser（仕入れを確定できる人＝代表・工場長）でログインから決めたものを渡す。
 
 type Result = { ok: true; message: string } | { ok: false; message: string };
+
+const LINES_SQL = `SELECT id, part_model_id IS NOT NULL AS part, extra_kind AS kind, description, qty, closed_qty AS "closedQty",
+        unit_price AS "unitPrice", unit_tax AS "unitTax", alloc_excl_tax AS alloc
+   FROM core.purchase_lines WHERE purchase_id = $1 ORDER BY id`;
 
 /** 仕入れの行を押さえて、今の明細と、最後に直した記録の番号（なければ 0）を読む */
 async function lockCurrent(c: PoolClient, purchaseId: number): Promise<{ ok: true; cur: FixCurrent; lastId: number; sent: boolean } | { ok: false; message: string }> {
@@ -31,14 +35,7 @@ async function lockCurrent(c: PoolClient, purchaseId: number): Promise<{ ok: tru
       [purchaseId],
     )
   ).rows[0];
-  const lines = (
-    await c.query<FixLine>(
-      `SELECT id, part_model_id IS NOT NULL AS part, extra_kind AS kind, description, qty, closed_qty AS "closedQty",
-              unit_price AS "unitPrice", unit_tax AS "unitTax", alloc_excl_tax AS alloc
-         FROM core.purchase_lines WHERE purchase_id = $1 ORDER BY id FOR UPDATE`,
-      [purchaseId],
-    )
-  ).rows;
+  const lines = (await c.query<FixLine>(`${LINES_SQL} FOR UPDATE`, [purchaseId])).rows;
   return { ok: true, cur: { total: p.total, tax: p.tax, matched: x.matched, lines }, lastId: x.lastId, sent: x.sent };
 }
 
@@ -92,4 +89,45 @@ export async function keepPurchase(actorId: number, purchaseId: number, rawReaso
     await record(c, actorId, purchaseId, "keep", reason, same, same);
     return { ok: true, message: "このままでよいと記録しました。一覧には出なくなります。" };
   });
+}
+
+export type FixView = {
+  /** 最後の記録の番号（なければ 0）。直すときに渡す */
+  lastId: number;
+  current: FixCurrent;
+  /** メールに書いてあった合計（下書きがない・読めなかったら null） */
+  mailTotal: number | null;
+  /** 合計がメールとちがい、まだ直しても「このままでよい」にもしていない（一覧に出ている） */
+  unchecked: boolean;
+  /** freee に送った記録がある（送信中・送ったか分からないものも） */
+  sent: boolean;
+  /** 直しても額が変わらないもの：自社用に払い出した部品と、確定した販売の部品の数 */
+  frozen: { internal: number; sold: number };
+};
+
+/** 「明細と合計を直す」の画面に出すもの。国内の仕入れだけ */
+export async function getFixView(purchaseId: number): Promise<FixView | null> {
+  const [p] = await query<{ total: number; tax: number; matched: number; lastId: number; mailTotal: number | null; sent: boolean; internal: number; sold: number }>(
+    `SELECT p.total_amount AS total, p.tax_amount AS tax,
+            coalesce((SELECT sum(amount) FROM core.statement_lines s WHERE s.purchase_id = p.id AND s.match_status = 'matched'), 0)::bigint AS matched,
+            coalesce((SELECT max(id) FROM core.purchase_corrections x WHERE x.purchase_id = p.id), 0)::bigint AS "lastId",
+            (SELECT d.total_amount FROM core.purchase_drafts d WHERE d.purchase_id = p.id) AS "mailTotal",
+            EXISTS (SELECT 1 FROM core.freee_deals f WHERE f.source_type = 'purchase' AND f.source_id = p.id) AS sent,
+            (SELECT count(*) FROM core.internal_parts x JOIN core.part_items i ON i.id = x.part_item_id JOIN core.purchase_lines l ON l.id = i.purchase_line_id
+              WHERE l.purchase_id = p.id AND x.returned_at IS NULL)::int AS internal,
+            (SELECT count(*) FROM core.part_sale_items x JOIN core.part_items i ON i.id = x.part_item_id JOIN core.purchase_lines l ON l.id = i.purchase_line_id
+              WHERE l.purchase_id = p.id AND x.cost IS NOT NULL AND x.returned_at IS NULL)::int AS sold
+       FROM core.purchases p WHERE p.id = $1 AND p.kind = 'domestic'`,
+    [purchaseId],
+  );
+  if (!p) return null;
+  const lines = await query<FixLine>(LINES_SQL, [purchaseId]);
+  return {
+    lastId: p.lastId,
+    current: { total: p.total, tax: p.tax, matched: p.matched, lines },
+    mailTotal: p.mailTotal,
+    unchecked: p.mailTotal !== null && p.mailTotal !== p.total && p.lastId === 0,
+    sent: p.sent,
+    frozen: { internal: p.internal, sold: p.sold },
+  };
 }
