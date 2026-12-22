@@ -2,12 +2,14 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { ArrivalScan } from "@/components/purchases/arrival-scan";
+import { MismatchList } from "@/components/purchases/mismatch-list";
 import { Card, Loading, Tag } from "@/components/ui";
 import { requirePurchaser } from "@/lib/auth/session";
 import { yen, ymd } from "@/lib/format";
 import { label, purchaseStatusLabel } from "@/lib/labels";
 import { OPEN_GOODS_STATUSES } from "@/lib/purchase-calc";
 import { countOpenDrafts } from "@/lib/purchase-drafts";
+import { listMismatchedPurchases } from "@/lib/purchase-mismatch";
 import { listPurchases, type PurchaseRow } from "@/lib/purchasing";
 
 export const metadata: Metadata = { title: "仕入れ" };
@@ -47,11 +49,12 @@ const statusTone = {
 
 async function PurchaseList() {
   await requirePurchaser("/purchases");
-  const [rows, drafts] = await Promise.all([listPurchases(), countOpenDrafts()]);
+  const [rows, drafts, mismatched] = await Promise.all([listPurchases(), countOpenDrafts(), listMismatchedPurchases()]);
   const waiting = rows.filter((r) => OPEN_GOODS_STATUSES.includes(r.status));
 
   return (
     <>
+      <MismatchList rows={mismatched} />
       <Card>
         <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
           <span>
