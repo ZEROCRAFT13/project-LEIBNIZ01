@@ -20,9 +20,9 @@ on:
         options: [staging, production, brand2-staging, brand2-production]
         default: production
 
+# Google Cloud に入るための id-token: write は、ここには付けない（テストなど、入らないジョブにも効いてしまう）。反映のジョブだけに付ける
 permissions:
   contents: read
-  id-token: write
 
 jobs:
   targets:
@@ -35,6 +35,13 @@ jobs:
       list: ${{ steps.pick.outputs.list }}
       tested: ${{ steps.tested.outputs.tested }}
     steps:
+      # うっかり別のブランチを選んだときに、すぐ止めて理由を出す（ここが失敗すると、テストも反映も動かない）。
+      # 別のブランチの workflow は書き換えられるので、守りは Google Cloud 側の条件（infra/setup.sh）と Environment の設定
+      - name: main から動かしているか確かめる
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::main 以外（$GITHUB_REF）からは反映できません。「Run workflow」の「Use workflow from」で main を選んでください"
+          exit 1
       - id: pick
         env:
           EVENT: ${{ github.event_name }}
@@ -183,6 +190,10 @@ jobs:
       matrix:
         target: ${{ fromJSON(needs.targets.outputs.list) }}
     environment: ${{ matrix.target }}
+    # Google Cloud に入るのは、このジョブだけ
+    permissions:
+      contents: read
+      id-token: write
     concurrency:
       group: deploy-${{ matrix.target }}
       cancel-in-progress: false
