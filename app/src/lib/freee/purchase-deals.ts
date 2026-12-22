@@ -251,7 +251,7 @@ async function sendDeal(
       return r.rows[0].id;
     });
   } catch {
-    return { ok: false, message: "これは、もう送った記録があるか、ほかの画面で登録しているところです。" };
+    return { ok: false, message: "これは、もう送った記録があるか、ほかの画面で登録しているところか、金額が変わっています。画面を読み込み直してください。" };
   }
 
   const a = await getFreeeAccess(config, { kind: "user", userId: actorId }, f);
