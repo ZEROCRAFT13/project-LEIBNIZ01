@@ -180,19 +180,60 @@ jobs:
           service_account: ${{ vars.GCP_DEPLOY_SA }}
       - uses: google-github-actions/setup-gcloud@v2
 
-      - name: コンテナを作って置く
+      # コンテナは、前に作ったときのキャッシュ（GitHub の Actions のキャッシュ）を使って作る。秘密の値はコンテナに入れていない
+      #   main 以外で動かしたときは、キャッシュを読まないし残さない（GitHub の仕組みでも、main からは main のキャッシュしか読めない）
+      #   キャッシュの名前に週を入れてあり、週が変わると、はじめの1回は全部作り直す（OS の更新を取り込むため）
+      - name: コンテナを作る準備
+        id: image
         env:
-          # ブランドの表示（別の会社のブランドの環境だけ入れる。空なら ZERO-BIT・同梱のロゴ。docs/deploy.md）
-          ZB_BRAND_NAME: ${{ vars.ZB_BRAND_NAME }}
-          ZB_BRAND_LOGO: ${{ vars.ZB_BRAND_LOGO }}
+          ON_MAIN: ${{ github.ref == 'refs/heads/main' }}
+          BRAND: ${{ startsWith(matrix.target, 'brand2') && 'brand2' || 'zerobit' }}
         run: |
           gcloud auth configure-docker asia-northeast1-docker.pkg.dev --quiet
-          docker build --build-arg ZB_VERSION="${GITHUB_SHA::7}" --build-arg ZB_BRAND_NAME="$ZB_BRAND_NAME" --build-arg ZB_BRAND_LOGO="$ZB_BRAND_LOGO" -t "$IMAGE" .
-          docker push "$IMAGE"
-          if [ "$BACKUP_ON" = true ]; then
-            docker build --build-arg ZB_VERSION="${GITHUB_SHA::7}" --target backup -t "$BACKUP_IMAGE" .
-            docker push "$BACKUP_IMAGE"
+          week=$(TZ=Asia/Tokyo date +%G-W%V)
+          echo "version=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          if [ "$ON_MAIN" = true ]; then
+            {
+              echo "app_from=type=gha,scope=app-$BRAND-$week"
+              echo "app_to=type=gha,scope=app-$BRAND-$week,mode=max,ignore-error=true"
+              echo "backup_from=type=gha,scope=backup-$week"
+              echo "backup_to=type=gha,scope=backup-$week,mode=max,ignore-error=true"
+            } >> "$GITHUB_OUTPUT"
           fi
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: コンテナを作って置く
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          DOCKER_BUILD_SUMMARY: false
+          DOCKER_BUILD_RECORD_UPLOAD: false
+        with:
+          context: .
+          push: true
+          provenance: false
+          tags: ${{ env.IMAGE }}
+          # ブランドの表示（別の会社のブランドの環境だけ入れる。空なら ZERO-BIT・同梱のロゴ。docs/deploy.md）
+          build-args: |
+            ZB_VERSION=${{ steps.image.outputs.version }}
+            ZB_BRAND_NAME=${{ vars.ZB_BRAND_NAME }}
+            ZB_BRAND_LOGO=${{ vars.ZB_BRAND_LOGO }}
+          cache-from: ${{ steps.image.outputs.app_from }}
+          cache-to: ${{ steps.image.outputs.app_to }}
+
+      - name: バックアップのコンテナを作って置く
+        if: env.BACKUP_ON == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          DOCKER_BUILD_SUMMARY: false
+          DOCKER_BUILD_RECORD_UPLOAD: false
+        with:
+          context: .
+          target: backup
+          push: true
+          provenance: false
+          tags: ${{ env.BACKUP_IMAGE }}
+          cache-from: ${{ steps.image.outputs.backup_from }}
+          cache-to: ${{ steps.image.outputs.backup_to }}
 
       - name: 本番は、反映の前にデータベースのバックアップを取る
         if: env.IS_PROD == 'true'
