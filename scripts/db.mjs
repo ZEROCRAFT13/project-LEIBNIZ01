@@ -6,6 +6,7 @@
 //   npm run db:seed   … db:reset のあと、ダミーデータ（db/seeds/）を入れる
 //   npm run db:test   … テスト用DB（zerobit_test）を作り直し、マイグレーションとDBのテストを流す
 //   npm run test      … 画面側のテスト。アプリ用のテストDB（zerobit_apptest）を作り直してから流す
+//                       （DB を使うテストは、ファイルごとにその写しを使う。app/src/test/file-db.ts）
 //   npm run db:psql   … 開発用DBに psql でつなぐ
 //
 // db:reset / db:seed は、アプリが使う接続先を app/.env.local の DATABASE_URL に書き込む。
@@ -104,6 +105,17 @@ function recreate(db) {
   if (r.status !== 0) fail(`${db} を作成できませんでした。`);
 }
 
+// 前の npm test を途中で止めたときに残った、テストファイルごとの写し（zerobit_apptest_…）を消す
+function dropFileCopies() {
+  const r = pg('psql', ['-d', 'postgres', '-Atc', `SELECT datname FROM pg_database WHERE starts_with(datname, '${APP_TEST_DB}_')`], { capture: true });
+  if (r.status !== 0) fail(`テスト用DBの一覧を読めませんでした: ${r.stderr}`);
+  const names = r.stdout.split(/\r?\n/).filter(Boolean);
+  for (const name of names) {
+    if (pg('dropdb', ['--if-exists', '--force', name]).status !== 0) fail(`${name} を削除できませんでした。`);
+  }
+  if (names.length) console.log(`→ 前に途中で止まったテストのDBを ${names.length}件消しました`);
+}
+
 // DBを作り直し、マイグレーション（と必要ならダミーデータ）を流して、zb_app で入れるようにする
 function prepare(db, { seed }) {
   recreate(db);
@@ -128,7 +140,7 @@ function recordMigrations(db) {
     INSERT INTO public.schema_migrations (filename, sha256) VALUES ${rows.join(', ')}`);
 }
 
-// 管理者（postgres）で接続する文字列（npm run db:migrate 用）
+// 管理者（postgres）で接続する文字列（npm run db:migrate と、テストのDBの複製用）
 function adminUrl(db) {
   if (mode === 'local') {
     const user = encodeURIComponent(process.env.PGUSER || 'postgres');
@@ -230,12 +242,15 @@ switch (command) {
     process.exit(r.status ?? 1);
   }
   case 'app-test': {
+    dropFileCopies();
     prepare(APP_TEST_DB, { seed: true });
     console.log('→ app のテスト（vitest）');
     const r = run('npx', ['vitest', 'run'], {
       cwd: join(root, 'app'),
       env: { ...process.env, DATABASE_URL: appUrl(APP_TEST_DB), DATABASE_URL_BACKUP: appUrl(APP_TEST_DB, 'zb_backup', BACKUP_PASSWORD),
              DATABASE_URL_PII: appUrl(APP_TEST_DB, 'zb_pii', PII_PASSWORD),
+             // ファイルごとの写しを作る・消すときだけ使う
+             ZB_TEST_ADMIN_URL: adminUrl('postgres'),
              // テスト用の鍵（ダミーのデータにだけ使う）
              PII_ENC_KEY: Buffer.alloc(32, 11).toString('base64'), PII_HASH_KEY: Buffer.alloc(32, 22).toString('base64') },
     });
