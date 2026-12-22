@@ -136,7 +136,14 @@ app.自社ドメイン.   A   （本番の IP）
 
 1. GitHub のリポジトリ →「Settings」→「Environments」
 2. `staging` と `production` を作る
-3. `production` は「Required reviewers」に自分を入れ、「Deployment branches」を `main` だけにする（承認してから本番に出る）
+3. それぞれの Environment を次のとおりにする（本番は承認してから出る。どの環境も `main` からだけ反映する）
+
+   | | `production` | `staging` |
+   | --- | --- | --- |
+   | Required reviewers | 自分を入れる | 入れない（自動で反映するため） |
+   | Prevent self-review | オフ（オンだと、自分で動かした反映を自分で承認できない） | — |
+   | Allow administrators to bypass configured protection rules | オフ | — |
+   | Deployment branches and tags | 「Selected branches and tags」で `main` だけ | 同じ |
 4. それぞれの Environment の「**Variables**」（Secrets ではない）に、手順5で出た値を入れる
 
    | 名前 | 例 |
@@ -166,6 +173,7 @@ app.自社ドメイン.   A   （本番の IP）
 ## 手順8　はじめての反映
 
 - **検証環境**：main に何かが入ると自動で「テスト → 反映」が動きます（Actions の画面「反映」）。手で動かすなら「Run workflow」で target に `staging`
+  - 反映できるのは `main` からだけです（本番も同じ）。「Use workflow from」で別のブランチを選ぶと、最初のジョブ「反映する先を決める」で止まります
   - 続けてマージすると、前のマージのテストは途中で止まり（Actions では「Cancelled」）、いちばん新しい版だけが反映されます。前のマージの中身は、新しい版に入っています
 - **コンテナのキャッシュ**：前に作った部品（GitHub の Actions のキャッシュ。main で作ったものだけ）を使って速く作ります。週が変わると、はじめの1回は全部作り直すので、少し長くかかります。すぐに全部作り直したいときは、Actions →「Caches」でキャッシュを消してから反映します
 - **本番環境**：Actions →「反映」→「Run workflow」→ target に `production` → 承認
@@ -390,7 +398,7 @@ ZERO-BIT から freee の明細を読み、仕訳を登録するための接続�
 
 1. **アカウント**：ブランド2の会社の Workspace の代表のアカウントで、Google Cloud の請求先・プロジェクト2つ（検証・本番）・ログインの OAuth（「内部」。リダイレクト URI はブランド2の URL）を作る。SP-API のアプリ・広告 API・freee のアプリ・Claude Console も、ブランド2の会社で用意する
 2. **`setup.sh`**：Cloud Shell でブランド2のアカウントになっていることを確かめてから（`gcloud config get-value account`）、`bash setup.sh stg ブランド2の検証のプロジェクトID stg.ブランド2のドメイン`、続けて `prod` で本番。バックアップの鍵は「ブランド2」と分かる名前で控える
-3. **GitHub の Environment**：`brand2-staging` と `brand2-production` を作る（`brand2-production` は Required reviewers と main だけ）。Variables は手順7と同じ名前で、ブランド2の値を入れる。さらに次を足す
+3. **GitHub の Environment**：`brand2-staging` と `brand2-production` を作る（設定は手順7の3と同じ。`brand2-production` は `production` と、`brand2-staging` は `staging` とそろえる）。Variables は手順7と同じ名前で、ブランド2の値を入れる。さらに次を足す
    - `ZB_BRAND_NAME`：画面の左上・ブラウザのタブ・管理番号シールの印字に出す名前（30文字まで）。**ブランド2の環境には必ず入れ、ZERO-BIT の環境には入れない**（反映の前に確かめ、取り違えていれば止まる）
    - `ZB_BRAND_LOGO`：`none` にすると、商品画像の既定のロゴ（Zero-Craft）を使わない。ブランドのロゴは「出品台帳 → 素材と共通の文言」に上げて選ぶ
 4. **反映**：Actions →「反映」→「Run workflow」→ `brand2-staging`、確かめてから `brand2-production`。名前が `production` で終わる行き先は本番として扱う（反映の前のバックアップ・SP-API・広告・Claude の鍵）
