@@ -221,7 +221,7 @@ function LineCard({
           <span className="font-mono">
             {yen(line.unitPrice)} × {line.qty} = {yen(subtotal)}
           </span>
-          {line.alloc > 0 && <AllocNote line={line} />}
+          {line.alloc !== 0 && <AllocNote line={line} />}
           {line.model.keepBox && <Tag tone="blue">元箱を保管</Tag>}
           {!line.model.serialRequired && <Tag>シリアルなし</Tag>}
         </p>
@@ -266,8 +266,9 @@ function AllocNote({ line }: { line: PurchaseLineView }) {
   const u = perUnitAlloc(line.alloc, Math.max(line.qty - line.closedQty, 1)); // 届いた分だけで分ける
   const cost = u.highCount > 0 ? `${yen(excl + u.low)}〜${yen(excl + u.high)}` : yen(excl + u.low);
   return (
-    <span className="font-mono" title="送料・手数料（税抜）を、部品の行に税抜の金額で振り分けた額">
-      送料など +{yen(line.alloc)} → 原価 1個 {cost}（税抜）
+    <span className="font-mono" title="送料・手数料・値引きなど（税抜）を、部品の行に税抜の金額で振り分けた額">
+      {line.alloc > 0 ? "送料など +" : "値引きなど −"}
+      {yen(Math.abs(line.alloc))} → 原価 1個 {cost}（税抜）
     </span>
   );
 }

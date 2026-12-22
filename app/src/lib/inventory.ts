@@ -32,7 +32,8 @@ async function itemRows(): Promise<ItemRow[]> {
 async function transitRows(): Promise<TransitRow[]> {
   return query<TransitRow>(
     `SELECT l.part_model_id AS "partModelId",
-            sum(r.remaining * (l.unit_price - l.unit_tax) + greatest(l.alloc_excl_tax - r.assigned, 0))::bigint AS value
+            sum(r.remaining * (l.unit_price - l.unit_tax)
+                + CASE WHEN l.alloc_excl_tax >= 0 THEN greatest(l.alloc_excl_tax - r.assigned, 0) ELSE least(l.alloc_excl_tax - r.assigned, 0) END)::bigint AS value
        FROM core.purchase_lines l
        JOIN core.purchases p ON p.id = l.purchase_id AND p.status <> 'cancelled'
        CROSS JOIN LATERAL (

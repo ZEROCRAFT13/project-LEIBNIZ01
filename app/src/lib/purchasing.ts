@@ -540,8 +540,8 @@ export async function markUnpaid(actorId: number, purchaseId: number): Promise<S
 /** 届かなかった分（欠品・キャンセル）を明細ごとに閉じる。数を 0 にすると戻す（仕様書 F3） */
 export async function closeLine(actorId: number, lineId: number, rawQty: string, reason: string): Promise<ShipmentResult> {
   return withActor({ kind: "user", userId: actorId }, async (client) => {
-    const l = await client.query<{ qty: number; closed_qty: number; part_model_id: number | null; status: string; received: number }>(
-      `SELECT l.qty, l.closed_qty, l.part_model_id, p.status,
+    const l = await client.query<{ qty: number; closed_qty: number; part_model_id: number | null; status: string; received: number; excl: number; alloc: number }>(
+      `SELECT l.qty, l.closed_qty, l.part_model_id, p.status, l.unit_price - l.unit_tax AS excl, l.alloc_excl_tax AS alloc,
               (SELECT count(*) FROM core.part_items i WHERE i.purchase_line_id = l.id)::int AS received
          FROM core.purchase_lines l JOIN core.purchases p ON p.id = l.purchase_id
         WHERE l.id = $1 FOR UPDATE OF l`,
@@ -554,6 +554,10 @@ export async function closeLine(actorId: number, lineId: number, rawQty: string,
     if (!n.ok) return n;
     if (n.value > 0 && !CLOSE_REASONS.some((r) => r === reason)) return { ok: false, message: "理由（欠品かキャンセル）を選んでください。" };
     if (n.value === line.closed_qty && n.value === 0) return { ok: false, message: "閉じている分はありません。" };
+    // 値引きを届く分だけで分けると原価がマイナスになるときは閉じない（DB も止める。0091）
+    if (n.value < line.qty && (line.qty - n.value) * line.excl + line.alloc < 0) {
+      return { ok: false, message: "届く分の部品の額より、値引きのほうが大きくなるので閉じられません。" };
+    }
     await client.query(
       `UPDATE core.purchase_lines
           SET closed_qty = $2, closed_reason = CASE WHEN $2 > 0 THEN $3 END, closed_at = CASE WHEN $2 > 0 THEN now() END

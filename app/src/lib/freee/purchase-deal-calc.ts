@@ -1,5 +1,6 @@
 // 国内の仕入れから freee の取引（支出）の下書きを作る（仕様書 F8「freee への記帳」）。DB を使わないので、そのままテストできる。
 //   ・取引の日付は発注日、科目は仕入高（送料などの諸掛を含む）、部門は製造。明細行は仕入れの明細ごと（何を買ったか）
+//   ・値引き・ポイントの行はマイナスの行（控除）。どちらも仕入高から引く（ポイントの扱いは税理士に確認して決める）
 //   ・金額は DB の値（円の整数）。明細行の合計は取引の金額と必ず同じ。合わなければ要確認で登録させない
 //   ・支払いの明細と照合できていれば、その口座からの支払い済み（決済あり）で登録する
 //   ・照合できないまま発注の月が終わったら、未決済で登録できる（あとで消し込む）。月の途中は照合を待つ
@@ -52,7 +53,7 @@ export function buildPurchaseDeal(p: PurchaseForDeal, companyId: number, setting
   if (p.total <= 0) return { state: "review", reason: "合計が 0円 の仕入れは記帳しません。", amount };
 
   const details = p.lines
-    .filter((l) => l.qty * l.unitPrice > 0)
+    .filter((l) => l.qty * l.unitPrice !== 0)
     .map((l) => ({
       account_item_id: settings.accountItemId,
       tax_code: settings.taxCode,
