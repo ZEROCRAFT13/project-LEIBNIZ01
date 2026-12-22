@@ -97,6 +97,8 @@ export function lineExclTax(l: Pick<LineInput, "qty" | "unitPrice">): number {
 
 /**
  * 送料・代引き手数料など（部品以外の行）の税抜の合計を、部品の行に税抜の金額で振り分ける（金額がすべて 0 なら数で）。
+ * 値引き・ポイントの行（単価がマイナス）も同じ決まりで振り分け、合計がマイナスなら部品の原価から引く（0091）。
+ * 部品の税抜の合計より大きい値引きは振り分けられない（原価がマイナスになるため。エラーにする）。
  * 返すのは行ごとの振り分け額（部品以外の行は 0）。DB は合計が合わない仕入れを登録させない（0028）
  */
 export function allocateExtras(lines: Pick<LineInput, "partModelId" | "qty" | "unitPrice">[]): number[] {
@@ -105,6 +107,12 @@ export function allocateExtras(lines: Pick<LineInput, "partModelId" | "qty" | "u
   const out = lines.map(() => 0);
   if (parts.length === 0) return out;
   const byAmount = parts.map((i) => lineExclTax(lines[i]));
+  if (extra < 0) {
+    if (-extra > byAmount.reduce((a, b) => a + b, 0)) throw new Error("値引きが部品の額を超えています");
+    // 0 円の部品からは引けないので、金額だけで分ける
+    allocate(-extra, byAmount).forEach((v, k) => (out[parts[k]] = v === 0 ? 0 : -v));
+    return out;
+  }
   // 部品がすべて 0 円（無料の付属品など）なら数で分ける
   const shares = allocate(extra, byAmount.some((w) => w > 0) ? byAmount : parts.map((i) => lines[i].qty));
   parts.forEach((i, k) => (out[i] = shares[k]));

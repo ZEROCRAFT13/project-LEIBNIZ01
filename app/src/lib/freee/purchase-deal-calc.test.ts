@@ -67,6 +67,17 @@ describe("下書きの状態", () => {
     expect(d).toMatchObject({ state: "ready", settled: false });
   });
 
+  it("値引き・ポイントの行はマイナスの行として送り、明細行の合計は取引の金額と合う", () => {
+    const d = buildPurchaseDeal(
+      { ...base, total: 100_180, lines: [...base.lines, { description: "値引き", qty: 1, unitPrice: -500 }, { description: "ポイント", qty: 1, unitPrice: -200 }] },
+      7000001, settings, "2026-12-01",
+    );
+    if (d.state !== "ready") throw new Error(d.reason);
+    expect(d.body.details.map((x) => x.amount)).toEqual([100_000, 880, -500, -200]);
+    expect(d.body.details.reduce((a, x) => a + x.amount, 0)).toBe(d.amount);
+    expect(d.body.details[3].description).toContain("ポイント");
+  });
+
   it("科目などを選んでいない・明細と合計が合わないものは要確認", () => {
     expect(buildPurchaseDeal(base, 1, null, "2026-12-01")).toMatchObject({ state: "review", reason: expect.stringContaining("勘定科目") });
     expect(buildPurchaseDeal({ ...base, total: 100_000 }, 1, settings, "2026-12-01")).toMatchObject({

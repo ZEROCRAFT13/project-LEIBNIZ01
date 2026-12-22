@@ -4,6 +4,7 @@ import {
   allocate,
   allocateExtras,
   isTrackingNo,
+  lineExclTax,
   normalizeBoxLocation,
   normalizeTracking,
   paidAtOrder,
@@ -216,10 +217,45 @@ describe("送料などを部品の原価に振り分ける", () => {
     ).toEqual([100, 300, 0]);
   });
 
+  it("値引き・ポイントの行は部品の原価から引く。送料があれば差し引きし、合計はぴったり合う", () => {
+    const part = (id: number, qty: number, unitPrice: number) => ({ partModelId: id, qty, unitPrice });
+    const extra = (unitPrice: number) => ({ partModelId: null, qty: 1, unitPrice });
+    // 値引き 1,100円（税抜 1,000円）を、税抜 20,000円と 10,000円の行に
+    expect(allocateExtras([part(1, 2, 11000), part(2, 1, 11000), extra(-1100)])).toEqual([-667, -333, 0]);
+    // 送料 880円（税抜 800円）と値引き 550円（税抜 500円）→ 差し引き 300円を足す
+    expect(allocateExtras([part(1, 1, 11000), extra(880), extra(-550)])).toEqual([300, 0, 0]);
+    // 送料 550円とポイント 550円 → 0
+    expect(allocateExtras([part(1, 1, 11000), extra(550), extra(-550)])).toEqual([0, 0, 0]);
+    // 無料の付属品（0円）からは引かない
+    expect(allocateExtras([part(1, 1, 0), part(2, 1, 1100), extra(-110)])).toEqual([0, -100, 0]);
+  });
+
+  it("部品の額ちょうどの値引きまで。それより大きい値引き・0円の部品だけの値引きは断る", () => {
+    const part = { partModelId: 1, qty: 1, unitPrice: 1100 };
+    expect(allocateExtras([part, { partModelId: null, qty: 1, unitPrice: -1100 }])).toEqual([-1000, 0]);
+    expect(() => allocateExtras([part, { partModelId: null, qty: 1, unitPrice: -1102 }])).toThrow("値引きが部品の額を超えています");
+    expect(() => allocateExtras([{ ...part, unitPrice: 0 }, { partModelId: null, qty: 1, unitPrice: -10 }])).toThrow("値引きが部品の額を超えています");
+  });
+
+  it("どんな割り方でも、部品の行の原価はマイナスにならず、合計は値引きと合う", () => {
+    for (let i = 1; i <= 300; i++) {
+      const parts = [1, 2, 3].map((k) => ({ partModelId: k, qty: ((i * k) % 4) + 1, unitPrice: (i * 37 * k) % 991 }));
+      const sum = parts.reduce((a, l) => a + lineExclTax(l), 0);
+      const off = -Math.floor((sum * (i % 11)) / 10 / 1.1);
+      const lines = [...parts, { partModelId: null, qty: 1, unitPrice: off }];
+      if (-lineExclTax(lines[3]) > sum) continue;
+      const out = allocateExtras(lines);
+      expect(out.reduce((a, b) => a + b, 0)).toBe(off === 0 ? 0 : lineExclTax(lines[3]));
+      parts.forEach((l, k) => expect(lineExclTax(l) + out[k]).toBeGreaterThanOrEqual(0));
+    }
+  });
+
   it("1個ずつに分けると、余りの個数だけ1円高い（DB の入荷と同じ決まり）", () => {
     expect(perUnitAlloc(665, 2)).toEqual({ low: 332, high: 333, highCount: 1 });
     expect(perUnitAlloc(91, 3)).toEqual({ low: 30, high: 31, highCount: 1 });
     expect(perUnitAlloc(90, 3)).toEqual({ low: 30, high: 30, highCount: 0 });
+    // 値引き（マイナス）も、DB の分け方（-334・-333・-333）と同じ幅になる
+    expect(perUnitAlloc(-1000, 3)).toEqual({ low: -334, high: -333, highCount: 2 });
   });
 });
 
