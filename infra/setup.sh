@@ -5,7 +5,12 @@
 #   bash infra/setup.sh stg  <プロジェクトID> <ドメイン>     例：bash infra/setup.sh stg  zerobit-stg  stg.example.jp
 #   bash infra/setup.sh prod <プロジェクトID> <ドメイン>     例：bash infra/setup.sh prod zerobit-prod app.example.jp
 #
+# 反映の対象（GitHub の Environment の名前）はプロジェクト ID から決める。下の表にないプロジェクトは、4つ目に名前を書く：
+#   bash infra/setup.sh stg  <プロジェクトID> <ドメイン> <Environment の名前>
+#
 # 何度動かしても大丈夫（あるものは作り直さない）。途中で止まったら、直してからもう一度動かす。
+# ただし GitHub Actions から入る条件（Workload Identity）だけは、前に作ったものも今の条件に直す。
+# 直す前の条件に戻すとき（条件と結び付けだけを変えて終わる）は、最後に --restore-old-wif を付ける。
 # キー（SP-API・Google ログイン）は、ここで聞かれたときに直接打ち込む（画面に出ない。チャットには貼らない）。
 # 作るもの：
 #   Cloud SQL（PostgreSQL 16・東京・自動バックアップと任意の時点に戻す設定）、Cloud Storage（書類・写真）、
@@ -19,12 +24,38 @@
 set -euo pipefail
 
 ENV_NAME="${1:-}"; PROJECT="${2:-}"; DOMAIN="${3:-}"
-if [[ ! "$ENV_NAME" =~ ^(stg|prod)$ || -z "$PROJECT" || -z "$DOMAIN" ]]; then
+if [[ ! "$ENV_NAME" =~ ^(stg|prod)$ || -z "$PROJECT" || -z "$DOMAIN" || "$PROJECT" == -* || "$DOMAIN" == -* ]]; then
   echo "使い方：bash infra/setup.sh stg|prod <プロジェクトID> <ドメイン>"; exit 1
+fi
+GH_ENV_ARG=""; RESTORE_OLD_WIF=false
+for a in "${@:4}"; do
+  case "$a" in
+    --restore-old-wif) RESTORE_OLD_WIF=true ;;
+    -*) echo "✗ 知らない指定です：$a"; exit 1 ;;
+    *) GH_ENV_ARG="$a" ;;
+  esac
+done
+# このプロジェクトに反映してよい GitHub の Environment（docs/deploy.md の「環境の一覧」とそろえる）
+case "$PROJECT" in
+  zerobit-stg)  GH_ENV=staging ;;
+  zerobit-prod) GH_ENV=production ;;
+  luxarc-stg)   GH_ENV=brand2-staging ;;
+  luxarc-prod)  GH_ENV=brand2-production ;;
+  *)            GH_ENV="$GH_ENV_ARG" ;;
+esac
+if [[ ! "$GH_ENV" =~ ^[A-Za-z0-9_-]+$ ]]; then
+  echo "✗ プロジェクト $PROJECT は一覧にありません。4つ目に GitHub の Environment の名前を書いてください（何も変えていません）"; exit 1
+fi
+if [[ -n "$GH_ENV_ARG" && "$GH_ENV_ARG" != "$GH_ENV" ]]; then
+  echo "✗ プロジェクト $PROJECT の Environment は $GH_ENV です（$GH_ENV_ARG ではありません。何も変えていません）"; exit 1
+fi
+if [[ ( "$ENV_NAME" == prod && "$GH_ENV" != *production ) || ( "$ENV_NAME" == stg && "$GH_ENV" == *production ) ]]; then
+  echo "✗ 検証と本番を取り違えていませんか：$ENV_NAME・$PROJECT・Environment $GH_ENV（何も変えていません）"; exit 1
 fi
 REGION=asia-northeast1
 BACKUP_REGION=asia-northeast2   # 大阪（東京が止まっても残るように）
 GITHUB_REPO="${GITHUB_REPO:-ZEROCRAFT13/project-LEIBNIZ01}"
+GITHUB_REPO_ID="${GITHUB_REPO_ID:-1438898518}"   # リポジトリの番号（名前は変えたあとに他人が取れるが、番号は変わらない）
 SQL_INSTANCE=zerobit-db
 DB_NAME=zerobit
 SERVICE=zerobit
@@ -50,6 +81,64 @@ rand() { openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c "${1:-40}"; }
 
 gcloud config set project "$PROJECT" >/dev/null
 PROJECT_NUMBER=$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')
+
+# ---- GitHub Actions から入る条件（Workload Identity）。main の、決めた Environment を通ったジョブだけを通す ----
+WIF_AT=(github --location=global --workload-identity-pool=github)
+WIF_SET="principalSet://iam.googleapis.com/projects/${PROJECT_NUMBER}/locations/global/workloadIdentityPools/github"
+WIF_MAPPING_OLD="google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.ref=assertion.ref"
+WIF_CONDITION_OLD="assertion.repository == '${GITHUB_REPO}'"
+WIF_MEMBER_OLD="${WIF_SET}/attribute.repository/${GITHUB_REPO}"
+WIF_MAPPING="${WIF_MAPPING_OLD},attribute.repository_id=assertion.repository_id,attribute.environment=assertion.environment"
+WIF_CONDITION="${WIF_CONDITION_OLD} && assertion.repository_id == '${GITHUB_REPO_ID}' && assertion.ref == 'refs/heads/main' && assertion.environment == '${GH_ENV}'"
+WIF_MEMBER="${WIF_SET}/attribute.environment/${GH_ENV}"
+
+wif_is() { # 項目の対応 条件 … 今の設定が、このとおりか
+  local now; now=$(gcloud iam workload-identity-pools providers describe "${WIF_AT[@]}" --format=json) || exit 1
+  printf '%s' "$now" | python3 -c 'import json, sys
+p = json.load(sys.stdin)
+want = dict(x.split("=", 1) for x in sys.argv[1].split(","))
+sys.exit(0 if p.get("attributeMapping") == want and p.get("attributeCondition") == sys.argv[2] else 1)' "$1" "$2"
+}
+wif_set() { # 項目の対応 条件 … 違うときだけ直す
+  wif_is "$1" "$2" && return 0
+  gcloud iam workload-identity-pools providers update-oidc "${WIF_AT[@]}" --attribute-mapping="$1" --attribute-condition="$2" >/dev/null
+}
+wif_members() { # zb-deploy になれるもの（1行に1つ）
+  gcloud iam service-accounts get-iam-policy "$DEPLOY_SA" --flatten='bindings[].members' \
+    --filter='bindings.role=roles/iam.workloadIdentityUser' --format='value(bindings.members)'
+}
+wif_has() { local m; m=$(wif_members) || exit 1; grep -qxF -- "$1" <<<"$m"; }
+wif_bind() { # 相手 … なければ足す
+  wif_has "$1" || gcloud iam service-accounts add-iam-policy-binding "$DEPLOY_SA" --role=roles/iam.workloadIdentityUser --member="$1" >/dev/null
+}
+wif_unbind() { # 相手 … あれば消す
+  if wif_has "$1"; then
+    gcloud iam service-accounts remove-iam-policy-binding "$DEPLOY_SA" --role=roles/iam.workloadIdentityUser --member="$1" >/dev/null
+  fi
+}
+wif_check() { # 項目の対応 条件 相手 … 読み直して、このとおりでなければ止まる
+  local m i
+  for i in 1 2 3; do
+    m=$(wif_members)
+    if [[ "$m" == "$3" ]] && wif_is "$1" "$2"; then return 0; fi
+    [[ "$i" == 3 ]] || sleep 10
+  done
+  echo "  ✗ GitHub Actions から入る条件が、決めたとおりになっていません。ここで止めました（この先の用意はまだです）"
+  echo "    zb-deploy になれるもの（1つだけのはず：$3）："
+  printf '%s\n' "${m:-（なし）}" | sed 's/^/      /'
+  exit 1
+}
+
+if [[ "$RESTORE_OLD_WIF" == true ]]; then
+  say "GitHub Actions から入る条件を、前の「リポジトリ全体」に戻す（ほかは何も変えない）"
+  wif_bind "$WIF_MEMBER_OLD"
+  wif_set "$WIF_MAPPING_OLD" "$WIF_CONDITION_OLD"
+  wif_unbind "$WIF_MEMBER"
+  wif_check "$WIF_MAPPING_OLD" "$WIF_CONDITION_OLD" "$WIF_MEMBER_OLD"
+  ok "戻しました。行き渡るまで10分ほど待ってから、反映してください"
+  echo "  ！ 別のブランチからも入れる状態です。原因を直したら、--restore-old-wif を付けずにもう一度動かしてください"
+  exit 0
+fi
 
 say "使う機能（API）を有効にする（数分かかることがある）"
 gcloud services enable run.googleapis.com sqladmin.googleapis.com secretmanager.googleapis.com \
@@ -345,12 +434,18 @@ gcloud iam workload-identity-pools describe github --location=global >/dev/null 
 gcloud iam workload-identity-pools providers describe github --location=global --workload-identity-pool=github >/dev/null 2>&1 ||
   gcloud iam workload-identity-pools providers create-oidc github --location=global --workload-identity-pool=github \
     --issuer-uri="https://token.actions.githubusercontent.com" \
-    --attribute-mapping="google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.ref=assertion.ref" \
-    --attribute-condition="assertion.repository == '${GITHUB_REPO}'"
-gcloud iam service-accounts add-iam-policy-binding "$DEPLOY_SA" --role=roles/iam.workloadIdentityUser \
-  --member="principalSet://iam.googleapis.com/projects/${PROJECT_NUMBER}/locations/global/workloadIdentityPools/github/attribute.repository/${GITHUB_REPO}" >/dev/null
+    --attribute-mapping="$WIF_MAPPING" --attribute-condition="$WIF_CONDITION"
+# 前に作った環境は、今の条件に直す。結び付けは、新しいものを足し、行き渡るのを待ってから、古い「リポジトリ全体」を消す（反映を止めないため）
+wif_set "$WIF_MAPPING" "$WIF_CONDITION"
+wif_bind "$WIF_MEMBER"
+if wif_has "$WIF_MEMBER_OLD"; then
+  echo "  新しい結び付けが行き渡るまで10分待ちます（この1回だけ。この間は、マージも反映もしないでください）"
+  for i in $(seq 10 -1 1); do echo "  …あと${i}分"; sleep 60; done
+  wif_unbind "$WIF_MEMBER_OLD"
+fi
+wif_check "$WIF_MAPPING" "$WIF_CONDITION" "$WIF_MEMBER"
 WIF_PROVIDER="projects/${PROJECT_NUMBER}/locations/global/workloadIdentityPools/github/providers/github"
-ok "${GITHUB_REPO} からだけ反映できる"
+ok "${GITHUB_REPO} の main の、Environment「${GH_ENV}」を通ったジョブだけが反映できる"
 
 say "独自ドメイン（ロードバランサと HTTPS の証明書）"
 gcloud compute addresses describe zerobit-ip --global >/dev/null 2>&1 || gcloud compute addresses create zerobit-ip --global

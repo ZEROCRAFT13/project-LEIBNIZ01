@@ -73,6 +73,8 @@ Cloud Shell は、ブラウザの中で動くコマンドの画面です。何�
 
 途中で止まったら、表示を見て直し、同じコマンドをもう一度動かせば続きから進みます。
 
+GitHub Actions から Google Cloud に入れるのは、`main` の、決めた GitHub の Environment を通ったジョブだけです。Environment の名前は、プロジェクト ID から決まります（次の「環境の一覧」の「反映の対象」）。一覧にないプロジェクトで動かすときは、コマンドの4つ目に名前を書きます（例：`bash setup.sh stg zerobit-stg-123456 stg.自社ドメイン staging`）。書かないと、何も変えずに止まります。一覧に足すときは、`infra/setup.sh` の表も直します。
+
 ### 環境の一覧（コマンドに入れる値。秘密ではない）
 
 | 会社 | 環境 | プロジェクト ID | ドメイン | 反映の対象（Actions） |
@@ -98,7 +100,7 @@ bash setup.sh prod luxarc-prod app.luxgaming.co.jp
 
 ### `setup.sh` を動かし直すとき（毎回この手順）
 
-あとの手順で「新しい `setup.sh` を動かし直す」と書いてあるときは、いつもこの手順です。何度動かしても、作ってあるものは飛ばします。
+あとの手順で「新しい `setup.sh` を動かし直す」と書いてあるときは、いつもこの手順です。何度動かしても、作ってあるものは飛ばします。ただし、GitHub Actions から入る条件（Workload Identity）だけは、前に作ったものも今の条件に直します。
 
 1. 先に、`setup.sh` を変えた PR を GitHub でマージしておく（`main` にある版を取ってくるため）
 2. [Google Cloud のコンソール](https://console.cloud.google.com/) を開き、右上の `>_`（Cloud Shell をアクティブにする）を押す。下に黒い画面が開く
@@ -117,9 +119,28 @@ bash setup.sh prod luxarc-prod app.luxgaming.co.jp
    bash setup.sh prod 本番のプロジェクトID app.自社ドメイン
    ```
    - キーを聞かれたら、その手順で控えた値を貼って Enter（画面に出ません。チャットには貼らない）
+   - 「新しい結び付けが行き渡るまで10分待ちます」と出たら、そのまま待つ（入る条件が前の「リポジトリ全体」のときの1回だけ）。その間は、マージも反映もしない。途中で切れたら、同じコマンドをもう一度動かす
    - 最後に `✓` が並び、エラー（`✗`）がなければ終わり
 6. GitHub の Variables を足すように書いてあれば足す。**リポジトリの** Variables は Settings → Secrets and variables → Actions →「Variables」タブ →「New repository variable」。**環境ごと**（`staging`／`production`）の Variables は Settings → Environments → 環境を選ぶ →「Environment variables」→「Add variable」
 7. 反映する：Actions →「反映」→「Run workflow」→ 対象を選んで実行（検証 → 確かめてから本番）。Variables を足したあとは、マージで自動の反映が済んでいても、もう一度反映しないと効かない
+
+#### GitHub Actions から入る条件を元に戻す
+
+`setup.sh` を動かしたあと、反映が「Google Cloud に入る」ところ（`google-github-actions/auth`、またはそのすぐあとの `gcloud`）で失敗するときに使います。行き渡っていないだけのこともあるので、先に10分ほど待って反映をやり直します。それでも失敗するときは、失敗した環境のコマンドに `--restore-old-wif` を付けて動かします。条件と結び付けだけを前の形に戻し、ほかは何も変えません。
+
+```
+bash setup.sh stg  zerobit-stg  stg.zerocraft.studio --restore-old-wif
+bash setup.sh prod zerobit-prod app.zerocraft.studio --restore-old-wif
+```
+
+LUX GAMING のアカウントで：
+
+```
+bash setup.sh stg  luxarc-stg  stg.luxgaming.co.jp --restore-old-wif
+bash setup.sh prod luxarc-prod app.luxgaming.co.jp --restore-old-wif
+```
+
+> 戻している間は、別のブランチの workflow からも、承認なしで入れる状態です。原因を直したら、`--restore-old-wif` を付けずにもう一度動かします。
 
 ## 手順6　ドメインの DNS に A レコードを足す
 
