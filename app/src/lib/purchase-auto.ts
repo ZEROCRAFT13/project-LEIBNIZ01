@@ -7,7 +7,8 @@ import { MAIL_SHOPS, SHOP_OF_PARSER, UNKNOWN_SHOP_PREFIX } from "@/lib/ai/read-o
 import { enqueueOrderMailJob, syncDraftTodo } from "@/lib/gmail/import";
 import { splitLineTotal, type LineHint } from "@/lib/order-mail";
 import { decideLines, fallbackOrderNo, type DraftLineIn, type LineDecision } from "@/lib/purchase-auto-calc";
-import { PAYMENT_METHODS, splitTax10, type LineInput, type PaymentMethod } from "@/lib/purchase-calc";
+import { PAYMENT_METHODS, draftTotals, type LineInput, type PaymentMethod } from "@/lib/purchase-calc";
+import { notifyMismatch } from "@/lib/purchase-mismatch";
 import { PurchaseError, insertPurchase } from "@/lib/purchasing";
 
 // 後仕入れの自動化（代表の決定：読めたら全部自動で確定）。
@@ -15,11 +16,10 @@ import { PurchaseError, insertPurchase } from "@/lib/purchasing";
 //   ・仕入先がなければ作る（自動で作った印。決まったショップ以外は送り主のドメインを website に残し、発送のメールと結びつける）
 //   ・明細：覚えた商品名 → 型番の見立て → なければ部品を作る（自動で作った印）。PC の部品でないものは「部品以外」
 //   ・部品が1つもない注文（工具・梱包材など）は仕入れにせず、経費に回す（支払いの明細は「経費」で区分する）
-//   ・合計がメールと合わなくても確定し（明細の合計にする）、直すように ToDo を出す
+//   ・合計がメールと合わなくても確定し（明細の合計にする）、直すように ToDo を出す（手で確定するときと同じ。purchase-calc.ts の draftTotals・purchase-mismatch.ts）
 //   ・見立てがない明細があれば、明細の仕分けの仕事（AI）を積んで待つ
 //   どれも「システム」の操作として監査ログに残り、下書きの auto_note に理由を残す
 
-const MISMATCH_TODO = "purchase-auto:mismatch";
 const MIXED_TODO = "purchase-auto:mixed";
 const MAX_PER_RUN = 50;
 
@@ -116,11 +116,8 @@ export async function autoConfirmDraft(c: PoolClient, draftId: number): Promise<
       lines.push({ partModelId: partIds[i], description: l.description.slice(0, 100), qty: p.qty, unitPrice: p.unitPrice });
     }
   }
-  const total = lines.reduce((s, l) => s + l.qty * l.unitPrice, 0);
-  const notes: string[] = [];
-  if (d.total_amount !== null && d.total_amount !== total) {
-    notes.push(`明細の合計（${total.toLocaleString("ja-JP")}円）がメールの合計（${d.total_amount.toLocaleString("ja-JP")}円）と合いません。明細の合計で登録しました。`);
-  }
+  const totals = draftTotals(lines, { total: d.total_amount, tax: d.tax_amount });
+  const notes: string[] = totals.note ? [totals.note] : [];
   const nonPartItems = d.lines.filter((l, i) => l.kind === "item" && decisions[i].kind === "other");
   if (nonPartItems.length > 0) notes.push(`部品以外の明細（${nonPartItems.map((l) => l.description).slice(0, 3).join("、")}）を含みます。`);
   if (made.length > 0) notes.push(`新しい部品を登録しました：${made.slice(0, 5).join("、")}`);
@@ -138,8 +135,8 @@ export async function autoConfirmDraft(c: PoolClient, draftId: number): Promise<
       orderedOn: day,
       paymentMethod: payment,
       lines,
-      total,
-      tax: d.tax_amount !== null && d.tax_amount <= total && d.total_amount === total ? d.tax_amount : splitTax10(total).tax,
+      total: totals.total,
+      tax: totals.tax,
     });
     await c.query("RELEASE SAVEPOINT auto_confirm");
   } catch (e) {
@@ -164,8 +161,7 @@ export async function autoConfirmDraft(c: PoolClient, draftId: number): Promise<
       [supplierId, l.itemKey, partIds[i]],
     );
   }
-  if (notes.some((n) => n.includes("合いません")))
-    await notifyOnce(c, MISMATCH_TODO, "自動で登録した仕入れの合計を確かめてください", "メールの合計と明細の合計が合わない仕入れがあります。仕入れの一覧で「自動」の印のものを確かめてください：/purchases", "factory_manager");
+  if (totals.mismatchedMailTotal !== null) await notifyMismatch(c, purchaseId, totals.mismatchedMailTotal, totals.total);
   if (nonPartItems.length > 0)
     await notifyOnce(c, MIXED_TODO, "部品以外を含む仕入れを確かめてください", "部品と一緒に部品以外（工具・梱包材など）を買った注文を、仕入れとして登録しました。経費に分けるなら仕入れを直してください：/purchases", "factory_manager");
   return "confirmed";

@@ -1,6 +1,7 @@
 import "server-only";
 import type { PoolClient } from "pg";
 import { query, withActor } from "@/lib/db";
+import { closeMismatchTodo } from "@/lib/purchase-mismatch";
 import { parseFixInput, parseReason, planFix, type FixCurrent, type FixLine, type PlannedLine } from "@/lib/purchase-fix-calc";
 
 // 国内の仕入れの「明細と合計を直す」（docs/purchase-fix-design.md。仕様書 F3）。
@@ -41,8 +42,10 @@ async function lockCurrent(c: PoolClient, purchaseId: number): Promise<{ ok: tru
 
 const snapshot = (total: number, tax: number, lines: PlannedLine[]) => JSON.stringify({ total, tax, lines });
 
+/** 記録を残し、合計がちがう ToDo が出ていれば閉じる */
 async function record(c: PoolClient, actorId: number, purchaseId: number, kind: "fix" | "keep", reason: string, before: string, after: string) {
   await c.query(`INSERT INTO core.purchase_corrections (purchase_id, kind, reason, before, after, created_by) VALUES ($1, $2, $3, $4, $5, $6)`, [purchaseId, kind, reason, before, after, actorId]);
+  await closeMismatchTodo(c, actorId, purchaseId);
 }
 
 /** 部品以外の行と消費税を直す。lastId は画面を開いたときの最後の記録の番号（そのあとに直されていたら断る） */

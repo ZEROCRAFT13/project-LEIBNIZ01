@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   allocate,
   allocateExtras,
+  draftTotals,
   isTrackingNo,
   lineExclTax,
   normalizeBoxLocation,
@@ -283,5 +284,22 @@ describe("届かない数", () => {
     expect(parseCloseQty("3", 3, 1)).toMatchObject({ ok: false });
     expect(parseCloseQty("1.5", 3, 0)).toMatchObject({ ok: false });
     expect(parseCloseQty("", 3, 0)).toMatchObject({ ok: false });
+  });
+});
+
+describe("下書きを確定するときの合計と消費税（自動でも手でも同じ）", () => {
+  const lines = [{ qty: 2, unitPrice: 24_980 }, { qty: 3, unitPrice: 12_980 }]; // 88,900円
+  it("合計が合えば、メールの消費税を使う。書いてなければ計算する", () => {
+    expect(draftTotals(lines, { total: 88_900, tax: 8_081 })).toEqual({ total: 88_900, tax: 8_081, mismatchedMailTotal: null, note: null });
+    expect(draftTotals(lines, { total: 88_900, tax: null }).tax).toBe(8_082);
+    expect(draftTotals(lines, { total: 88_900, tax: 99_999 }).tax).toBe(8_082); // おかしな税額は使わない
+  });
+  it("合わなければ明細の合計にし、メールの消費税は使わず、両方の金額を文に残す", () => {
+    expect(draftTotals(lines, { total: 80_000, tax: 7_273 })).toEqual({
+      total: 88_900, tax: 8_082, mismatchedMailTotal: 80_000, note: "明細の合計（88,900円）がメールの合計（80,000円）と合いません。明細の合計で登録しました。",
+    });
+  });
+  it("メールの合計が読めなければ、税額だけ読めていても計算する。ちがいとは見なさない", () => {
+    expect(draftTotals(lines, { total: null, tax: 7_273 })).toEqual({ total: 88_900, tax: 8_082, mismatchedMailTotal: null, note: null });
   });
 });

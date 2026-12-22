@@ -32,6 +32,7 @@ async function Draft({ params }: { params: PageProps<"/purchases/drafts/[id]">["
   if (!draft) notFound();
   const [suppliers, models] = await Promise.all([listSuppliers(), listPartModels()]);
   const sum = draft.lines.reduce((s, l) => s + l.lineTotal, 0);
+  const differs = draft.total !== null && sum !== draft.total;
 
   return (
     <>
@@ -66,13 +67,24 @@ async function Draft({ params }: { params: PageProps<"/purchases/drafts/[id]">["
         </span>
         <span>
           明細の合計 <span className="font-mono">{yen(sum)}</span>
-          {draft.total !== null && sum === draft.total && <span className="ml-1 text-green-800">✓ 一致</span>}
+          {draft.total !== null && !differs && <span className="ml-1 text-green-800">✓ 一致</span>}
         </span>
+        {draft.total !== null && differs && (
+          <span className="font-bold text-red-800">
+            差額 {yen(Math.abs(sum - draft.total))}（明細のほうが{sum > draft.total ? "多い" : "少ない"}）
+          </span>
+        )}
         <span>
           うち消費税{" "}
-          <span className="font-mono">{draft.tax !== null ? `${yen(draft.tax)}（メールの額）` : "合計から計算"}</span>
+          <span className="font-mono">{draft.tax !== null && sum === draft.total ? `${yen(draft.tax)}（メールの額）` : "明細の合計から計算"}</span>
         </span>
       </p>
+
+      {draft.status === "open" && differs && (
+        <p className="rounded-md bg-amber-100 px-4 py-3 text-sm text-amber-950">
+          明細の合計で確定します。確定したあと、仕入れの画面の「明細と合計を直す」で、送料・値引き・ポイントなどの行を足して合わせてください。
+        </p>
+      )}
 
       {draft.status === "open" && (
         <>
