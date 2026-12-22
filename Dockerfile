@@ -4,18 +4,18 @@
 FROM node:22.22.0-slim AS deps
 WORKDIR /app
 COPY app/package.json app/package-lock.json ./
-RUN npm ci --no-audit --no-fund
+# npm の作業用のファイルは残さない（反映のキャッシュに入れる量を減らす）
+RUN npm ci --no-audit --no-fund --cache /tmp/npm && rm -rf /tmp/npm
 
-FROM node:22.22.0-slim AS build
-WORKDIR /app
+FROM deps AS build
 # ブランドの表示（lib/brand.ts）。画面の題はビルドのときに決まるので、ここでも渡す。空なら ZERO-BIT・同梱のロゴ
 ARG ZB_BRAND_NAME=
 ARG ZB_BRAND_LOGO=
 ENV NEXT_TELEMETRY_DISABLED=1 ZB_BRAND_NAME=$ZB_BRAND_NAME ZB_BRAND_LOGO=$ZB_BRAND_LOGO
-COPY --from=deps /app/node_modules ./node_modules
 COPY app/ ./
 # public/ は中身が無いと git に入らない。無くても下の COPY が通るように作っておく
-RUN mkdir -p public && npm run build
+# .next/cache はビルドの作業用で、画面には使わない。キャッシュに入れる量を減らすために消す
+RUN mkdir -p public && npm run build && rm -rf .next/cache
 
 # 画面の中身
 FROM node:22.22.0-slim AS app
@@ -37,7 +37,7 @@ COPY --chown=node:node db/migrations ./db/migrations
 FROM node:22.22.0-slim AS backup-deps
 WORKDIR /app
 COPY app/package.json app/package-lock.json ./
-RUN npm ci --omit=dev --no-audit --no-fund
+RUN npm ci --omit=dev --no-audit --no-fund --cache /tmp/npm && rm -rf /tmp/npm
 
 FROM node:22.22.0-slim AS backup
 RUN apt-get update \
