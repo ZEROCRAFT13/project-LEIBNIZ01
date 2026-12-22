@@ -28,8 +28,12 @@ jobs:
   targets:
     name: 反映する先を決める
     runs-on: ubuntu-24.04
+    # 前の実行の結果を読むだけ（Google Cloud には入らない）
+    permissions:
+      actions: read
     outputs:
       list: ${{ steps.pick.outputs.list }}
+      tested: ${{ steps.tested.outputs.tested }}
     steps:
       - id: pick
         env:
@@ -45,8 +49,39 @@ jobs:
             echo 'list=["staging"]' >> "$GITHUB_OUTPUT"
           fi
 
+      # 本番への反映で、同じコミットのテストをやり直さない。省くのは、main へのマージ（push）で動いた「反映」の
+      # テストと検証への反映が、両方成功しているときだけ。1つでも確かめられなければ tested を書かず、テストを流す
+      - id: tested
+        name: 同じコミットが、もうテストと検証への反映に通っているか
+        if: github.event_name == 'workflow_dispatch' && endsWith(inputs.target, 'production') && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          RUNS="repos/$GITHUB_REPOSITORY/actions"
+          ids=$(gh api "$RUNS/workflows/deploy.yml/runs?branch=main&event=push&status=success&head_sha=$GITHUB_SHA" \
+            --jq '.workflow_runs[] | select(.head_sha == env.GITHUB_SHA and .event == "push" and .head_branch == "main" and .conclusion == "success") | .id') || ids=""
+          for id in $ids; do
+            ok=$(gh api "$RUNS/runs/$id/jobs?per_page=100" \
+              --jq '[.jobs[] | select(.conclusion == "success") | .name] | (index("テスト") != null and index("反映（staging）") != null)') || ok=""
+            if [ "$ok" = true ]; then
+              echo "tested=true" >> "$GITHUB_OUTPUT"
+              {
+                echo "### テストは省きました"
+                echo "同じコミット ${GITHUB_SHA::7} が、main へのマージで動いた反映で、テストと検証への反映の両方に通っています。"
+                echo "根拠にした実行：[$id]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id)"
+              } | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          {
+            echo "### テストを最初から流します"
+            echo "同じコミット ${GITHUB_SHA::7} の、main へのマージで動いた反映の成功（テストと検証への反映の両方）を確かめられませんでした。"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
   test:
     name: テスト
+    needs: targets
+    if: needs.targets.outputs.tested != 'true'
     runs-on: ubuntu-24.04
     # 続けてマージしたら、前のマージのテストは途中で止める（反映もしない）。
     # 止めないと、テストの終わる順が入れ替わったときに、新しい版の反映が取り消されて古い版が検証に残る。
@@ -86,6 +121,10 @@ jobs:
   deploy:
     name: 反映（${{ matrix.target }}）
     needs: [test, targets]
+    # テストが成功したときだけ進む。テストが飛ばされたときは、上の tested で通っていると確かめたときだけ
+    if: >-
+      !cancelled() && needs.targets.result == 'success' &&
+      (needs.test.result == 'success' || (needs.test.result == 'skipped' && needs.targets.outputs.tested == 'true'))
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
