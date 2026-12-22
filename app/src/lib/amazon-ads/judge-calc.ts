@@ -1,7 +1,8 @@
 // 広告の判定の基準（広告運用 追加設計書 4章・14章。仕様書 F14）。DB を使わない。
 //   ・要るクリック数 N ＝ 3 ÷ 成約率（注文 ÷ クリック、直近90日）。切り上げ、100〜600 に収める
 //     成約率は、まずそのキャンペーン（今はシリーズごとに1本）、注文が5件未満なら同じまとまり（PC／部品の出品）の全体、それもなければ N＝300（成約率1%の仮置き）
-//   ・判定の期間は「N クリック貯まるまで、最長90日」さかのぼる。届かなければ「保留」（下げる案・除外の案は出さない）
+//   ・判定の期間：直近14日（きのうまで。データのない日も数える）は必ず見る。N に届かないときだけ、届くまで最長90日さかのぼる。
+//     それでも届かなければ「保留」（下げる案・除外の案は出さない）
 //   ・1クリックの上限：平均の注文額 × 成約率 × 目標の ACOS。実績が足りなければ定価 × まとまりの成約率（なければ1%）× 目標の ACOS で仮に出す
 //   ・部品の名前だけの検索語句（「7800X3D」「rtx 5070 ti box」など）は、PC の広告から実績を待たずに完全一致で除外する
 //     PC を表す言葉（ゲーミングPC・BTO・搭載 など）や自社のブランド名が付いた語句は守る
@@ -15,6 +16,9 @@ export const JUDGE = {
   maxN: 600,
   /** 1% を見切る確からしさ（3 ÷ 成約率 ≒ 95%） */
   factor: 3,
+  /** 必ず見る日数（きのうまで。データのない日も数える） */
+  minDays: 14,
+  /** さかのぼる上限の日数 */
   maxDays: 90,
   /** 成約率が出せないときの仮の成約率（1%） */
   defaultCvr: 0.01,
@@ -40,27 +44,31 @@ export function requiredClicks(own: { clicks: number; orders: number }, group: {
 }
 
 export type DayRow = { date: string } & Totals;
+/** days は見た期間の日数（データのない日も数える。14〜90）。実績の行が1つもなければ 0 */
 export type Window = Totals & { days: number; reached: boolean };
 
-/** 新しい日から N クリック貯まるまで（最長90日）さかのぼって足す。days は新しい日が先でなくてもよい */
+/** 直近14日は必ず足し、N クリックに届かないときだけ、届いた日まで（最長90日）さかのぼって足す。渡す行は新しい日が先でなくてもよい */
 export function windowByClicks(days: DayRow[], n: number, today: string): Window {
+  const must = addDaysYmd(today, -JUDGE.minDays);
   const floor = addDaysYmd(today, -JUDGE.maxDays);
   const sorted = days.filter((d) => d.date >= floor && d.date < today).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
   const w: Window = { clicks: 0, orders: 0, sales: 0, cost: 0, days: 0, reached: false };
   let last = "";
   for (const d of sorted) {
-    if (d.date !== last) {
-      if (w.clicks >= n) break; // 前の日までで届いた
-      w.days += 1;
-      last = d.date;
-    }
+    if (d.date < must && d.date !== last && w.clicks >= n) break; // 14日より前は、前の日までで届いていれば足さない
+    last = d.date;
     w.clicks += d.clicks;
     w.orders += d.orders;
     w.sales += d.sales;
     w.cost += d.cost;
   }
+  if (last !== "") w.days = Math.max(JUDGE.minDays, daysBetween(last, today));
   w.reached = w.clicks >= n;
   return w;
+}
+
+function daysBetween(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 }
 
 function addDaysYmd(ymd: string, days: number): string {

@@ -14,20 +14,41 @@ describe("要るクリック数 N", () => {
   });
 });
 
-describe("N クリック貯まるまで、最長90日さかのぼる", () => {
-  const today = "2026-12-21";
+describe("判定の期間：直近14日は必ず見る。N に届かないときだけ、最長90日さかのぼる", () => {
+  const today = "2026-12-21"; // 直近14日は 12-07〜12-20、90日前は 09-22
   const day = (date: string, clicks: number, orders = 0): DayRow => ({ date, clicks, orders, cost: clicks * 80, sales: orders * 150000 });
-  it("新しい日から足し、届いた日で止める", () => {
+  // 前は「届いた日で止める」（3日・320クリック）だった。クリックの多い小物では数日ぶんだけで判定してしまうので、
+  // 14日は必ず見る決まりに変えた（2026年12月22日の決定。追加設計書 13章）
+  it("数日で N に届いても、直近14日ぶんを足す", () => {
     const w = windowByClicks([day("2026-12-20", 120), day("2026-12-19", 100), day("2026-12-18", 100, 1), day("2026-12-10", 500)], 300, today);
-    expect(w).toMatchObject({ clicks: 320, orders: 1, days: 3, reached: true, cost: 25600 });
+    expect(w).toMatchObject({ clicks: 820, orders: 1, days: 14, reached: true, cost: 65600 });
   });
-  it("90日より前ときょう以降は入れない。届かなければ reached なし（保留）", () => {
-    const w = windowByClicks([day("2026-12-21", 999), day("2026-12-01", 50), day("2026-09-01", 999)], 300, today);
-    expect(w).toMatchObject({ clicks: 50, days: 1, reached: false });
+  it("14日の境：14日前（12-07）は足し、15日前（12-06）は N に届いていれば足さない", () => {
+    expect(windowByClicks([day("2026-12-20", 300), day("2026-12-07", 7), day("2026-12-06", 1000)], 300, today)).toMatchObject({ clicks: 307, days: 14, reached: true });
   });
-  it("同じ日の行（広告グループちがいなど）はまとめて1日に数える", () => {
+  it("データのない日も14日に数える（データのある日を14日ぶん集めにいかない）", () => {
+    expect(windowByClicks([day("2026-12-20", 300), day("2026-12-01", 40), day("2026-11-20", 40)], 300, today)).toMatchObject({ clicks: 300, days: 14 });
+  });
+  it("14日で届かなければ、届いた日までさかのぼる。同じ日の行は途中で切らない", () => {
+    const w = windowByClicks([day("2026-12-20", 100), day("2026-12-05", 150), day("2026-12-01", 60), day("2026-12-01", 5), day("2026-11-30", 999)], 300, today);
+    expect(w).toMatchObject({ clicks: 315, days: 20, reached: true });
+  });
+  it("90日で止まる：90日前（09-22）は足し、91日前ときょう以降は足さない。届かなければ保留", () => {
+    const w = windowByClicks([day("2026-12-21", 999), day("2026-12-01", 50), day("2026-09-22", 20), day("2026-09-21", 999)], 300, today);
+    expect(w).toMatchObject({ clicks: 70, days: 90, reached: false });
+  });
+  // days は、前はデータのある日の数（1）だった。見た期間の日数（12-01 からきのうまでの20日）に変えた
+  it("届かないときの日数は、足したいちばん古い日から数える", () => {
+    expect(windowByClicks([day("2026-12-01", 50)], 300, today)).toMatchObject({ clicks: 50, days: 20, reached: false });
+  });
+  // 前は1日（350クリック）で止まった。14日の中にある前の日（10クリック）も足すようになった
+  it("同じ日の行（広告グループちがいなど）は、どちらも足す", () => {
     const w = windowByClicks([day("2026-12-20", 200), day("2026-12-20", 150), day("2026-12-19", 10)], 300, today);
-    expect(w).toMatchObject({ clicks: 350, days: 1, reached: true });
+    expect(w).toMatchObject({ clicks: 360, days: 14, reached: true });
+  });
+  it("期間の中に実績の行がなければ、日数は0（呼ぶ側はこれで対象を飛ばす）", () => {
+    expect(windowByClicks([], 300, today)).toEqual({ clicks: 0, orders: 0, sales: 0, cost: 0, days: 0, reached: false });
+    expect(windowByClicks([day("2026-12-21", 999), day("2026-09-21", 999)], 300, today)).toMatchObject({ clicks: 0, days: 0, reached: false });
   });
   it("成約率1%（仮）・10クリック・注文0件は保留、300クリック・注文0件は判定できる", () => {
     expect(windowByClicks([day("2026-12-20", 10)], 300, today).reached).toBe(false);
