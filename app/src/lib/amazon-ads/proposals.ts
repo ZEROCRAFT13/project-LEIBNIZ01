@@ -319,7 +319,7 @@ async function judgedRows<K extends string>(dailySql: string, summarySql: string
 }
 
 /**
- * 入札の案：自分の入札額を持つ、配信中のターゲットの実績（要るクリック数まで、最長90日）から。
+ * 入札の案：自分の入札額を持つ、配信中のターゲットの実績（直近14日。要るクリック数に届かなければ最長90日）から。
  * 時間帯の自動運用をしているキャンペーンでは、自動運用の「基本の入札」を案の元にし、承認したら基本の入札を書き換える（追加設計書 7章：入札を書くのは1か所）
  */
 async function bidCandidates(camp: CampInfo, today: string, saleDays: Set<string> = new Set()): Promise<Candidate[]> {
@@ -363,7 +363,7 @@ async function bidCandidates(camp: CampInfo, today: string, saleDays: Set<string
 }
 
 /**
- * キーワードの追加・除外の案：検索語句の実績（要るクリック数まで、最長90日）から（SP・SB）。
+ * キーワードの追加・除外の案：検索語句の実績（直近14日。要るクリック数に届かなければ最長90日）から（SP・SB）。
  * 部品の名前だけの語句は、PC の広告から実績を待たずに除外の案にする（追加設計書 4章）
  */
 /** マニュアルがないシリーズ（オートで昇格させたい語句があるのに、足す先がない）。「マニュアルを作る」案（追加設計書 8章） */

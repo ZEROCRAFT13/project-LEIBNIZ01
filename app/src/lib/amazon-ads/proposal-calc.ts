@@ -157,7 +157,7 @@ export function updateResult(product: AdProduct, body: unknown): { ok: true } | 
   return { ok: false, error: (typeof msg === "string" ? msg : "広告 API の返事が読めません").slice(0, 200) };
 }
 
-// ---------- 入札・キーワード（広告運用 追加設計書 4章：要るクリック数 N まで、最長90日さかのぼった実績から） ----------
+// ---------- 入札・キーワード（広告運用 追加設計書 4章・13章：直近14日の実績から。要るクリック数 N に届かなければ、届くまで最長90日さかのぼる） ----------
 //   ・N に届かない（保留）うちは、下げる案・除外の案を出さない。入札は1クリックの上限を超えない範囲で据え置く
 //   ・入札を下げる：N に届き、注文0件 → 3割下げる。N に届き、ACOS が目標の1.1倍を超える → 目標に合う入札まで（一度に3割まで）
 //   ・入札を上げる：注文2件以上で、ACOS が目標の7割より低い → 15%上げる（1クリックの上限まで）
@@ -170,7 +170,7 @@ export function updateResult(product: AdProduct, body: unknown): { ok: true } | 
 export const BID = { lowerShare: 1.1, raiseShare: 0.7, maxCut: 0.7, raise: 1.15, raiseMinOrders: 2, min: 2 } as const;
 export const HARVEST = { minOrders: 2 } as const;
 
-/** 判定に使った実績（N まで、最長90日） */
+/** 判定に使った実績（直近14日。N に届かなければ最長90日）。days は見た期間の日数 */
 export type Judged = { clicks: number; orders: number; cost: number; sales: number; days: number; need: number; reached: boolean };
 const note = (j: Judged) => `（判定に使ったクリック ${j.clicks}回／要るクリック ${j.need}回、直近${j.days}日）`;
 const judgedBasis = (j: Judged) => ({ clicks: j.clicks, orders: j.orders, cost: j.cost, sales: j.sales, days: j.days, needClicks: j.need, reached: j.reached ? "yes" : "no" });

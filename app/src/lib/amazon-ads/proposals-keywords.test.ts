@@ -2,8 +2,8 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { adsConfigFromEnv } from "@/lib/amazon-ads/calc";
 import { saveAdsConnection } from "@/lib/amazon-ads/connection";
-import { approveProposal, generateProposals, listOpenProposals } from "@/lib/amazon-ads/proposals";
-import { getPool, query } from "@/lib/db";
+import { approveProposal, generateProposals, getTargetRatioPct, listOpenProposals, setTargetRatioPct } from "@/lib/amazon-ads/proposals";
+import { getPool, query, withActor } from "@/lib/db";
 
 // 損益分岐 27.3%・目標（80%）21.8% にする
 const profit = { id: 0 };
@@ -159,5 +159,89 @@ describe("入札・キーワードの変更案", () => {
     if (!active) await db.query(`UPDATE core.ad_pacing_rules SET status = 'stopped', stopped_by = $2, stopped_at = now() WHERE id = $1`, [ruleId, owner]);
     else await db.query(`DELETE FROM core.ad_pacing_campaigns WHERE rule_id = $1 AND campaign_id = '91001'`, [ruleId]);
     await db.query(`SELECT set_config('app.actor_kind', 'system', false)`);
+  });
+});
+
+describe("判定の期間（直近14日は必ず見る。届かないときだけ最長90日。追加設計書 13章）", () => {
+  const C = "7790001";
+  const G = "7790201";
+  const SALE_DAY = "2026-05-12";
+  let ratioBefore = 80;
+  const ours = async () => (await listOpenProposals()).filter((p) => p.campaignId === C);
+  /** 日ごとの実績。[日付, クリック, 注文]。クリック単価25円・1件1,500円 */
+  type Rows = [string, number, number][];
+  const target = async (id: string, text: string, bid: number, rows: Rows) => {
+    const db = getPool();
+    await db.query(
+      `INSERT INTO core.ad_targets (target_id, campaign_id, ad_group_id, ad_product, level, target_type, match_type, expression, state, bid) VALUES ($1, $2, $3, 'sp', 'ad_group', 'keyword', 'EXACT', $4, 'ENABLED', $5)`,
+      [id, C, G, text, bid],
+    );
+    for (const [d, clicks, orders] of rows)
+      await db.query(
+        `INSERT INTO core.ad_target_daily (metric_date, ad_product, campaign_id, ad_group_id, target_id, target_text, impressions, clicks, cost, sales, orders, units) VALUES ($1, 'sp', $2, $3, $4, $5, 1000, $6, $7, $8, $9, $9)`,
+        [d, C, G, id, text, clicks, clicks * 25, orders * 1500, orders],
+      );
+  };
+  const term = async (text: string, rows: Rows) => {
+    for (const [d, clicks, orders] of rows)
+      await getPool().query(
+        `INSERT INTO core.ad_search_term_daily (metric_date, ad_product, campaign_id, ad_group_id, target_id, target_text, match_type, search_term, impressions, clicks, cost, sales, orders, units)
+         VALUES ($1, 'sp', $2, $3, '7790301', 'x', 'BROAD', $4, 1000, $5, $6, $7, $8, $8)`,
+        [d, C, G, text, clicks, clicks * 25, orders * 1500, orders],
+      );
+  };
+
+  beforeAll(async () => {
+    const db = getPool();
+    await db.query(`SELECT set_config('app.actor_kind', 'system', false)`);
+    await db.query(`INSERT INTO core.ad_campaigns (campaign_id, ad_product, name, state, targeting, synced_at) VALUES ($1, 'sp', 'テスト 判定の期間', 'ENABLED', 'manual', now())`, [C]);
+    await db.query(`INSERT INTO core.ad_groups (ad_group_id, campaign_id, ad_product, name, state, default_bid) VALUES ($1, $2, 'sp', '期間', 'ENABLED', 30)`, [G, C]);
+    // 成約率10%（注文10件・100クリック）→ 要るクリック数は下限の100。目標 21.8%。1クリックの上限は 1,500円 × 10% × 21.8% ＝ 32円
+    await db.query(`INSERT INTO core.ad_campaign_daily (metric_date, campaign_id, impressions, clicks, cost, sales, orders, units) VALUES ('2026-05-01', $1, 5000, 100, 2500, 15000, 10, 10)`, [C]);
+    await target("7790301", "直近だけ不調", 30, [["2026-05-19", 120, 3], ["2026-05-08", 400, 40]]); // 1日で100に届く。1日なら ACOS 66.7%、14日なら 20.2%
+    await target("7790302", "さかのぼって届く", 30, [["2026-05-19", 60, 0], ["2026-04-30", 60, 0]]); // 14日では60。20日で120
+    await target("7790303", "セールの日だけ", 50, [[SALE_DAY, 120, 0]]); // 入札が上限32円を超えているが、数える実績がない
+    await target("7790304", "セールでない日もある", 50, [[SALE_DAY, 120, 0], ["2026-05-19", 1, 0]]); // 比べる用：1クリックでもあれば上限まで下げる
+    await term("直近だけ売れない", [["2026-05-19", 110, 0], ["2026-05-08", 400, 50]]); // 1日なら除外、14日なら追加
+    await term("ryzen 5 9600x", [[SALE_DAY, 3, 0]]); // 部品の名前だけ。セールの日にしか実績がない
+    // セール（登録・承認は人、始まり・終わりはシステム）
+    const id = await withActor({ kind: "user", userId: owner }, async (c) => {
+      const r = await c.query<{ id: number }>(
+        `INSERT INTO core.ad_sales (name, campaign_ids, starts_at, ends_at, bid_pct, created_by) VALUES ('テスト 期間のセール', $1, '2026-05-12T00:00:00+09:00', '2026-05-13T00:00:00+09:00', 130, $2) RETURNING id::int AS id`,
+        [[C], owner],
+      );
+      await c.query(`UPDATE core.ad_sales SET status = 'approved', approved_by = $2, approved_at = now() WHERE id = $1`, [r.rows[0].id, owner]);
+      return r.rows[0].id;
+    });
+    await withActor({ kind: "system" }, (c) => c.query(`UPDATE core.ad_sales SET status = 'ended' WHERE id = $1`, [id]));
+    // 目標の割合はほかのテストも変えるので、ここでは80%にそろえ、終わったら戻す
+    ratioBefore = await getTargetRatioPct();
+    await setTargetRatioPct({ kind: "user", userId: owner }, 80);
+    await generateProposals({ kind: "system" }, NOW);
+  });
+  afterAll(async () => {
+    await setTargetRatioPct({ kind: "user", userId: owner }, ratioBefore);
+  });
+
+  it("入札：1日で要るクリック数に届いても14日で判定する。14日で届かなければさかのぼる", async () => {
+    const ps = await ours();
+    expect(ps.find((p) => p.targetId === "7790301")).toBeUndefined(); // 14日の ACOS は目標の近く → 案なし
+    const back = ps.find((p) => p.targetId === "7790302")!;
+    expect([back.currentValue, back.proposedValue]).toEqual([30, 21]);
+    expect(back.reason).toContain("判定に使ったクリック 120回／要るクリック 100回、直近20日");
+  });
+
+  it("検索語句：直近だけ見れば除外でも、14日で売れていれば除外せず、完全一致で足す", async () => {
+    const ps = (await ours()).filter((p) => p.keyword === "直近だけ売れない");
+    expect(ps.map((p) => [p.kind, p.proposedValue])).toEqual([["keyword_add", 28]]);
+    expect(ps[0].reason).toContain("直近14日");
+  });
+
+  it("数える実績がない対象（セールの日の行しかない）は、入札も検索語句も飛ばす", async () => {
+    const ps = await ours();
+    expect(ps.find((p) => p.targetId === "7790303")).toBeUndefined();
+    expect(ps.find((p) => p.keyword === "ryzen 5 9600x")).toBeUndefined();
+    // 飛ばしていなければ「1クリックの上限を超えています」の案が出る条件であること
+    expect(ps.find((p) => p.targetId === "7790304")).toMatchObject({ currentValue: 50, proposedValue: 32 });
   });
 });
