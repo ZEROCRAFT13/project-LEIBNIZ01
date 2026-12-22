@@ -156,12 +156,24 @@ describe("画面に出すもの", () => {
     const { id } = await buy(17_500);
     await matchStatement(owner, await charge(17_500), id);
     const v = (await getFixView(id))!;
-    expect(v).toMatchObject({ lastId: 0, mailTotal: 17_500, unchecked: true, sent: false, frozen: { internal: 0, sold: 0 }, current: { total: 18_000, tax: 1_636, matched: 17_500 } });
+    expect(v).toMatchObject({ lastId: 0, mailTotal: 17_500, unchecked: true, history: [], sent: false, frozen: { internal: 0, sold: 0 }, current: { total: 18_000, tax: 1_636, matched: 17_500 } });
     expect(v.current.lines).toMatchObject([{ part: true, qty: 2, unitPrice: 9000 }]);
     await fix(id, [extra("shipping", 100)], v.lastId);
     const v2 = (await getFixView(id))!;
     expect(v2).toMatchObject({ lastId: (await log(id))[0].id, unchecked: false, current: { total: 18_100 } });
     expect(await fix(id, [], v2.lastId)).toMatchObject({ ok: true });
+  });
+  it("記録は新しい順に、名前・理由・前後の値つきで出す。「このままでよい」も出て、確かめた扱いになる", async () => {
+    const { id } = await buy(17_500);
+    await fix(id, [extra("shipping", 100)]);
+    expect(await keepPurchase(owner, id, "このままで合っていた")).toMatchObject({ ok: true });
+    const v = (await getFixView(id))!;
+    const [{ name }] = await query<{ name: string }>(`SELECT display_name AS name FROM core.users WHERE id = $1`, [owner]);
+    expect(v.unchecked).toBe(false);
+    expect(v.history).toMatchObject([
+      { kind: "keep", reason: "このままで合っていた", by: name, at: expect.any(Date) },
+      { kind: "fix", reason: "引き落としと合わない", by: name, before: { total: 18_000, lines: [{ part: true }] }, after: { total: 18_100, lines: [{ part: true }, { kind: "shipping", unitPrice: 100 }] } },
+    ]);
   });
   it("自社用に払い出した部品の数、freee に送ったか。手で登録した仕入れにメールの合計はない。輸入は出さない", async () => {
     const [cat] = await query<{ id: number }>(`SELECT id FROM core.expense_categories WHERE active ORDER BY id LIMIT 1`);

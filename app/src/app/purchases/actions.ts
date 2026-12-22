@@ -6,7 +6,7 @@ import { requirePurchaser } from "@/lib/auth/session";
 import { markLineInternal, unmarkLineInternal } from "@/lib/internal-parts";
 import { todayJst } from "@/lib/format";
 import { parsePurchaseInput } from "@/lib/purchase-calc";
-import { fixPurchase } from "@/lib/purchase-fix";
+import { fixPurchase, keepPurchase } from "@/lib/purchase-fix";
 import {
   PurchaseError,
   addShipment,
@@ -196,6 +196,14 @@ export async function fixPurchaseAction(_prev: ReceiveState, formData: FormData)
     tax: formData.get("tax"),
     reason: formData.get("reason"),
   });
+  if (r.ok) refresh();
+  return { ...r, at: Date.now() };
+}
+
+/** 合計がメールとちがうが、このままでよい（理由を残して一覧から外す） */
+export async function keepPurchaseAction(_prev: ReceiveState, formData: FormData): Promise<ReceiveState> {
+  const viewer = await requirePurchaser(purchasePath(formData));
+  const r = await keepPurchase(viewer.user.id, Number(formData.get("purchaseId")), formData.get("reason"));
   if (r.ok) refresh();
   return { ...r, at: Date.now() };
 }

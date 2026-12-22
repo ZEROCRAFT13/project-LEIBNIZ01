@@ -91,6 +91,15 @@ export async function keepPurchase(actorId: number, purchaseId: number, rawReaso
   });
 }
 
+export type FixHistory = {
+  id: number;
+  kind: "fix" | "keep";
+  reason: string;
+  by: string;
+  at: Date;
+  before: { total: number; tax: number; lines: PlannedLine[] };
+  after: { total: number; tax: number; lines: PlannedLine[] };
+};
 export type FixView = {
   /** 最後の記録の番号（なければ 0）。直すときに渡す */
   lastId: number;
@@ -103,6 +112,8 @@ export type FixView = {
   sent: boolean;
   /** 直しても額が変わらないもの：自社用に払い出した部品と、確定した販売の部品の数 */
   frozen: { internal: number; sold: number };
+  /** 直した・「このままでよい」とした記録（新しい順） */
+  history: FixHistory[];
 };
 
 /** 「明細と合計を直す」の画面に出すもの。国内の仕入れだけ */
@@ -121,7 +132,14 @@ export async function getFixView(purchaseId: number): Promise<FixView | null> {
     [purchaseId],
   );
   if (!p) return null;
-  const lines = await query<FixLine>(LINES_SQL, [purchaseId]);
+  const [lines, history] = await Promise.all([
+    query<FixLine>(LINES_SQL, [purchaseId]),
+    query<FixHistory>(
+      `SELECT x.id, x.kind, x.reason, u.display_name AS by, x.created_at AS at, x.before, x.after
+         FROM core.purchase_corrections x JOIN core.users u ON u.id = x.created_by WHERE x.purchase_id = $1 ORDER BY x.id DESC`,
+      [purchaseId],
+    ),
+  ]);
   return {
     lastId: p.lastId,
     current: { total: p.total, tax: p.tax, matched: p.matched, lines },
@@ -129,5 +147,6 @@ export async function getFixView(purchaseId: number): Promise<FixView | null> {
     unchecked: p.mailTotal !== null && p.mailTotal !== p.total && p.lastId === 0,
     sent: p.sent,
     frozen: { internal: p.internal, sold: p.sold },
+    history,
   };
 }
