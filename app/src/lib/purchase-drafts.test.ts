@@ -115,18 +115,43 @@ describe("メールから下書きを作って確定する", () => {
   });
 });
 
-describe("確定できないとき・捨てるとき", () => {
-  it("メールの合計と明細の合計が合わなければ、確定しない", async () => {
+describe("合計が合わないとき・捨てるとき", () => {
+  // 前は「確定しない」だった。自動で確定するときと同じく、明細の合計で確定して ToDo を出す決まりに変えた（2026年12月の決定。docs/purchase-fix-design.md）
+  it("メールの合計と明細の合計が合わなくても、明細の合計で確定する。税は計算し直し、両方の金額を残し、ToDo を出す", async () => {
     const r = await createDraftFromMail(owner, dosparaMail({ orderNo: "EC0000000103", total: 80000 }));
     if (!r.ok) throw new Error(r.message);
     expect((await getDraft(r.id))?.issues).toHaveLength(1);
+    // メールに 80,000円の分の消費税が書いてあったとしても、使わない
+    await query(`UPDATE core.purchase_drafts SET tax_amount = 7273 WHERE id = $1`, [r.id]);
     const c = await confirmDraft(owner, r.id, {
       supplierId: dospara,
       orderedOn: "2026-10-30",
       paymentMethod: "card",
       choices: [{ partModelId: b850 }, { partModelId: nvme }],
     });
-    expect(c).toMatchObject({ ok: false, message: expect.stringContaining("合わないので、確定できません") });
+    if (!c.ok) throw new Error(c.message);
+    expect(await getPurchase(c.purchaseId)).toMatchObject({ total: 88_900, tax: 8_082 });
+    expect(await query(`SELECT status, auto_note AS note FROM core.purchase_drafts WHERE id = $1`, [r.id])).toEqual([
+      { status: "confirmed", note: "人が確定しました。明細の合計（88,900円）がメールの合計（80,000円）と合いません。明細の合計で登録しました。" },
+    ]);
+    expect(await query(`SELECT title, description AS text, status FROM core.tasks WHERE source_ref = $1`, [`purchase:mismatch:${c.purchaseId}`])).toEqual([
+      {
+        title: "仕入れの合計がメールとちがいます：ドスパラ（EC0000000103）",
+        text: `メールの合計 80,000円、登録した合計 88,900円です。引き落としの額を確かめ、「明細と合計を直す」で直すか、直さなくてよければ「このままでよい」にしてください：/purchases/${c.purchaseId}`,
+        status: "todo",
+      },
+    ]);
+  });
+
+  it("合計が合うときは今までどおり：メールの税額を使い、記録も ToDo も残さない", async () => {
+    const r = await createDraftFromMail(owner, joshinMail({ orderNo: "66000190" }));
+    if (!r.ok) throw new Error(r.message);
+    const joshin = (await query<{ id: number }>("SELECT id FROM core.suppliers WHERE name = 'Joshin'"))[0].id;
+    const c = await confirmDraft(owner, r.id, { supplierId: joshin, orderedOn: "2026-01-18", paymentMethod: "card", choices: [{ partModelId: b850 }] });
+    if (!c.ok) throw new Error(c.message);
+    expect(await getPurchase(c.purchaseId)).toMatchObject({ total: 49_960, tax: 4_542 });
+    expect(await query(`SELECT auto_note AS note FROM core.purchase_drafts WHERE id = $1`, [r.id])).toEqual([{ note: null }]);
+    expect(await query(`SELECT 1 FROM core.tasks WHERE source_ref = $1`, [`purchase:mismatch:${c.purchaseId}`])).toEqual([]);
   });
 
   it("捨てた下書きは一覧から消え、同じ注文で作り直せる", async () => {

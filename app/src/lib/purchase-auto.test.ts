@@ -82,7 +82,18 @@ describe("後仕入れの自動化", () => {
     expect(mm.status).toBe("confirmed");
     expect(mm.total).toBe(9000);
     expect(mm.note).toContain("合いません");
-    expect(await query(`SELECT count(*)::int AS n FROM core.tasks WHERE source_ref = 'purchase-auto:mismatch' AND status = 'todo'`)).toEqual([{ n: 1 }]);
+    // ToDo は仕入れごと（前は全体で1つだけで、2件目が出なかった）
+    const m2 = await draft(
+      order(`D2${stamp}`, [{ description: `テストSSD TS-${stamp}`, qty: 2, unitPrice: 9000, lineTotal: 18000, kind: "item" }], 17000),
+      `gmail:auto${stamp}d2`,
+    );
+    await runPurchaseAutomation();
+    expect(
+      await query(
+        `SELECT t.status, t.description LIKE '%：/purchases/' || d.purchase_id AS link FROM core.purchase_drafts d JOIN core.tasks t ON t.source_ref = 'purchase:mismatch:' || d.purchase_id WHERE d.id = ANY($1) ORDER BY d.id`,
+        [[m.id, m2.id]],
+      ),
+    ).toEqual([{ status: "todo", link: true }, { status: "todo", link: true }]);
   });
 
   it("見立てのない明細は仕分けの仕事を積んで待つ。事務所の LLM で失敗したら Claude に回し、仕分けができたら確定する", async () => {

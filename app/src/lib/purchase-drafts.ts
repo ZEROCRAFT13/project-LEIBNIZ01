@@ -2,7 +2,8 @@ import "server-only";
 import { DatabaseError, type PoolClient } from "pg";
 import { query, withActor } from "@/lib/db";
 import { PART_CATEGORIES, SUPPORTED_SHOPS, itemKey, parseOrderMails, splitLineTotal, type ParsedLine, type ParsedOrder, type PartCat } from "@/lib/order-mail";
-import { PAYMENT_METHODS, splitTax10, type LineInput, type PaymentMethod } from "@/lib/purchase-calc";
+import { PAYMENT_METHODS, draftTotals, type LineInput, type PaymentMethod } from "@/lib/purchase-calc";
+import { notifyMismatch } from "@/lib/purchase-mismatch";
 import { PurchaseError, duplicatePurchaseError, insertPurchase } from "@/lib/purchasing";
 import { parseShippingMail } from "@/lib/shipping-mail";
 import { guessCategory } from "@/lib/purchase-auto-calc";
@@ -246,7 +247,7 @@ export type ConfirmResult = { ok: true; purchaseId: number } | { ok: false; mess
 
 /**
  * 下書きを確定して仕入れにする。選んだ型番は「ショップの商品名 → 型番」として覚える。
- * 明細の合計がメールの合計と合わないときは確定しない（手で登録してもらう）。
+ * 明細の合計がメールの合計と合わなくても、明細の合計で確定し、直すように ToDo を出す（自動で確定するときと同じ）。
  */
 export async function confirmDraft(actorId: number, draftId: number, input: ConfirmInput): Promise<ConfirmResult> {
   const draft = await getDraft(draftId);
@@ -279,23 +280,15 @@ export async function confirmDraft(actorId: number, draftId: number, input: Conf
   }
   if (!lines.some((l) => l.partModelId !== null)) return { ok: false, message: "部品の明細が1行もありません。" };
 
-  const total = lines.reduce((s, l) => s + l.qty * l.unitPrice, 0);
-  if (draft.total !== null && total !== draft.total) {
-    return {
-      ok: false,
-      message: `明細の合計（${total.toLocaleString()}円）がメールの合計（${draft.total.toLocaleString()}円）と合わないので、確定できません。「仕入れを登録」から手で登録してください。`,
-    };
-  }
-
+  const totals = draftTotals(lines, { total: draft.total, tax: draft.tax });
   const purchase = {
     supplierId: input.supplierId,
     orderNo: draft.orderNo,
     orderedOn: input.orderedOn,
     paymentMethod,
     lines,
-    total,
-    // メールに消費税が書いてあればその額、なければ合計から計算する
-    tax: draft.tax !== null && draft.tax <= total ? draft.tax : splitTax10(total).tax,
+    total: totals.total,
+    tax: totals.tax,
   };
   try {
     const purchaseId = await withActor({ kind: "user", userId: actorId }, async (client) => {
@@ -317,10 +310,13 @@ export async function confirmDraft(actorId: number, draftId: number, input: Conf
       }
       for (const l of purchase.lines) if (l.partModelId !== null && l.partModelId < 0) l.partModelId = made.get(l.partModelId) ?? null;
       const id = await insertPurchase(client, purchase);
-      await client.query(`UPDATE core.purchase_drafts SET status = 'confirmed', purchase_id = $2 WHERE id = $1`, [
+      // 合計がちがったことは、両方の金額と一緒に下書きに残す（自動で確定するときと同じ場所）
+      await client.query(`UPDATE core.purchase_drafts SET status = 'confirmed', purchase_id = $2, auto_note = coalesce($3, auto_note) WHERE id = $1`, [
         draftId,
         id,
+        totals.note && `人が確定しました。${totals.note}`,
       ]);
+      if (totals.mismatchedMailTotal !== null) await notifyMismatch(client, id, totals.mismatchedMailTotal, totals.total);
       // ショップの商品名と型番の対応を覚える（次の下書きで自動で当てる）
       for (const [i, line] of draft.lines.entries()) {
         const choice = input.choices[i];

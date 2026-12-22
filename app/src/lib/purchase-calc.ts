@@ -65,6 +65,26 @@ export function purchaseTotals(lines: Pick<LineInput, "qty" | "unitPrice">[]): {
   return { total, tax: splitTax10(total).tax };
 }
 
+/** 下書きを確定するときの合計・消費税と、メールの合計とのちがい（自動でも、人が手で確定するときも同じ。仕様書 F3） */
+export type DraftTotals = {
+  /** 明細の合計。メールの合計とちがっても、これで登録する */
+  total: number;
+  tax: number;
+  /** メールの合計とちがうときの、メールの合計。合うとき・メールの合計が読めなかったときは null */
+  mismatchedMailTotal: number | null;
+  /** ちがうときに下書きに残す文 */
+  note: string | null;
+};
+
+/** メールの消費税を使うのは、合計が合うときだけ。合わない・合計が読めなかったときは、明細の合計から計算する */
+export function draftTotals(lines: Pick<LineInput, "qty" | "unitPrice">[], mail: { total: number | null; tax: number | null }): DraftTotals {
+  const { total, tax } = purchaseTotals(lines);
+  if (mail.total === total) return { total, tax: mail.tax !== null && mail.tax <= total ? mail.tax : tax, mismatchedMailTotal: null, note: null };
+  if (mail.total === null) return { total, tax, mismatchedMailTotal: null, note: null };
+  const yen = (n: number) => `${n.toLocaleString("ja-JP")}円`;
+  return { total, tax, mismatchedMailTotal: mail.total, note: `明細の合計（${yen(total)}）がメールの合計（${yen(mail.total)}）と合いません。明細の合計で登録しました。` };
+}
+
 /**
  * 金額 total を重み weights の比で振り分ける（仕様書 F7）。円未満は切り捨て、余った円は端数の大きい行から1円ずつ
  * （端数が同じなら前の行から）。合計は total とぴったり合う。重みがすべて 0 なら均等に。
