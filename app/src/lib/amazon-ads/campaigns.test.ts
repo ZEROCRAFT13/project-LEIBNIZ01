@@ -36,6 +36,7 @@ const SP = "9100001";
 const SD = "9100002";
 const USAGE_SP = "9100003";
 const USAGE_SB = "9100004";
+const USAGE_SD = "9100005";
 const row = async (id: string) => (await query<{ name: string; state: string; daily_budget: number }>(`SELECT name, state, daily_budget::int AS daily_budget FROM core.ad_campaigns WHERE campaign_id = $1`, [id]))[0];
 
 beforeAll(async () => {
@@ -121,9 +122,10 @@ describe("キャンペーンを画面で直す", () => {
     const { readBudgetUsageNow } = await import("@/lib/amazon-ads/pacing");
     await getPool().query(
       `INSERT INTO core.ad_campaigns (campaign_id, ad_product, name, state, daily_budget, targeting) VALUES
-         ($1, 'sp', 'テスト 使い具合 SP', 'ENABLED', 2000, 'manual'), ($2, 'sb', 'テスト 使い具合 SB', 'ENABLED', 900, NULL)
+         ($1, 'sp', 'テスト 使い具合 SP', 'ENABLED', 2000, 'manual'), ($2, 'sb', 'テスト 使い具合 SB', 'ENABLED', 900, NULL),
+         ($3, 'sd', 'テスト 使い具合 SD', 'ENABLED', 700, NULL)
        ON CONFLICT (campaign_id) DO NOTHING`,
-      [USAGE_SP, USAGE_SB],
+      [USAGE_SP, USAGE_SB, USAGE_SD],
     );
     const now = new Date("2026-12-17T05:30:00Z"); // 日本時間 14:30
     // 昨日（日本時間）の値は今日の額にしない
