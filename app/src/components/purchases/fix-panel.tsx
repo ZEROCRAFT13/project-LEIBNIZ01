@@ -1,16 +1,17 @@
 "use client";
 
 import { useActionState, useState } from "react";
-import { fixPurchaseAction, type ReceiveState } from "@/app/purchases/actions";
+import { fixPurchaseAction, keepPurchaseAction, type ReceiveState } from "@/app/purchases/actions";
 import { yen as yenPlus } from "@/lib/format";
 import { perUnitAlloc } from "@/lib/purchase-calc";
-import type { FixView } from "@/lib/purchase-fix";
+import type { FixHistory, FixView } from "@/lib/purchase-fix";
 import { EXTRA_KINDS, extraKindLabel, parseFixInput, planFix, type ExtraKind, type PlannedLine } from "@/lib/purchase-fix-calc";
 
 const input = "h-11 rounded-md border border-stone-400 bg-white px-3";
 const subButton = "h-11 rounded-md border border-stone-400 px-4";
 const mainButton = "h-11 rounded-md bg-blue-800 px-5 font-bold text-white disabled:opacity-60";
 
+const dateTime = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo", dateStyle: "short", timeStyle: "short" });
 const yen = (n: number) => (n < 0 ? `−${yenPlus(-n)}` : yenPlus(n));
 
 type Row = { key: number; id: number | null; kind: ExtraKind; description: string; amount: string };
@@ -79,6 +80,7 @@ export function FixPanel({ purchaseId, view, open }: { purchaseId: number; view:
           明細と合計を直す
         </button>
       )}
+      {open && view.unchecked && !editing && <KeepForm purchaseId={purchaseId} />}
 
       {open && editing && (
         <form action={action} className="flex flex-col gap-4 rounded-md border border-stone-300 p-4">
@@ -180,6 +182,8 @@ export function FixPanel({ purchaseId, view, open }: { purchaseId: number; view:
           {shownState.message}
         </p>
       )}
+
+      {view.history.length > 0 && <History rows={view.history} />}
     </div>
   );
 }
@@ -190,5 +194,67 @@ function Amount({ label, value }: { label: string; value: string }) {
       <dt className="inline text-stone-500">{label} </dt>
       <dd className="inline font-mono">{value}</dd>
     </div>
+  );
+}
+
+/** 合計がメールとちがうが、直さなくてよいとき。理由を残して一覧から外す（記録すると、この欄は消えて下の記録に出る） */
+function KeepForm({ purchaseId }: { purchaseId: number }) {
+  const [state, action, pending] = useActionState<ReceiveState, FormData>(keepPurchaseAction, null);
+  const [reason, setReason] = useState("");
+  return (
+    <details>
+      <summary className="cursor-pointer text-blue-800 underline">直さなくてよいとき（このままでよい）</summary>
+      <form action={action} className="mt-2 flex flex-col gap-3 rounded-md border border-stone-300 p-4">
+        <input type="hidden" name="purchaseId" value={purchaseId} />
+        <p>金額は変えず、「メールと合計がちがう仕入れ」の一覧から外します。</p>
+        <label className="flex flex-col gap-1 font-medium">
+          理由（記録に残ります）
+          <input name="reason" required maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="例：引き落としは登録した合計と同じだった" className={input} />
+        </label>
+        <button type="submit" disabled={pending || reason.trim() === ""} className={`${subButton} self-start font-bold disabled:opacity-60`}>
+          {pending ? "保存中…" : "このままでよいと記録する"}
+        </button>
+        {state && !state.ok && (
+          <p role="alert" className="rounded-md bg-red-100 px-3 py-2 text-red-900">
+            {state.message}
+          </p>
+        )}
+      </form>
+    </details>
+  );
+}
+
+/** 種類と内容がちがうときは両方（例：ポイント「d払い」） */
+const extraName = (l: PlannedLine) => (l.kind && l.description !== extraKindLabel[l.kind] ? `${extraKindLabel[l.kind]}「${l.description}」` : l.description);
+const extrasText = (lines: PlannedLine[]) =>
+  lines
+    .filter((l) => !l.part)
+    .map((l) => `${extraName(l)} ${yen(l.qty * l.unitPrice)}`)
+    .join("、") || "なし";
+
+/** 直した記録（新しい順）。前の値も残っている */
+function History({ rows }: { rows: FixHistory[] }) {
+  return (
+    <section aria-label="直した記録" className="flex flex-col gap-2 border-t border-stone-200 pt-3">
+      <h3 className="font-bold">直した記録</h3>
+      <ul className="flex flex-col gap-3">
+        {rows.map((h) => (
+          <li key={h.id} className="flex flex-col gap-0.5">
+            <span className="text-stone-600">
+              {dateTime.format(h.at)} {h.by}
+            </span>
+            <span>
+              {h.kind === "keep" ? "このままでよい" : `合計 ${yen(h.before.total)} → ${yen(h.after.total)}（うち消費税 ${yen(h.before.tax)} → ${yen(h.after.tax)}）`}
+            </span>
+            {h.kind === "fix" && (
+              <span className="text-stone-600">
+                部品以外の行：{extrasText(h.before.lines)} → {extrasText(h.after.lines)}
+              </span>
+            )}
+            <span>理由：{h.reason}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
