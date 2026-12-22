@@ -46,6 +46,12 @@ jobs:
   test:
     name: テスト
     runs-on: ubuntu-24.04
+    # 続けてマージしたら、前のマージのテストは途中で止める（反映もしない）。
+    # 止めないと、テストの終わる順が入れ替わったときに、新しい版の反映が取り消されて古い版が検証に残る。
+    # 手で動かしたときと、実行のやり直し（Re-run）は、ほかのテストを止めないし、止められない
+    concurrency:
+      group: ${{ github.event_name == 'push' && github.run_attempt == 1 && 'test-main' || format('test-{0}', github.run_id) }}
+      cancel-in-progress: true
     services:
       postgres:
         image: postgres:16
