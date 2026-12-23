@@ -16,6 +16,8 @@ export default defineConfig({
     environment: "node",
     include: ["src/**/*.test.ts"],
     setupFiles: ["./src/test/file-db.ts"],
-    fileParallelism: false,
+    // ファイルごとに DB が分かれているので、同時に流せる。
+    // DB への接続は1ファイルで最大8つほど（アプリ用5＋個人情報用3）。PostgreSQL の上限（100）に余裕を残して4つまで
+    maxWorkers: 4,
   },
 });
