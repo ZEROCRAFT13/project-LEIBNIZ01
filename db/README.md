@@ -62,7 +62,7 @@ PostgreSQL 16 用の定義です。仕様書9章「主要データ」を表に�
 | `migrations/0053_internal_stocktake.sql` | 自社用の部品の棚卸（年1回）。読んだ記録（消さない）と、締めたときの数。同時に開けるのは1つ |
 | `migrations/0054_amazon_ads.sql` | Amazon 広告 API：接続（1つだけ。トークンは暗号化して auth）、頼んだレポート、キャンペーンと日ごとの実績（読むだけ） |
 | `migrations/0055_sku_kind.sql` | 機種の種類（PC／部品の出品）。部品の出品は梱包して検品なしで出荷待ちに。個体ができたら種類は変えない |
-| `tests/schema_test.sql` | 動作確認（557項目）。最後に `ALL TESTS PASSED` と出れば成功 |
+| `tests/` | 動作確認。マイグレーションと同じ名前のファイルに分けてある。最後に `ALL TESTS PASSED` と出れば成功 |
 
 ## 本番・検証でのマイグレーション
 
@@ -136,7 +136,13 @@ npm run db:test   # テスト用DB（zerobit_test）を作り直して、マイ�
 
 テストは毎回作り直す `zerobit_test` に書き込むので、開発用DB（`zerobit`）のデータには影響しません。本番では流さないでください。
 
-手で流す場合は、空のデータベースに `migrations/` を番号順に流し、最後に `tests/schema_test.sql` を流します。
+手で流す場合は、空のデータベースに `migrations/` を番号順に流し、最後に `tests/` のファイルを番号順に、1回の `psql` に全部渡します（`psql -f tests/0001_init.sql -f tests/0004_auth.sql …`）。
+
+### テストのファイルの決まり
+
+- 新しいマイグレーションには、同じ名前のテストのファイルを足す（`migrations/0072_ad_pacing.sql` なら `tests/0072_ad_pacing.sql`）。ないと `npm run db:test` が失敗する。マイグレーションのないテストのファイルがあっても失敗する
+- 確認のないマイグレーションは、`scripts/db.mjs` の `MIGRATIONS_WITHOUT_TEST` に名前を並べて外す
+- 全部のファイルを、1回の `psql`（1つの接続）で番号順に流す。共通の関数（`pg_temp.check`・`pg_temp.expect_error`）と設定は `tests/0001_init.sql` で作り、その接続の中でしか使えない。前のファイルが作ったデータを使うファイルもあるので、1つだけでは流せない
 
 ## まだ入っていないもの（フェーズ2で追加）
 

@@ -36,6 +36,12 @@ const APP_PASSWORD = process.env.ZB_APP_PASSWORD || 'zb-app-local-only';
 const BACKUP_PASSWORD = 'zb-backup-local-only';
 // 開発用だけで使う zb_pii（個人情報の窓口）のパスワード
 const PII_PASSWORD = 'zb-pii-local-only';
+// 同じ名前のテストのファイル（db/tests/）がなくてよいマイグレーション。ここにないものは、ないと npm run db:test が失敗する
+const MIGRATIONS_WITHOUT_TEST = [
+  '0002_roles.sql', // 確認は 0001_init.sql の中にある
+  '0003_tokyo_dates.sql', // 確認は 0001_init.sql の中にある
+  '0052_internal_part_reviewed.sql', // 確認はない（列を1つ足すだけ）
+];
 
 function fail(message) {
   console.error(`\n✗ ${message}`);
@@ -82,6 +88,18 @@ function sqlFiles(subdir) {
   if (!existsSync(dir)) return [];
   const pattern = subdir === 'migrations' ? /^\d{4}_.+\.sql$/ : /\.sql$/;
   return readdirSync(dir).filter((f) => pattern.test(f)).sort().map((f) => join(dir, f));
+}
+
+// マイグレーションとテストのファイルが、名前で1対1にそろっているか（ファイルが抜けても、気づかずに成功にしないため）
+function checkTestFiles() {
+  const names = (subdir) => sqlFiles(subdir).map((f) => f.split(sep).pop());
+  const migrations = names('migrations');
+  const tests = names('tests');
+  const missing = migrations.filter((f) => !tests.includes(f) && !MIGRATIONS_WITHOUT_TEST.includes(f));
+  const extra = tests.filter((f) => !migrations.includes(f));
+  if (missing.length) console.error(`  ✗ テストのファイルがないマイグレーション: ${missing.join(', ')}`);
+  if (extra.length) console.error(`  ✗ マイグレーションのないテストのファイル: ${extra.join(', ')}`);
+  if (missing.length || extra.length) fail('db/tests と db/migrations のファイルがそろっていません。テストのファイルは、マイグレーションと同じ名前にします。');
 }
 
 function psqlFile(db, file, { quiet = false } = {}) {
@@ -207,15 +225,19 @@ switch (command) {
     break;
   }
   case 'test': {
+    checkTestFiles();
     prepare(TEST_DB, { seed: false });
-    console.log('→ db/tests/schema_test.sql');
+    // 1回の psql（1つの接続）に、番号順に全部渡す。共通の関数（pg_temp）と設定は 0001_init.sql で作り、その接続の中でしか生きない
+    const tests = sqlFiles('tests');
+    console.log(`→ db/tests（${tests.length}ファイル）`);
     const r = pg('psql', ['-d', TEST_DB, '-v', 'ON_ERROR_STOP=1', '-q',
-                          '-f', sqlPath(join(root, 'db', 'tests', 'schema_test.sql'))], { capture: true });
+                          ...tests.flatMap((f) => ['-f', sqlPath(f)]), '-c', '\\echo ALL TESTS PASSED'], { capture: true });
     const out = `${r.stdout ?? ''}${r.stderr ?? ''}`;
     const passed = (out.match(/NOTICE:\s+OK/g) ?? []).length;
     for (const line of out.split(/\r?\n/)) {
       const m = line.match(/(NOTICE|ERROR):\s+(.*)$/);
-      if (m) console.log(m[1] === 'ERROR' ? `  ✗ ${m[2]}` : `  ・${m[2]}`);
+      const at = line.match(/([^/\\]+\.sql:\d+): /)?.[1]; // 落ちた所（ファイル名:行）
+      if (m) console.log(m[1] === 'ERROR' ? `  ✗ ${at ? `${at} ` : ''}${m[2]}` : `  ・${m[2]}`);
     }
     if (r.status !== 0 || !out.includes('ALL TESTS PASSED')) {
       fail(`テストが失敗しました（${passed}項目まで通過）。上の ✗ の行を確認してください。`);

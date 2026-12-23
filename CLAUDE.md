@@ -26,7 +26,7 @@ Amazon.co.jp（FBA）を主軸にPCを月100台組立・販売する会社の基
 ## よく使うコマンド（リポジトリの一番上で実行）
 
 - `npm run db:up` … Docker で PostgreSQL 16 を起動（`.env` が必要。`.env.example` をコピー）
-- `npm run db:test` … テスト用DBを作り直し、マイグレーションと `db/tests/schema_test.sql` を流す。最後に `ALL TESTS PASSED` が出れば成功
+- `npm run db:test` … テスト用DBを作り直し、マイグレーションと `db/tests/` のファイルを番号順に流す。最後に `ALL TESTS PASSED` が出れば成功
 - `npm run db:reset` … 開発用DB（zerobit）を作り直す（空）
 - `npm run db:seed` … 開発用DBを作り直し、ダミーデータ（`db/seeds/`）を入れる。`app/.env.local` の接続先も書き込む
 - `npm test` … アプリ用のテストDBを作り直し、`app/` のテスト（vitest）を流す。DB を使うテストには、ファイルごとに DB の写しを用意する（`app/src/test/file-db.ts`）。ほかのファイルが残したデータには頼れないので、要るデータは自分で用意し、終わりに `getPool().end()` で接続を閉じる。4ファイルまで同時に流すので、決まった名前の一時フォルダやポートを使わない（フォルダは `mkdtemp` で作る）
@@ -53,7 +53,7 @@ DBやテストを変えたら `npm run db:test`、アプリのコードを変え
 6. **Amazon には SP-API と広告API だけでアクセスする。** セラーセントラルの画面の自動操作やスクレイピングを書かない。Amazon のデータを AI モデルの学習や追加学習に使わない。
 7. **監査ログのために、操作するトランザクションの先頭で実行者を設定する。**
    `SET LOCAL app.actor_kind = 'user' | 'system' | 'ai'` と、人なら `SET LOCAL app.actor_user_id = '<users.id>'`。
-8. **DBの変更は新しいマイグレーションファイルで行う。** 既存のファイルは書き換えない。表や制約を足したら `db/tests/` にも確認を足し、全部通ることを確かめる。
+8. **DBの変更は新しいマイグレーションファイルで行う。** 既存のファイルは書き換えない。表や制約を足したら `db/tests/` にも確認を足し、全部通ることを確かめる。新しいマイグレーションには、同じ名前のテストのファイルを足す（ないと `npm run db:test` が失敗する）。
 9. **秘密情報をコードに書かない。** APIキーや暗号鍵は Secret Manager、ローカルでは `.env.local`（git に入れない）。
 10. **お金と在庫の計算には必ずテストを付ける。**
 
