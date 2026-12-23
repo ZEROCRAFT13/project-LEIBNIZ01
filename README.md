@@ -1,7 +1,7 @@
 # project-LEIBNIZ01（ZERO-BIT 基幹システム）
 
 Amazon.co.jp（FBA）を主軸にPCを組立・販売する会社の基幹システムです。
-要件は [docs/spec.md](docs/spec.md)、開発のルールは [CLAUDE.md](CLAUDE.md) にあります。
+要件は [docs/spec/README.md](docs/spec/README.md)、開発のルールは [CLAUDE.md](CLAUDE.md) にあります。
 
 ## はじめての準備（Windows）
 
