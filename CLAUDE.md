@@ -29,7 +29,7 @@ Amazon.co.jp（FBA）を主軸にPCを月100台組立・販売する会社の基
 - `npm run db:test` … テスト用DBを作り直し、マイグレーションと `db/tests/schema_test.sql` を流す。最後に `ALL TESTS PASSED` が出れば成功
 - `npm run db:reset` … 開発用DB（zerobit）を作り直す（空）
 - `npm run db:seed` … 開発用DBを作り直し、ダミーデータ（`db/seeds/`）を入れる。`app/.env.local` の接続先も書き込む
-- `npm test` … アプリ用のテストDBを作り直し、`app/` のテスト（vitest）を流す
+- `npm test` … アプリ用のテストDBを作り直し、`app/` のテスト（vitest）を流す。DB を使うテストには、ファイルごとに DB の写しを用意する（`app/src/test/file-db.ts`）。ほかのファイルが残したデータには頼れないので、要るデータは自分で用意し、終わりに `getPool().end()` で接続を閉じる
 - `npm run dev` / `npm run build` / `npm run lint` … `app/` の Next.js
 
 本番・検証環境（Google Cloud）の作り方と反映は `docs/deploy.md`。`infra/setup.sh`（Cloud Shell で動かす）と `.github/workflows/deploy.yml`。
