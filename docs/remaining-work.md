@@ -14,9 +14,9 @@
 | 5 | 使われていない `clicksNote` | 片づけ | 消してよいか確かめる |
 | 6 | 「1クリックの上限」の決め方が3通りある | 仕様の食い違い | どれにそろえるか、代表が決める |
 | 7 | ポイントの扱い | 税理士に確認中 | 答えが来たら、下の場所を直す |
-| 8 | `db/README.md` の項目の数が古い | 文書 | 直すか決める |
+| 8 | `db/README.md` の項目の数が古い | 文書 | 済み（#187） |
 | 9 | テストが一時フォルダを残す | 片づけ（テスト） | 直すか決める |
-| 10 | 本物の Docker と Windows での `npm test` | 未確認 | 代表の PC で一度流す |
+| 10 | 本物の Docker と Windows での `npm test`・`npm run db:test` | 未確認 | 代表の PC で一度流す |
 | 11 | CI のテストの時間 | 未確認 | 反映が何回かたまったら、もう一度比べる |
 | 12 | 仕様書の食い違いと古い記述（20件） | 仕様の食い違い・文書 | どちらにそろえるか、代表が決める |
 
@@ -135,16 +135,20 @@
 
 **事実**：`db/README.md` の `tests/schema_test.sql` の説明に「557項目」とあるが、`npm run db:test` の実際の結果は586項目（2026年12月23日）。
 
+済み（#187）：数を書かない形にした。今の数は、`npm run db:test` が最後に出す。
+
 ## 9. テストが一時フォルダを残す
 
 **事実**：`listing/files.test.ts` と `listing/export.test.ts` は、`mkdtemp` で作った一時フォルダ（`zb-listing-files-…`・`zb-listing-export-…`）を、終わっても消さない。名前は毎回ちがうので、テストどうしの取り合いにはならない。流すたびに、PC の一時フォルダに残る。
 
-## 10. 本物の Docker と Windows での `npm test`
+## 10. 本物の Docker と Windows での `npm test`・`npm run db:test`
 
 **事実**：#181（ファイルごとの DB の写し）と #182（4ファイルまで同時に流す）のあと、次の2つでは流していない。
 
 - 本物の Docker（`npm run db:up` の PostgreSQL）。Docker 用の経路は、`docker` コマンドをまねたもので通しただけ。
 - Windows。
+
+`npm run db:test` も、テストをマイグレーションごとのファイルに分けたあと（#187）、同じ2つでは流していない。
 
 GitHub の CI（`postgres:16`）と、Linux に直接入れた PostgreSQL 16 では通っている。
 
