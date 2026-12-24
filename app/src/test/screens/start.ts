@@ -29,6 +29,8 @@ export type Screens = {
   assembler: BrowserContext;
   /** 画面を開き、動き出すまで待って、出たものを返す。見出し（h1）のない画面は、代わりに探す文字を title に書く */
   open(who: BrowserContext, path: string, options?: { width?: number; title?: string }): Promise<Opened>;
+  /** 画面を開き、動き出してから act で操作する。開いてから操作が終わるまでに出たエラーを返す */
+  operate(who: BrowserContext, path: string, act: (page: Page) => Promise<void>, options?: { width?: number }): Promise<string[]>;
   /** 開けない人が、どこへ回されるかだけを見る（回された先の中身は見ない）。回されなければ、もとの場所を返す */
   sentTo(who: BrowserContext, path: string): Promise<string>;
   stop(): Promise<void>;
@@ -149,34 +151,57 @@ export async function startScreens(): Promise<Screens> {
       return context;
     };
 
+    /** 画面を開き、動き出すまで待ってから look に渡す。その間に出たエラーを集める */
+    const visit = async <T>(who: BrowserContext, path: string, width: number, look: (page: Page, ready: () => Promise<void>) => Promise<T>) => {
+      const page = await who.newPage();
+      const problems: string[] = [];
+      page.on("pageerror", (error) => problems.push(clean(`画面のエラー: ${error.message}`)));
+      page.on("console", (m) => m.type() === "error" && problems.push(clean(`画面のエラー: ${m.text()}`)));
+      page.on("request", (r) => {
+        if (/^(https?|wss?):/.test(r.url()) && new URL(r.url()).origin !== base) problems.push(clean(`画面が外につなごうとしました: ${new URL(r.url()).host}`));
+      });
+      try {
+        page.setDefaultTimeout(10_000);
+        await page.setViewportSize({ width, height: 900 });
+        // 通信が落ち着くまで待つ。見出しが出たところで見ると、ボタンなどが動き出すときのエラーを見逃す
+        await page.goto(base + path, { waitUntil: "networkidle", timeout: 20_000 }).catch((error) => {
+          if (!browser.isConnected()) throw notScreen("Chrome が途中で止まりました。", error);
+          problems.push(clean(`開き終わりません: ${error.message.split("\n")[0]}`));
+        });
+        const ready = async () => {
+          if (!(await waitForContents(page))) problems.push("中身が出そろわないか、ボタンなどが動き出しません");
+        };
+        await ready();
+        const seen = await look(page, ready).catch((error) => {
+          // 操作が途中で止まったときは、それまでに出たエラーも一緒に見せる
+          throw new Error(clean([error.message, ...problems, errors].filter(Boolean).join("\n")));
+        });
+        // 同時に開いているほかの画面のものが混ざることがある
+        if (errors) problems.push(`アプリのエラー: ${takeErrors()}`);
+        return { seen, problems };
+      } finally {
+        await page.close();
+      }
+    };
+
     return {
       owner: await signedIn({ zb_session: keys.owner }),
       assembler: await signedIn({ zb_session: keys.worker, zb_device: keys.device }),
       stop,
       async open(who, path, { width = 1280, title } = {}) {
-        const page = await who.newPage();
-        const problems: string[] = [];
-        page.on("pageerror", (error) => problems.push(clean(`画面のエラー: ${error.message}`)));
-        page.on("console", (m) => m.type() === "error" && problems.push(clean(`画面のエラー: ${m.text()}`)));
-        page.on("request", (r) => {
-          if (/^(https?|wss?):/.test(r.url()) && new URL(r.url()).origin !== base) problems.push(clean(`画面が外につなごうとしました: ${new URL(r.url()).host}`));
+        const { seen, problems } = await visit(who, path, width, async (page) => ({
+          at: page.url().slice(base.length),
+          headings: await (title ? page.getByRole("main").getByText(title, { exact: true }) : page.getByRole("heading", { level: 1 })).allInnerTexts(),
+          overflow: await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+        }));
+        return { ...seen, problems };
+      },
+      async operate(who, path, act, { width = 1280 } = {}) {
+        const { problems } = await visit(who, path, width, async (page, ready) => {
+          await act(page);
+          await ready(); // 操作のあとに出た中身も、動き出すまで見る
         });
-        try {
-          await page.setViewportSize({ width, height: 900 });
-          // 通信が落ち着くまで待つ。見出しが出たところで見ると、ボタンなどが動き出すときのエラーを見逃す
-          await page.goto(base + path, { waitUntil: "networkidle", timeout: 20_000 }).catch((error) => {
-            if (!browser.isConnected()) throw notScreen("Chrome が途中で止まりました。", error);
-            problems.push(clean(`開き終わりません: ${error.message.split("\n")[0]}`));
-          });
-          if (!(await waitForContents(page))) problems.push("中身が出そろわないか、ボタンなどが動き出しません");
-          const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-          const headings = await (title ? page.getByRole("main").getByText(title, { exact: true }) : page.getByRole("heading", { level: 1 })).allInnerTexts();
-          // 同時に開いているほかの画面のものが混ざることがある
-          if (errors) problems.push(`アプリのエラー: ${takeErrors()}`);
-          return { at: page.url().slice(base.length), headings, overflow, problems };
-        } finally {
-          await page.close();
-        }
+        return problems;
       },
       async sentTo(who, path) {
         const page = await who.newPage();
