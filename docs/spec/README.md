@@ -10,7 +10,7 @@ Dec 21, 2026 · @Takumi
 
 | ID | モジュール | 優先度 |
 | --- | --- | --- |
-| [F1](ch02-roles.md) | ホーム・役割別の画面（2章） | P1 |
+| [F1](ch02-roles.md) | ホーム・役割別の画面（2章） | P1（役割の切り替えは、あとで足す） |
 | [F2](F02-inbox.md) | 受信箱（LINE / Amazonメッセージ / Gmail） | P1（営業メールの除外は P2） |
 | [F3](F03-trace-rma.md) | 個体トレース・管理番号・RMA | P1 |
 | [F4](F04-registration.md) | 製品登録・保証ポータル（QR） | P2 |
