@@ -27,8 +27,8 @@ export type Screens = {
   owner: BrowserContext;
   /** 組立担当の佐藤（登録した端末で PIN。検品は任されていない） */
   assembler: BrowserContext;
-  /** 画面を開き、動き出すまで待って、出たものを返す。見出し（h1）のない画面は、代わりに探す文字を title に書く */
-  open(who: BrowserContext, path: string, options?: { width?: number; title?: string }): Promise<Opened>;
+  /** 画面を開き、動き出すまで待って、出たものを返す。見出し（h1）のない画面は、代わりに探す文字を title に書く。contains の文字が見えていなければ problems に入る */
+  open(who: BrowserContext, path: string, options?: { width?: number; title?: string; contains?: string[] }): Promise<Opened>;
   /** 画面を開き、動き出してから act で操作する。開いてから操作が終わるまでに出たエラーを返す */
   operate(who: BrowserContext, path: string, act: (page: Page) => Promise<void>, options?: { width?: number }): Promise<string[]>;
   /** 開けない人が、どこへ回されるかだけを見る（回された先の中身は見ない）。回されなければ、もとの場所を返す */
@@ -188,12 +188,15 @@ export async function startScreens(): Promise<Screens> {
       owner: await signedIn({ zb_session: keys.owner }),
       assembler: await signedIn({ zb_session: keys.worker, zb_device: keys.device }),
       stop,
-      async open(who, path, { width = 1280, title } = {}) {
-        const { seen, problems } = await visit(who, path, width, async (page) => ({
+      async open(who, path, { width = 1280, title, contains = [] } = {}) {
+        const { seen: { text, ...seen }, problems } = await visit(who, path, width, async (page) => ({
           at: page.url().slice(base.length),
           headings: await (title ? page.getByRole("main").getByText(title, { exact: true }) : page.getByRole("heading", { level: 1 })).allInnerTexts(),
           overflow: await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+          text: contains.length > 0 ? await page.getByRole("main").innerText() : "",
         }));
+        const missing = contains.filter((s) => !text.includes(s));
+        if (missing.length > 0) problems.push(`中身が見えません: ${missing.join(" ／ ")}`);
         return { ...seen, problems };
       },
       async operate(who, path, act, { width = 1280 } = {}) {
