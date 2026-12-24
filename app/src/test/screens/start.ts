@@ -8,7 +8,7 @@ import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { chromium, type Browser, type BrowserContext } from "playwright-core";
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { createEnrollment, enrollDevice, loginWithGoogle, pinLogin } from "@/lib/auth/store";
 import { query } from "@/lib/db";
 
@@ -49,6 +49,26 @@ async function launchChrome(): Promise<Browser> {
   } catch (error) {
     throw notScreen("Chrome が見つからないか、起動できません。Google Chrome を入れるか、ZB_CHROME に実行ファイルの場所を書いてください。", error);
   }
+}
+
+/**
+ * 中身が出そろい、ボタンや欄が動き出すまで待つ。待ちきっても出そろわなければ false。
+ * 機械が重いと、通信が終わったあとも、まだ「読み込み中…」だったり、部品（JavaScript）が動き出していなかったりする。
+ * そこで見ると、見出しがないと誤って落ちるか、動き出すときのエラーを見逃す
+ */
+async function waitForContents(page: Page): Promise<boolean> {
+  const ready = () =>
+    // React が「あとから中身を入れる場所」に置く目印と、読み込み中の文字（components/ui.tsx の Loading）
+    !document.querySelector("template[id^='B:']") &&
+    !document.body.innerText.includes("読み込み中…") &&
+    // React は、動き出した要素に __reactProps… を付ける
+    [...document.querySelectorAll("a[href], button, form, input:not([type=hidden]), select, textarea")].every((e) =>
+      Object.keys(e).some((key) => key.startsWith("__reactProps")),
+    );
+  const ok = await page.waitForFunction(ready, undefined, { timeout: 10_000 }).then(() => true, () => false);
+  // 動き出した直後の処理が終わって、手が空くまで待つ
+  await page.evaluate(() => new Promise((done) => requestIdleCallback(() => requestIdleCallback(done, { timeout: 2_000 }), { timeout: 2_000 })));
+  return ok;
 }
 
 async function freePort(): Promise<number> {
@@ -148,6 +168,7 @@ export async function startScreens(): Promise<Screens> {
             if (!browser.isConnected()) throw notScreen("Chrome が途中で止まりました。", error);
             problems.push(clean(`開き終わりません: ${error.message.split("\n")[0]}`));
           });
+          if (!(await waitForContents(page))) problems.push("中身が出そろわないか、ボタンなどが動き出しません");
           const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
           const headings = await (title ? page.getByRole("main").getByText(title, { exact: true }) : page.getByRole("heading", { level: 1 })).allInnerTexts();
           // 同時に開いているほかの画面のものが混ざることがある
