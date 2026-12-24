@@ -5,6 +5,7 @@ import { Card, Loading, Tag } from "@/components/ui";
 import { listSkuProposals } from "@/lib/amazon/listing-skus";
 import { listImportedListings } from "@/lib/amazon/listings-report";
 import { requireManager } from "@/lib/auth/session";
+import { ymdHm } from "@/lib/format";
 import { CreateSkusButton, ImportNowButton, RegisterRow, RegisterSuggestedButton } from "./forms";
 
 export const metadata: Metadata = { title: "Amazon の出品" };
@@ -44,7 +45,7 @@ async function Listings() {
             機種にひもづけると、在庫・広告・自社出荷で使えるようになります。ひもづけは、ここで決めます。
           </span>
           <span className="text-xs text-stone-600">
-            最後に読み込んだ日時：{lastImport ? lastImport.toLocaleString("ja-JP") : "まだ"}
+            最後に読み込んだ日時：{lastImport ? ymdHm(lastImport) : "まだ"}
             {pending && "（いま Amazon がレポートを作っています）"}
           </span>
         </div>

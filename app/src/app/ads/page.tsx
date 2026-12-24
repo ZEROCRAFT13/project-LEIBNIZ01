@@ -549,7 +549,7 @@ function PacingSection({ v, capSet, nowHour }: { v: PacingView; capSet: boolean;
         <>
           <p className="text-sm leading-7 text-stone-700">
             夜 {v.rule.peakStart}〜{v.rule.peakEnd}時は厚く、朝〜昼は控えめ、深夜は絞ります。入札は基本の入札の {v.rule.minPct}〜{v.rule.maxPct}%
-            {v.rule.maxBid !== null && <>、1クリックの上限 {yen(v.rule.maxBid)}</>}。予算の額は変えません。承認：{v.rule.approvedAt.toLocaleString("ja-JP")}
+            {v.rule.maxBid !== null && <>、1クリックの上限 {yen(v.rule.maxBid)}</>}。予算の額は変えません。承認：{ymdHm(v.rule.approvedAt)}
           </p>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[40rem] text-sm">
@@ -591,7 +591,7 @@ function PacingSection({ v, capSet, nowHour }: { v: PacingView; capSet: boolean;
           <ul className="mt-2 flex flex-col gap-1">
             {v.changes.map((x, i) => (
               <li key={i} className={x.ok ? "text-stone-700" : "text-[#8a1c12]"}>
-                <span className="font-mono text-xs">{x.at.toLocaleString("ja-JP")}</span> {x.campaignName}：{x.reason}（{x.targets}件）
+                <span className="font-mono text-xs">{ymdHm(x.at)}</span> {x.campaignName}：{x.reason}（{x.targets}件）
                 {x.error && <>・失敗：{x.error}</>}
               </li>
             ))}

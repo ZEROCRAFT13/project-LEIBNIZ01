@@ -15,14 +15,14 @@ const DRAFT_ORDER = "EC0000000901";
 
 type Screen = {
   name: string;
-  /** {…} は、beforeAll で調べた id に置き換える */
+  /** {…} は、beforeAll で調べた値に置き換える */
   path: string;
   heading: string | RegExp;
   /** 見出し（h1）がなく、管理番号を大きく出す画面 */
   noHeading?: true;
   /** 組立担当がスマホで使う画面 */
   phone?: true;
-  /** 代表が開いたときに、見えているはずの中身 */
+  /** 代表が開いたときに、見えているはずの中身。{…} は path と同じ */
   contains?: string[];
 };
 
@@ -32,6 +32,8 @@ const ADS = [
   "配信中 3件・一時停止 1件", // キャンペーン（削除したものは数えない）
   "ダミー SD 見た人にもう一度",
   "自動運用中（2件）", // 時間帯の自動運用
+  "承認：{approvedAt}", // 日時は日本時間で出る（アプリは UTC で動いている）
+  "{changedAt} ダミー SP マニュアル RTX 5070：",
   "ダミーの気づき：夜の時間帯に売れています。", // Claude の気づき
   "1日の予算 3,000円 → 3,600円", // 承認待ち
   "入札 90円 → 84円（ゲーミングpc rtx5070 EXACT）",
@@ -91,12 +93,13 @@ const FOR_ASSEMBLY: Screen[] = [
 ];
 
 let screens: Screens;
-const ids: Record<string, number> = {};
-const pathOf = (s: Screen) => s.path.replace(/\{(\w+)\}/, (_, key: string) => String(ids[key]));
+const values: Record<string, string | number> = {};
+const fill = (text: string) => text.replace(/\{(\w+)\}/g, (_, key: string) => String(values[key]));
+const pathOf = (s: Screen) => fill(s.path);
 
 const opens = async (who: "owner" | "assembler", s: Screen, width: number) => {
   const path = pathOf(s);
-  expect(await screens.open(screens[who], path, { width, title: s.noHeading && String(s.heading), contains: s.contains })).toEqual({
+  expect(await screens.open(screens[who], path, { width, title: s.noHeading && String(s.heading), contains: s.contains?.map(fill) })).toEqual({
     at: path,
     headings: [typeof s.heading === "string" ? s.heading : expect.stringMatching(s.heading)],
     overflow: 0,
@@ -106,13 +109,20 @@ const opens = async (who: "owner" | "assembler", s: Screen, width: number) => {
 
 beforeAll(async () => {
   const idOf = async (sql: string, value: string) => (await query<{ id: number }>(sql, [value]))[0].id;
-  ids.purchase = await idOf("SELECT p.id FROM core.purchases p JOIN core.suppliers s ON s.id = p.supplier_id WHERE s.name = $1 ORDER BY p.id LIMIT 1", "ドスパラ");
-  ids.order = await idOf("SELECT id FROM core.orders WHERE external_order_no = $1", FBM_ORDER);
+  values.purchase = await idOf("SELECT p.id FROM core.purchases p JOIN core.suppliers s ON s.id = p.supplier_id WHERE s.name = $1 ORDER BY p.id LIMIT 1", "ドスパラ");
+  values.order = await idOf("SELECT id FROM core.orders WHERE external_order_no = $1", FBM_ORDER);
   // 下書きは db/seeds にないので、作り物の注文確認メールから作る
   const owner = await idOf("SELECT id FROM core.users WHERE email = $1", "owner@zerobit.example");
   const draft = await createDraftFromMail(owner, dosparaMail({ orderNo: DRAFT_ORDER }));
   if (!draft.ok) throw new Error(draft.message);
-  ids.draft = draft.id;
+  values.draft = draft.id;
+  // 日本時間の文字は、画面の関数（lib/format）を通さず、DB で作って比べる
+  const jst = (column: string) => `to_char(${column} AT TIME ZONE 'Asia/Tokyo', 'YYYY-MM-DD HH24:MI')`;
+  Object.assign(
+    values,
+    (await query(`SELECT (SELECT ${jst("approved_at")} FROM core.ad_pacing_rules WHERE status = 'active') AS "approvedAt",
+                         (SELECT ${jst("at")} FROM core.ad_auto_changes WHERE campaign_id = '44000002') AS "changedAt"`))[0],
+  );
   screens = await startScreens();
 });
 
