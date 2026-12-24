@@ -155,6 +155,10 @@ app.自社ドメイン.   A   （本番の IP）
 
 ## 手順7　GitHub の設定
 
+> **リポジトリは公開（public）のままにします。非公開に変えないでください。**
+> GitHub の Free・Pro・Team のプランでは、本番の承認（下の表の Required reviewers）は、公開のリポジトリでしか使えません。非公開に変えると、設定してあった承認も無視されます（[GitHub の説明](https://docs.github.com/actions/deployment/targeting-different-environments/using-environments-for-deployment)）。
+> 公開なので、コード・文書・PR・Actions の記録は誰でも見られます。秘密の値と本物のデータは、どこにも書きません。
+
 1. GitHub のリポジトリ →「Settings」→「Environments」
 2. `staging` と `production` を作る
 3. それぞれの Environment を次のとおりにする（本番は承認してから出る。どの環境も `main` からだけ反映する）
