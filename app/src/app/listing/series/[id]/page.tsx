@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { Card, Loading, Tag } from "@/components/ui";
 import { requireManager } from "@/lib/auth/session";
+import { yenText as yen } from "@/lib/format";
 import { getSeriesDetail } from "@/lib/listing/ledger";
 import { getEditData } from "@/lib/listing/edit";
 import { getSeriesPricing } from "@/lib/listing/pricing";
@@ -22,7 +23,6 @@ export default function SeriesPage({ params }: PageProps<"/listing/series/[id]">
   );
 }
 
-const yen = (n: number | null) => (n === null ? "—" : `${n.toLocaleString("ja-JP")}円`);
 
 async function Series({ params }: { params: PageProps<"/listing/series/[id]">["params"] }) {
   const [, { id }] = await Promise.all([requireManager("/listing"), params]);

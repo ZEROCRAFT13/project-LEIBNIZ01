@@ -8,7 +8,7 @@ import { activeRule } from "@/lib/amazon-ads/pacing";
 import { spendFromUsage } from "@/lib/amazon-ads/pacing-calc";
 import { query, withActor, type Actor } from "@/lib/db";
 import { addDays } from "@/lib/fba-restock-calc";
-import { todayJst } from "@/lib/format";
+import { todayJst, yenText as yen } from "@/lib/format";
 
 // 広告の運用：キャンペーンの一覧と、代表が画面から直す操作（名前・1日の予算・停止・再開・削除）。
 //   ・代表が押したときだけ広告 API で変える（ルール4：人の操作）。予算の引き上げ・再開は広告の1日の上限を超えない
@@ -76,8 +76,6 @@ export async function listCampaigns(now: Date = new Date()): Promise<CampaignRow
 }
 
 export type CampaignChange = { kind: "rename"; name: unknown } | { kind: "budget"; value: unknown } | { kind: "pause" } | { kind: "resume" } | { kind: "archive" };
-
-const yen = (n: number) => `${n.toLocaleString("ja-JP")}円`;
 
 /** 代表が画面でキャンペーンを直す。押したときだけ呼ぶ（ルール4） */
 export async function changeCampaign(

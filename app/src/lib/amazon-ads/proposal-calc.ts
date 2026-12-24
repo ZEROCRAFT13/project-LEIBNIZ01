@@ -7,6 +7,7 @@
 //   ・停止の案：配信中で、広告している機種の売れる在庫がすべて0台
 //   ・再開の案：このシステムが在庫切れで止めたキャンペーンで、在庫が戻った（人が止めたものは再開しない）
 import type { AdProduct } from "@/lib/amazon-ads/calc";
+import { yenText as yen } from "@/lib/format";
 
 export const DEFAULT_TARGET_RATIO_PCT = 80;
 export const BUDGET = {
@@ -32,7 +33,6 @@ export function parseRatioPct(v: unknown): number {
 }
 
 const acosOf = (cost: number, sales: number): number | null => (sales > 0 ? Math.round((cost * 1000) / sales) / 10 : null);
-const yen = (n: number) => `${n.toLocaleString("ja-JP")}円`;
 
 export type BudgetInput = {
   dailyBudget: number | null;

@@ -1,8 +1,8 @@
 import { Tag } from "@/components/ui";
 import { AD_PRODUCT_LABEL } from "@/lib/amazon-ads/calc";
 import type { CampaignRow } from "@/lib/amazon-ads/campaigns";
+import { yenText as yen } from "@/lib/format";
 import { CampaignEditor, ReadUsageButton } from "../campaigns";
-import { yen } from "./yen";
 
 const STATE_TAG: Record<string, { label: string; tone: "blue" | "gray" | "red" | "amber" }> = {
   ENABLED: { label: "配信中", tone: "blue" },

@@ -1,6 +1,7 @@
 // ホームの組み立て方
 import { describe, expect, it } from "vitest";
-import { money, nowLabel, restockMeter, taskHref } from "@/lib/home-calc";
+import { yenMinus as money } from "@/lib/format";
+import { nowLabel, restockMeter, taskHref } from "@/lib/home-calc";
 
 describe("ホーム", () => {
   it("ToDo の説明から画面の場所を取り出す。なければ ToDo の画面", () => {

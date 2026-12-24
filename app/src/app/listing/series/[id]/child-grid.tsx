@@ -2,6 +2,7 @@
 
 import { useMemo, useState, useTransition } from "react";
 import { Tag } from "@/components/ui";
+import { yenText as yen } from "@/lib/format";
 import type { PricedChild } from "@/lib/listing/pricing";
 import { addChildrenAction, childAdjAction, childPartAction, childrenEnabledAction, childSkuAction, deleteChildrenAction } from "../../edit-actions";
 import { MarginAllMenu, MarginMenu } from "../../margin-menu";
@@ -13,7 +14,6 @@ type Axis = { id: number; key: string; name: string; categoryKey: string };
 type Part = { id: number; key: string; name: string; active: boolean };
 type Msg = { ok: boolean; message: string } | null;
 
-const yen = (n: number | null) => (n === null ? "—" : `${n.toLocaleString("ja-JP")}円`);
 const btn = "inline-flex min-h-8 items-center rounded-md border border-stone-300 bg-white px-2.5 text-xs font-medium hover:border-stone-500 disabled:opacity-50";
 // 右端に止める列（原価・売価・利益・状態）。部品の列だけ横に流す。狭い画面では止めない
 const stk = "xl:sticky bg-white";

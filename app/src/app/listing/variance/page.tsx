@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { Card, Loading } from "@/components/ui";
 import { requireManager } from "@/lib/auth/session";
+import { yenTextMinus as yen } from "@/lib/format";
 import { getVariance, getVarianceTrend } from "@/lib/listing/variance";
 import { previousMonth } from "@/lib/listing/variance-calc";
 
@@ -21,7 +22,6 @@ export default function VariancePage({ searchParams }: PageProps<"/listing/varia
   );
 }
 
-const yen = (n: number | null) => (n === null ? "—" : `${n < 0 ? "−" : ""}${Math.abs(n).toLocaleString("ja-JP")}円`);
 const pct = (x: number | null) => (x === null ? "—" : `${x > 0 ? "+" : x < 0 ? "−" : ""}${Math.abs(x * 100).toFixed(1)}%`);
 const shift = (month: string, d: number) => {
   const [y, m] = month.split("-").map(Number);

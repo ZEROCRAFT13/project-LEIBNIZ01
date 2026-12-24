@@ -8,8 +8,8 @@ import { AD_PRODUCT_LABEL, adRatios, breakevenAcosPct, campaignStateLabel } from
 import { adCampaignsForMonth, adLatestDate, adMonths } from "@/lib/amazon-ads/summary";
 import { canFinance, canInbox, canManage, requireUser } from "@/lib/auth/session";
 import { getRestockRows } from "@/lib/fba-restock";
-import { ymd } from "@/lib/format";
-import { money, nowLabel, restockMeter, taskHref } from "@/lib/home-calc";
+import { yenMinus as money, ymd } from "@/lib/format";
+import { nowLabel, restockMeter, taskHref } from "@/lib/home-calc";
 import { inboxCounts } from "@/lib/pii/inbox";
 import { getSalesSummary, summaryMonths } from "@/lib/sales-summary";
 import { listOpenTasks, type TaskRow } from "@/lib/tasks";

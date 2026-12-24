@@ -1,6 +1,7 @@
 import "server-only";
 import type { PoolClient } from "pg";
 import { query, withActor } from "@/lib/db";
+import { yenText as yen } from "@/lib/format";
 import { closeMismatchTodo } from "@/lib/purchase-mismatch";
 import { parseFixInput, parseReason, planFix, type FixCurrent, type FixLine, type PlannedLine } from "@/lib/purchase-fix-calc";
 
@@ -76,7 +77,6 @@ export async function fixPurchase(actorId: number, purchaseId: number, lastId: n
     await c.query(`UPDATE core.purchases SET total_amount = $2, tax_amount = $3 WHERE id = $1`, [purchaseId, total, tax]);
     // 照合した額と同じになれば「支払い済み（明細と照合）」に、ちがえば戻す
     await c.query(`SELECT core.refresh_purchase_payment($1)`, [purchaseId]);
-    const yen = (n: number) => `${n.toLocaleString("ja-JP")}円`;
     return { ok: true, message: `直しました（合計 ${yen(now.cur.total)} → ${yen(total)}）。${total === now.cur.matched ? "明細と照合した額と合い、支払い済みになりました。" : ""}` };
   });
 }

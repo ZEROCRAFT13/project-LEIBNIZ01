@@ -5,7 +5,7 @@
 //   ・「その他」の内訳があれば要確認（区分のことばを足すか、freee で手で直す）
 //   ・繰越がなく、入金が済んでいれば、入金先の口座への入金（決済あり）で登録する。それ以外は未決済
 import type { SettlementTotals } from "@/lib/amazon/finance-calc";
-import { todayJst } from "@/lib/format";
+import { todayJst, yenText as yen } from "@/lib/format";
 import type { DealBody } from "@/lib/freee/purchase-deal-calc";
 
 export type AmazonDealSettings = {
@@ -38,8 +38,6 @@ export type SettlementForDeal = {
 export type AmazonDealDraft =
   | { state: "ready"; settled: boolean; body: DealBody; amount: number; note: string | null }
   | { state: "waiting" | "review"; reason: string; amount: number };
-
-const yen = (n: number) => `${n.toLocaleString("ja-JP")}円`;
 
 /** 明細行の素（区分 → 科目・税区分・部門・説明） */
 function lineSpecs(t: SettlementTotals, s: AmazonDealSettings) {

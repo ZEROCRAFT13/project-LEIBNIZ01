@@ -4,7 +4,7 @@ import { Suspense } from "react";
 import { Card, Loading, Tag } from "@/components/ui";
 import { requireManager } from "@/lib/auth/session";
 import { query } from "@/lib/db";
-import { ymdHm } from "@/lib/format";
+import { yenText as yen, ymdHm } from "@/lib/format";
 import { getTemplate, listExports, planExport, PRESET_LIST, type Preset } from "@/lib/listing/export";
 import { colName } from "@/lib/listing/xlsx-core";
 import { ConfirmPriceButton, RuleRow, RunExport, TemplateUpload, UndoButton } from "./forms";
@@ -24,7 +24,6 @@ export default function ExportPage({ searchParams }: PageProps<"/listing/export"
   );
 }
 
-const yen = (n: number | null) => (n === null ? "—" : `${n.toLocaleString("ja-JP")}円`);
 const KIND_LABEL: Record<string, string> = { core: "必須", title: "タイトル", price: "価格", offer: "在庫", variation: "バリエーション", image: "画像", desc: "説明文", attr: "属性" };
 
 async function Export({ searchParams }: { searchParams: PageProps<"/listing/export">["searchParams"] }) {

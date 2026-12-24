@@ -5,6 +5,8 @@
 //   ・仕入単価・円の共通コストを「税込で入れた」設定なら、税抜に直してから数える（costFactor）
 //   ・売価は税込の円の整数。画面に出す利益などの金額は円に四捨五入する（率は丸める前の値から）
 
+import { yenTextMinus as yen } from "@/lib/format";
+
 export type PricingSettings = {
   taxMode: "ex" | "in";
   costIn: "ex" | "in";
@@ -110,8 +112,6 @@ export function childCost(
 
 export type PriceIssue = { level: "error" | "warn"; code: "cost" | "noprice" | "loss" | "lowmargin" | "jump" | "invert"; message: string };
 
-const yen = (n: number) => `${n < 0 ? "−" : ""}${Math.abs(Math.round(n)).toLocaleString("ja-JP")}円`;
-
 /**
  * 1台ごとの注意。error は書き出しを止める（赤字と急な値動きは、その売価を確認すれば止めない）。
  * prev ＝ 前回書き出した売価（なければ取り込んだときの Amazon の価格）
@@ -160,7 +160,7 @@ export function invertIssues(
       if (g.length < 2) continue;
       for (const x of g) {
         const y = g.find((o) => o !== x && x.base > o.base && x.price! < o.price!);
-        if (y) out.set(x.key, [...(out.get(x.key) ?? []), { level: "warn", code: "invert", message: `${axis.name}が上位（原価 +${yen(x.base - y.base)}）なのに ${y.sku} より安い` }]);
+        if (y) out.set(x.key, [...(out.get(x.key) ?? []), { level: "warn", code: "invert", message: `${axis.name}が上位（原価 +${yen(Math.round(x.base - y.base))}）なのに ${y.sku} より安い` }]);
       }
     }
   }

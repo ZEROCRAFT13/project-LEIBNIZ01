@@ -1,9 +1,8 @@
 import { Tag } from "@/components/ui";
 import type { PacingView } from "@/lib/amazon-ads/pacing";
 import { PERIOD_LABEL, periodOf } from "@/lib/amazon-ads/pacing-calc";
-import { ymdHm } from "@/lib/format";
+import { yenText as yen, ymdHm } from "@/lib/format";
 import { PacingStartForm, PacingStopButton } from "../pacing";
-import { yen } from "./yen";
 
 /** 時間帯の自動運用（代表が承認したルールの範囲で、毎時入札を変える。CLAUDE.md ルール4の例外） */
 export function PacingSection({ v, capSet, nowHour }: { v: PacingView; capSet: boolean; nowHour: number }) {

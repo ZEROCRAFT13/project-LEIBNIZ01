@@ -8,7 +8,7 @@ import { getFinanceSyncHealth } from "@/lib/amazon/finance-sync";
 import { spApiConfigFromEnv } from "@/lib/amazon/sp-api";
 import { listOtherLabels, listSettlements, listTransactionKinds, type SettlementRow } from "@/lib/amazon-finance";
 import { requireFinance } from "@/lib/auth/session";
-import { ymd, ymdHm } from "@/lib/format";
+import { yenMinus as money, ymd, ymdHm } from "@/lib/format";
 
 export const metadata: Metadata = { title: "売上・入金" };
 
@@ -46,12 +46,6 @@ export default function FinancePage() {
       </Suspense>
     </main>
   );
-}
-
-/** 円（マイナスは −¥1,000） */
-function money(n: number): string {
-  if (n === 0) return "¥0";
-  return `${n < 0 ? "−" : ""}¥${Math.abs(n).toLocaleString("ja-JP")}`;
 }
 
 const COLUMNS: FinanceCategory[] = ["sales", "promotion", "tax", "refund", "amazon_fees", "fba_fees", "ads", "other"];
