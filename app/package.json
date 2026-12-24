@@ -37,6 +37,7 @@
     "@types/web-push": "^3.6.4",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
+    "playwright-core": "^1.66.1",
     "tailwindcss": "^4",
     "tsx": "^4.20.6",
     "typescript": "^5",

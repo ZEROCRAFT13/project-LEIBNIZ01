@@ -124,6 +124,8 @@ jobs:
       - run: npm run worker:test
       - run: npm run lint
       - run: npm run build
+      # 主な画面を本物の Chrome で開く（Chrome は ubuntu-24.04 に入っている）。上でビルドしたものを使う
+      - run: npm run test:screens
 
   # main へのマージのとき、テストと同時に、検証（staging）のコンテナのキャッシュを作っておく。反映のジョブはそれを使うので速い
   #   Google Cloud には入らず、コンテナも置かない。失敗しても反映は止めない（反映のジョブが自分で作る）

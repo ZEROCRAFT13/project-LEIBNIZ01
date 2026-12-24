@@ -30,11 +30,12 @@ Amazon.co.jp（FBA）を主軸にPCを月100台組立・販売する会社の基
 - `npm run db:reset` … 開発用DB（zerobit）を作り直す（空）
 - `npm run db:seed` … 開発用DBを作り直し、ダミーデータ（`db/seeds/`）を入れる。`app/.env.local` の接続先も書き込む
 - `npm test` … アプリ用のテストDBを作り直し、`app/` のテスト（vitest）を流す。DB を使うテストには、ファイルごとに DB の写しを用意する（`app/src/test/file-db.ts`）。ほかのファイルが残したデータには頼れないので、要るデータは自分で用意し、終わりに `getPool().end()` で接続を閉じる。4ファイルまで同時に流すので、決まった名前の一時フォルダやポートを使わない（フォルダは `mkdtemp` で作る）
+- `npm run test:screens` … 主な画面を本物の Chrome で開くテスト（`app/src/test/screens/*.screen.ts`）。先に `npm run build` を流す（ビルドがない・古い、Chrome がないときは失敗にする）。本番と同じビルドを、ファイルごとの DB の写しにつないで動かし、外への接続は止める。土台は `start.ts`。CI の記録は誰でも見られるので、画面の写しや鍵を記録に出さない
 - `npm run dev` / `npm run build` / `npm run lint` … `app/` の Next.js
 
 本番・検証環境（Google Cloud）の作り方と反映は `docs/deploy.md`。`infra/setup.sh`（Cloud Shell で動かす）と `.github/workflows/deploy.yml`。
 
-DBやテストを変えたら `npm run db:test`、アプリのコードを変えたら `npm test`・`npm run build`・`npm run lint` が通ることを確かめてから報告する。
+DBやテストを変えたら `npm run db:test`、アプリのコードを変えたら `npm test`・`npm run build`・`npm run lint` が通ることを確かめてから報告する。画面を変えたときは、`npm run build` のあとに `npm run test:screens` も流す。
 
 アプリからDBへは `app/src/lib/db.ts` を使う。読み取りは `query()`、書き込みは必ず `withActor()` の中で行う（ルール7）。
 ログインの確認は `app/src/lib/auth/session.ts` の `requireUser()`・`requireAssembler()`・`requireManager()` を、画面ではデータを読む前に、Server Action では最初に呼ぶ（`proxy.ts` は Cookie の有無を見るだけで、守りにはならない）。

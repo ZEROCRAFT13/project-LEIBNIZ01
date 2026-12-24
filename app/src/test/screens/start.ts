@@ -1,0 +1,163 @@
+// 画面を本物の Chrome で開くテストの土台。`npm run build` でできた本番と同じアプリを、テストの DB の写しにつないで動かす。
+//   ・ログインは、本番と同じ処理（lib/auth/store）で写しの DB に記録を作り、その鍵を Chrome に渡す。アプリに抜け道は足さない
+//   ・外への接続は、アプリの側（app-guard.mjs）と Chrome の側の両方で止める
+//   ・CI の記録は誰でも見られるので、画面の写しは残さず、落ちたときの文からは鍵を消す
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer, type AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { chromium, type Browser, type BrowserContext } from "playwright-core";
+import { createEnrollment, enrollDevice, loginWithGoogle, pinLogin } from "@/lib/auth/store";
+import { query } from "@/lib/db";
+
+export type Opened = {
+  /** 開き終わったときの場所（別の画面へ回されたら、その先） */
+  at: string;
+  headings: string[];
+  /** 横にはみ出した幅（px） */
+  overflow: number;
+  /** 画面かアプリに出たエラー。何もなければ空 */
+  problems: string[];
+};
+
+export type Screens = {
+  /** 代表（Google でログイン） */
+  owner: BrowserContext;
+  /** 組立担当の佐藤（登録した端末で PIN。検品は任されていない） */
+  assembler: BrowserContext;
+  open(who: BrowserContext, path: string, width?: number): Promise<Opened>;
+  stop(): Promise<void>;
+};
+
+const notScreen = (what: string, error: unknown) =>
+  new Error(`【テストの準備の失敗。画面の不具合ではありません】${what}\n${error instanceof Error ? error.message : String(error)}`);
+
+async function launchChrome(): Promise<Browser> {
+  // ふつうは、入っている Google Chrome を使う。別の場所のものを使うときだけ ZB_CHROME に実行ファイルを書く
+  const executablePath = process.env.ZB_CHROME;
+  try {
+    return await chromium.launch({
+      ...(executablePath ? { executablePath } : { channel: "chrome" }),
+      // 名前の引き当てごと止める（画面の外で Chrome が自分でする通信も含む）。PC のプロキシの設定があっても、そこへ回さない
+      args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost", "--no-proxy-server"],
+    });
+  } catch (error) {
+    throw notScreen("Chrome が見つからないか、起動できません。Google Chrome を入れるか、ZB_CHROME に実行ファイルの場所を書いてください。", error);
+  }
+}
+
+async function freePort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+  const { port } = server.address() as AddressInfo;
+  await new Promise((ok) => server.close(ok));
+  return port;
+}
+
+/** 本番と同じ処理でログインの記録を作り、Cookie に入れる鍵を返す */
+async function logIn() {
+  const idOf = async (email: string) => (await query<{ id: number }>("SELECT id FROM core.users WHERE email = $1", [email]))[0].id;
+  const owner = await loginWithGoogle("owner@zerobit.example");
+  const device = await enrollDevice((await createEnrollment(await idOf("owner@zerobit.example"), "画面のテストの端末")).code);
+  if (!owner || !device.ok) throw new Error("ダミーの代表のログインか、端末の登録ができません。");
+  const worker = await pinLogin(device.token, await idOf("sato@zerobit.example"), "1357");
+  if (!worker.ok) throw new Error(worker.message);
+  return { owner: owner.token, worker: worker.issued.token, device: device.token };
+}
+
+export async function startScreens(): Promise<Screens> {
+  const browser = await launchChrome();
+  const files = mkdtempSync(join(tmpdir(), "zb-screens-"));
+  let app: ChildProcess | undefined;
+  let errors = "";
+  const stop = async () => {
+    await browser.close();
+    if (app && app.exitCode === null && app.signalCode === null) {
+      const exited = new Promise((ok) => app!.once("exit", ok));
+      app.kill();
+      await exited;
+    }
+    rmSync(files, { recursive: true, force: true });
+    if (errors) throw new Error(`アプリにエラーが出ています（どの画面かは分かりません）:\n${takeErrors()}`);
+  };
+
+  // アプリに渡すのは、ここに書いた値だけ（この PC や CI の設定は引き継がない）
+  const env: Record<string, string> = {
+    NODE_ENV: "production",
+    HOSTNAME: "127.0.0.1",
+    PORT: String(await freePort()),
+    ZB_STORAGE_DIR: join(files, "documents"),
+    ZB_INBOX_DIR: join(files, "inbox"),
+  };
+  for (const key of ["DATABASE_URL", "DATABASE_URL_PII", "PII_ENC_KEY", "PII_HASH_KEY"]) env[key] = process.env[key]!;
+  const base = `http://localhost:${env.PORT}`;
+  const secrets = [env.PII_ENC_KEY, env.PII_HASH_KEY, new URL(env.DATABASE_URL).password, new URL(env.DATABASE_URL_PII).password];
+  const clean = (text: string) => secrets.reduce((t, s) => t.replaceAll(s, "＊＊＊"), text).slice(0, 3000);
+  const takeErrors = () => {
+    const text = clean(errors);
+    errors = "";
+    return text;
+  };
+
+  try {
+    const keys = await logIn().catch((error) => {
+      throw notScreen("ログインの記録を作れません。", error);
+    });
+    secrets.push(...Object.values(keys));
+
+    app = spawn(process.execPath, ["--import", pathToFileURL(resolve("src/test/screens/app-guard.mjs")).href, "server.js"], {
+      cwd: resolve(".next/standalone"),
+      // Next の型では NODE_ENV が要る。中身は env のとおり
+      env: env as NodeJS.ProcessEnv,
+      stdio: ["pipe", "ignore", "pipe"],
+    });
+    app.stderr!.on("data", (chunk) => (errors += chunk));
+    const deadline = Date.now() + 30_000;
+    while (!(await fetch(`${base}/api/health`).then((r) => r.ok, () => false))) {
+      if (app.exitCode !== null || Date.now() > deadline) throw new Error(`アプリが起動しません（npm run build でできたもの）:\n${takeErrors()}`);
+      await new Promise((ok) => setTimeout(ok, 50));
+    }
+
+    const signedIn = async (cookies: Record<string, string>) => {
+      const context = await browser.newContext({ locale: "ja-JP", timezoneId: "Asia/Tokyo", serviceWorkers: "block" });
+      await context.addCookies(Object.entries(cookies).map(([name, value]) => ({ name, value, url: base })));
+      return context;
+    };
+
+    return {
+      owner: await signedIn({ zb_session: keys.owner }),
+      assembler: await signedIn({ zb_session: keys.worker, zb_device: keys.device }),
+      stop,
+      async open(who, path, width = 1280) {
+        const page = await who.newPage();
+        const problems: string[] = [];
+        page.on("pageerror", (error) => problems.push(clean(`画面のエラー: ${error.message}`)));
+        page.on("console", (m) => m.type() === "error" && problems.push(clean(`画面のエラー: ${m.text()}`)));
+        page.on("request", (r) => {
+          if (/^(https?|wss?):/.test(r.url()) && new URL(r.url()).origin !== base) problems.push(clean(`画面が外につなごうとしました: ${new URL(r.url()).host}`));
+        });
+        try {
+          await page.setViewportSize({ width, height: 900 });
+          // 通信が落ち着くまで待つ。見出しが出たところで見ると、ボタンなどが動き出すときのエラーを見逃す
+          await page.goto(base + path, { waitUntil: "networkidle", timeout: 20_000 }).catch((error) => {
+            if (!browser.isConnected()) throw notScreen("Chrome が途中で止まりました。", error);
+            problems.push(clean(`開き終わりません: ${error.message.split("\n")[0]}`));
+          });
+          const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+          const headings = await page.getByRole("heading", { level: 1 }).allInnerTexts();
+          // 同時に開いているほかの画面のものが混ざることがある
+          if (errors) problems.push(`アプリのエラー: ${takeErrors()}`);
+          return { at: page.url().slice(base.length), headings, overflow, problems };
+        } finally {
+          await page.close();
+        }
+      },
+    };
+  } catch (error) {
+    errors = "";
+    await stop();
+    throw error;
+  }
+}

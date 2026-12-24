@@ -7,6 +7,7 @@
 //   npm run db:test   … テスト用DB（zerobit_test）を作り直し、マイグレーションとDBのテストを流す
 //   npm run test      … 画面側のテスト。アプリ用のテストDB（zerobit_apptest）を作り直してから流す
 //                       （DB を使うテストは、ファイルごとにその写しを使う。app/src/test/file-db.ts）
+//   npm run test:screens … 主な画面を本物の Chrome で開くテスト。先に npm run build が要る（app/src/test/screens/）
 //   npm run db:psql   … 開発用DBに psql でつなぐ
 //
 // db:reset / db:seed は、アプリが使う接続先を app/.env.local の DATABASE_URL に書き込む。
@@ -18,7 +19,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -208,6 +209,38 @@ function writeAppEnv(db) {
   console.log(`→ app/.env.local の DATABASE_URL を ${db} に向けました`);
 }
 
+// アプリ用のテストDBを作り直して、vitest を流す
+function runVitest(args) {
+  dropFileCopies();
+  prepare(APP_TEST_DB, { seed: true });
+  console.log('→ app のテスト（vitest）');
+  const r = run('npx', ['vitest', 'run', ...args], {
+    cwd: join(root, 'app'),
+    env: { ...process.env, DATABASE_URL: appUrl(APP_TEST_DB), DATABASE_URL_BACKUP: appUrl(APP_TEST_DB, 'zb_backup', BACKUP_PASSWORD),
+           DATABASE_URL_PII: appUrl(APP_TEST_DB, 'zb_pii', PII_PASSWORD),
+           // ファイルごとの写しを作る・消すときだけ使う
+           ZB_TEST_ADMIN_URL: adminUrl('postgres'),
+           // テスト用の鍵（ダミーのデータにだけ使う）
+           PII_ENC_KEY: Buffer.alloc(32, 11).toString('base64'), PII_HASH_KEY: Buffer.alloc(32, 22).toString('base64') },
+  });
+  process.exit(r.status ?? 1);
+}
+
+// 画面のテストで動かす、ビルドしたアプリを用意する。ビルドがない・古いときは、飛ばさずに失敗にする
+function prepareBuiltApp() {
+  const app = join(root, 'app');
+  const built = join(app, '.next', 'standalone', 'server.js');
+  if (!existsSync(built)) fail('ビルドしたアプリがありません。先に npm run build を流してください。');
+  // テストのファイルは、ビルドに入らないので見ない
+  const newer = ['src', 'public', 'next.config.ts', 'package-lock.json']
+    .flatMap((name) => (statSync(join(app, name)).isDirectory() ? readdirSync(join(app, name), { recursive: true }).map((f) => join(app, name, f)) : [join(app, name)]))
+    .find((f) => !/\.test\.ts$|[\\/]src[\\/]test([\\/]|$)/.test(f) && statSync(f).isFile() && statSync(f).mtimeMs > statSync(built).mtimeMs);
+  if (newer) fail(`ビルドのあとに ${relative(root, newer)} が変わっています。もう一度 npm run build を流してください。`);
+  // Dockerfile と同じく、画面の部品（JavaScript・CSS・画像）を隣に置く
+  cpSync(join(app, '.next', 'static'), join(app, '.next', 'standalone', '.next', 'static'), { recursive: true });
+  cpSync(join(app, 'public'), join(app, '.next', 'standalone', 'public'), { recursive: true });
+}
+
 const command = process.argv[2];
 
 switch (command) {
@@ -263,26 +296,18 @@ switch (command) {
     process.stderr.write(r.stderr ?? '');
     process.exit(r.status ?? 1);
   }
-  case 'app-test': {
-    dropFileCopies();
-    prepare(APP_TEST_DB, { seed: true });
-    console.log('→ app のテスト（vitest）');
-    const r = run('npx', ['vitest', 'run'], {
-      cwd: join(root, 'app'),
-      env: { ...process.env, DATABASE_URL: appUrl(APP_TEST_DB), DATABASE_URL_BACKUP: appUrl(APP_TEST_DB, 'zb_backup', BACKUP_PASSWORD),
-             DATABASE_URL_PII: appUrl(APP_TEST_DB, 'zb_pii', PII_PASSWORD),
-             // ファイルごとの写しを作る・消すときだけ使う
-             ZB_TEST_ADMIN_URL: adminUrl('postgres'),
-             // テスト用の鍵（ダミーのデータにだけ使う）
-             PII_ENC_KEY: Buffer.alloc(32, 11).toString('base64'), PII_HASH_KEY: Buffer.alloc(32, 22).toString('base64') },
-    });
-    process.exit(r.status ?? 1);
-  }
+  case 'app-test':
+    runVitest([]);
+    break;
+  case 'screen-test':
+    prepareBuiltApp();
+    runVitest(['--config', 'vitest.screens.config.mts']);
+    break;
   case 'psql': {
     const r = pg('psql', ['-d', DEV_DB]);
     process.exit(r.status ?? 0);
   }
   default:
-    console.log('使い方: node scripts/db.mjs up | reset | seed | migrate | test | app-test | psql');
+    console.log('使い方: node scripts/db.mjs up | reset | seed | migrate | test | app-test | screen-test | psql');
     process.exit(command ? 1 : 0);
 }
