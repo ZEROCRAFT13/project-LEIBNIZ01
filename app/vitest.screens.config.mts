@@ -9,6 +9,8 @@ const config = mergeConfig(base, {
     hookTimeout: 60_000,
     // 1ファイルの中で画面を同時に開くので、ファイルは1つずつ流す（アプリと Chrome を、いくつも同時に動かさない）
     maxWorkers: 1,
+    // describe.concurrent のとき、1ファイルの中で同時に開く画面の数
+    maxConcurrency: 4,
   },
 });
 // mergeConfig は include を足し合わせるので、ここで入れ替える
