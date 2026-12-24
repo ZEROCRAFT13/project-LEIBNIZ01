@@ -9,6 +9,7 @@
     "db:seed": "node scripts/db.mjs seed",
     "db:test": "node scripts/db.mjs test",
     "test": "node scripts/db.mjs app-test",
+    "test:screens": "node scripts/db.mjs screen-test",
     "app:install": "npm --prefix app install",
     "dev": "npm --prefix app run dev",
     "build": "npm --prefix app run build",
