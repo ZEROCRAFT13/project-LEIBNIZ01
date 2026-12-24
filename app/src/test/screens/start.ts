@@ -27,7 +27,10 @@ export type Screens = {
   owner: BrowserContext;
   /** 組立担当の佐藤（登録した端末で PIN。検品は任されていない） */
   assembler: BrowserContext;
-  open(who: BrowserContext, path: string, width?: number): Promise<Opened>;
+  /** 画面を開き、動き出すまで待って、出たものを返す。見出し（h1）のない画面は、代わりに探す文字を title に書く */
+  open(who: BrowserContext, path: string, options?: { width?: number; title?: string }): Promise<Opened>;
+  /** 開けない人が、どこへ回されるかだけを見る（回された先の中身は見ない）。回されなければ、もとの場所を返す */
+  sentTo(who: BrowserContext, path: string): Promise<string>;
   stop(): Promise<void>;
 };
 
@@ -130,7 +133,7 @@ export async function startScreens(): Promise<Screens> {
       owner: await signedIn({ zb_session: keys.owner }),
       assembler: await signedIn({ zb_session: keys.worker, zb_device: keys.device }),
       stop,
-      async open(who, path, width = 1280) {
+      async open(who, path, { width = 1280, title } = {}) {
         const page = await who.newPage();
         const problems: string[] = [];
         page.on("pageerror", (error) => problems.push(clean(`画面のエラー: ${error.message}`)));
@@ -146,10 +149,23 @@ export async function startScreens(): Promise<Screens> {
             problems.push(clean(`開き終わりません: ${error.message.split("\n")[0]}`));
           });
           const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-          const headings = await page.getByRole("heading", { level: 1 }).allInnerTexts();
+          const headings = await (title ? page.getByRole("main").getByText(title, { exact: true }) : page.getByRole("heading", { level: 1 })).allInnerTexts();
           // 同時に開いているほかの画面のものが混ざることがある
           if (errors) problems.push(`アプリのエラー: ${takeErrors()}`);
           return { at: page.url().slice(base.length), headings, overflow, problems };
+        } finally {
+          await page.close();
+        }
+      },
+      async sentTo(who, path) {
+        const page = await who.newPage();
+        try {
+          await page.goto(base + path, { waitUntil: "commit" });
+          // 回されないときは、待ちきってもとの場所を返す（テストの側で、開けてしまったと分かる）
+          await page.waitForURL((url) => url.pathname !== path, { waitUntil: "commit", timeout: 10_000 }).catch((error) => {
+            if (!browser.isConnected()) throw notScreen("Chrome が途中で止まりました。", error);
+          });
+          return page.url().slice(base.length);
         } finally {
           await page.close();
         }
