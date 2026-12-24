@@ -27,7 +27,7 @@
 - Google Cloud のプロジェクトを本番と検証の2つに分ける。検証には本物の顧客データと Amazon のキーを置かず、定期の取り込みも動かさない。
 - アプリは Cloud Run（東京）、データベースは Cloud SQL の PostgreSQL 16（東京）、ファイルは Cloud Storage、キーなどは Secret Manager に置く。外からは自社ドメインの URL（ロードバランサーと Google が出す HTTPS 証明書）からだけ入れ、Cloud Run に直接は入れない。
 - 反映は GitHub Actions から行う。main に入ると検証に自動で反映し、本番は人が承認してから反映する（直前に自動でバックアップ）。データベースの変更は専用のアカウントで番号順に流し、流したものを記録して二重に流さない。
-- 定期の処理（Amazon の注文の取り込み、5分ごと）は Cloud Scheduler から呼ぶ。
+- 定期の処理は Cloud Scheduler から呼ぶ：Amazon の注文（5分ごと）・FBA の在庫と販売・入金、広告の実績・毎時の処理・セールの見張り、Gmail（仕入れ・受信箱）、freee のトークンの更新、毎日の見回り、1時間ごとのバックアップ。間隔は `infra/setup.sh` に書いてある。
 - 作り方と反映の手順は `docs/deploy.md` に書く。
 
 ### 別の会社のブランドの環境
