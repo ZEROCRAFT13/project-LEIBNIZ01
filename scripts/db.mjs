@@ -20,7 +20,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative, sep } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -135,12 +135,16 @@ function dropFileCopies() {
   if (names.length) console.log(`→ 前に途中で止まったテストのDBを ${names.length}件消しました`);
 }
 
+// 画面に中身を出すためだけのダミーデータ。npm test には入れない（広告のテストは、広告のデータが空のところから数えている）
+const SCREEN_SEEDS = ['0007_dev_ads.sql'];
+
 // DBを作り直し、マイグレーション（と必要ならダミーデータ）を流して、zb_app で入れるようにする
+//   seed: 'all' … ぜんぶ（npm run db:seed・test:screens）／ 'base' … SCREEN_SEEDS を除く（npm test）／ null … 入れない
 function prepare(db, { seed }) {
   recreate(db);
   for (const f of sqlFiles('migrations')) psqlFile(db, f);
   recordMigrations(db);
-  if (seed) for (const f of sqlFiles('seeds')) psqlFile(db, f, { quiet: true });
+  if (seed) for (const f of sqlFiles('seeds')) if (seed === 'all' || !SCREEN_SEEDS.includes(basename(f))) psqlFile(db, f, { quiet: true });
   const quoted = APP_PASSWORD.replaceAll("'", "''");
   psqlCommand(db, `ALTER ROLE zb_app PASSWORD '${quoted}'`);
   psqlCommand(db, `ALTER ROLE zb_backup WITH LOGIN PASSWORD '${BACKUP_PASSWORD}'`);
@@ -210,9 +214,9 @@ function writeAppEnv(db) {
 }
 
 // アプリ用のテストDBを作り直して、vitest を流す
-function runVitest(args) {
+function runVitest(args, { seed }) {
   dropFileCopies();
-  prepare(APP_TEST_DB, { seed: true });
+  prepare(APP_TEST_DB, { seed });
   console.log('→ app のテスト（vitest）');
   const r = run('npx', ['vitest', 'run', ...args], {
     cwd: join(root, 'app'),
@@ -252,14 +256,14 @@ switch (command) {
   }
   case 'reset':
   case 'seed': {
-    prepare(DEV_DB, { seed: command === 'seed' });
+    prepare(DEV_DB, { seed: command === 'seed' ? 'all' : null });
     writeAppEnv(DEV_DB);
     console.log(`\n✓ ${DEV_DB} を作り直しました${command === 'seed' ? '（ダミーデータ入り）' : ''}`);
     break;
   }
   case 'test': {
     checkTestFiles();
-    prepare(TEST_DB, { seed: false });
+    prepare(TEST_DB, { seed: null });
     // 1回の psql（1つの接続）に、番号順に全部渡す。共通の関数（pg_temp）と設定は 0001_init.sql で作り、その接続の中でしか生きない
     const tests = sqlFiles('tests');
     console.log(`→ db/tests（${tests.length}ファイル）`);
@@ -297,11 +301,11 @@ switch (command) {
     process.exit(r.status ?? 1);
   }
   case 'app-test':
-    runVitest([]);
+    runVitest([], { seed: 'base' });
     break;
   case 'screen-test':
     prepareBuiltApp();
-    runVitest(['--config', 'vitest.screens.config.mts']);
+    runVitest(['--config', 'vitest.screens.config.mts'], { seed: 'all' });
     break;
   case 'psql': {
     const r = pg('psql', ['-d', DEV_DB]);

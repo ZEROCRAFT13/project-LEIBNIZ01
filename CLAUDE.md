@@ -28,7 +28,7 @@ Amazon.co.jp（FBA）を主軸にPCを月100台組立・販売する会社の基
 - `npm run db:up` … Docker で PostgreSQL 16 を起動（`.env` が必要。`.env.example` をコピー）
 - `npm run db:test` … テスト用DBを作り直し、マイグレーションと `db/tests/` のファイルを番号順に流す。最後に `ALL TESTS PASSED` が出れば成功
 - `npm run db:reset` … 開発用DB（zerobit）を作り直す（空）
-- `npm run db:seed` … 開発用DBを作り直し、ダミーデータ（`db/seeds/`）を入れる。`app/.env.local` の接続先も書き込む
+- `npm run db:seed` … 開発用DBを作り直し、ダミーデータ（`db/seeds/`）を入れる。`app/.env.local` の接続先も書き込む。広告のダミーデータ（`0007_dev_ads.sql`）は、ここと `npm run test:screens` でだけ入れ、`npm test` には入れない（`scripts/db.mjs` の `SCREEN_SEEDS`）
 - `npm test` … アプリ用のテストDBを作り直し、`app/` のテスト（vitest）を流す。DB を使うテストには、ファイルごとに DB の写しを用意する（`app/src/test/file-db.ts`）。ほかのファイルが残したデータには頼れないので、要るデータは自分で用意し、終わりに `getPool().end()` で接続を閉じる。4ファイルまで同時に流すので、決まった名前の一時フォルダやポートを使わない（フォルダは `mkdtemp` で作る）
 - `npm run test:screens` … 主な画面を本物の Chrome で開くテスト（`app/src/test/screens/*.screen.ts`）。先に `npm run build` を流す（ビルドがない・古い、Chrome がないときは失敗にする）。本番と同じビルドを、ファイルごとの DB の写しにつないで動かし、外への接続は止める。土台は `start.ts`。CI の記録は誰でも見られるので、画面の写しや鍵を記録に出さない
 - `npm run dev` / `npm run build` / `npm run lint` … `app/` の Next.js

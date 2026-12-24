@@ -22,7 +22,38 @@ type Screen = {
   noHeading?: true;
   /** 組立担当がスマホで使う画面 */
   phone?: true;
+  /** 代表が開いたときに、見えているはずの中身 */
+  contains?: string[];
 };
+
+// 広告の画面の中身（db/seeds/0007_dev_ads.sql）。欄ごとに1つ以上。画面を整理して欄を移したら、ここも移した先に合わせる
+const ADS = [
+  "上限 10,000円・配信中の合計 6,500円・残り 3,500円", // 広告の1日の上限
+  "配信中 3件・一時停止 1件", // キャンペーン（削除したものは数えない）
+  "ダミー SD 見た人にもう一度",
+  "自動運用中（2件）", // 時間帯の自動運用
+  "ダミーの気づき：夜の時間帯に売れています。", // Claude の気づき
+  "1日の予算 3,000円 → 3,600円", // 承認待ち
+  "入札 90円 → 84円（ゲーミングpc rtx5070 EXACT）",
+  "キーワード「ゲーミングpc rtx5070 白」を完全一致で追加",
+  "検索語句「ゲーミングノートパソコン」を完全一致で除外",
+  "ダミーの補足：夜の時間帯に予算が足りていません。",
+  "前回の反映のエラー：ダミー：Amazon の返事がありませんでした",
+  "ダミー下書き SP マニュアル", // 新しい広告（下書き）
+  "ダミー下書き SP 商品ターゲティング",
+  "ダミー下書き SB 動画",
+  "ダミー下書き SD オーディエンス",
+  "検索語句「ゲーミングチェア」を完全一致で除外", // 最近決まった案・変えたこと
+  "（画面で直接）",
+  "114,660円", // シリーズごとの広告と TACoS（30日の広告費。SP 78,720＋SB 27,300＋SD 8,640）
+  "ダミー 次のセール", // セール
+  "表示 14,880・クリック 93・広告費 7,626円・注文 1・売上 349,800円",
+  "クリック率 0.58% → 0.62%", // 週1回の診断
+  "目安を満たした週：0／4週", // 関連性の除外
+  "ZB-G5060-R5 ゲーミングPC RTX 5060 Ti / Ryzen 5", // 機種の役割
+  "昇格させたい語句 1件（ゲーミングpc rtx5060ti）", // マニュアルを作る案
+  "ゲーミングpc デスクトップ", // 検索語句
+];
 
 // ホーム（/）は home.screen.ts で開く
 const SCREENS: Screen[] = [
@@ -43,8 +74,8 @@ const SCREENS: Screen[] = [
   { name: "会計：売上・入金", path: "/finance", heading: "売上・入金（Amazon）" },
   { name: "会計：在庫の評価", path: "/finance/inventory", heading: "在庫の評価（棚卸）" },
   { name: "会計：機種ごとの粗利", path: "/finance/profit", heading: "機種ごとの粗利（Amazon）" },
-  { name: "広告の運用", path: "/ads", heading: "広告の運用" },
-  { name: "新しい広告", path: "/ads/new", heading: /^新しい広告/ },
+  { name: "広告の運用", path: "/ads", heading: "広告の運用", contains: ADS },
+  { name: "新しい広告", path: "/ads/new", heading: /^新しい広告/, contains: ["FBA・ZB-G5060-R5-FBA・B0ZBDUMMY1", "広告の1日の上限の残り：1,000円"] },
   { name: "出品台帳", path: "/listing", heading: "シリーズ" },
   { name: "受信箱", path: "/inbox", heading: "受信箱" },
   { name: "自社用の部品", path: "/internal", heading: "自社用の部品と機器" },
@@ -65,7 +96,7 @@ const pathOf = (s: Screen) => s.path.replace(/\{(\w+)\}/, (_, key: string) => St
 
 const opens = async (who: "owner" | "assembler", s: Screen, width: number) => {
   const path = pathOf(s);
-  expect(await screens.open(screens[who], path, { width, title: s.noHeading && String(s.heading) })).toEqual({
+  expect(await screens.open(screens[who], path, { width, title: s.noHeading && String(s.heading), contains: s.contains })).toEqual({
     at: path,
     headings: [typeof s.heading === "string" ? s.heading : expect.stringMatching(s.heading)],
     overflow: 0,
