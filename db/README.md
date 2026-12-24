@@ -32,24 +32,24 @@ PostgreSQL 16 用の定義です。仕様書9章「主要データ」を表に�
 
 バックアップ専用の `zb_backup` だけは、全部の区画を読めます（書き出したものは公開鍵で暗号化してから大阪に置き、復号の鍵はクラウドに置きません）。アプリ本体からは使いません。
 
-## 表の地図
+## 表の探し方
 
-- **人と役割**: `users`, `roles`, `role_assignments`（いつから誰がその役割か）
-- **部品とSKU**: `part_models`（型番）, `skus`, `sku_slots`（構成の枠）, `sku_slot_options`（枠に使ってよい型番）
-- **仕入れ**: `suppliers`, `purchases`, `purchase_lines`, `purchase_shipments`（発送・追跡番号）, `purchase_drafts`（メールから作る下書き）, `supplier_item_aliases`（ショップの商品名→型番）
-- **在庫**: `part_items`（部品1個ずつ）, `units`（個体＝管理番号）, `unit_parts`（個体に入っている部品と交換履歴）, `inspections`（段階ごとの検品の記録。直せない・消せない）, `inspection_photos`（配線・起動などの写真）, `asset_transfers`（区分の振替）
-- **Amazon の出品**: `amazon_listings`（機種ごとの FBA 用・自社出荷用のセラー SKU と ASIN）
-- **FBA**: `fba_shipments`（1件＝Amazon の1つの出荷 FBA15…）, `fba_shipment_units`（入れた個体と箱ごとの送り状番号）, `fba_shipment_receipts`（機種ごとの受領数）, `fba_inventory_snapshots`
-- **販売**: `customers`, `orders`, `order_lines`, `order_units`（注文と個体の紐づけ）, `product_registrations`（QRの製品登録）
-- **受信箱**: `conversations`, `messages`（本文は `pii.message_bodies`）
-- **修理**: `repair_tickets`, `rma_cases`
-- **書類**: `documents`（電子帳簿保存法の検索項目つき）, `document_links`
-- **会計**: `amazon_settlements`, `statement_lines`（カード・口座の明細）, `deals`（freeeへ送る取引）
-- **指標**: `sku_daily_metrics`（セッション・販売数・広告）
-- **タスク**: `tasks`, `task_events`（追記のみ）, `approvals`
-- **AI**: `prompts`（版つき）, `ai_calls`（呼び出し記録）, `ai_jobs`（ローカルLLMが取りに来る仕事）
-- **設定**: `settings`（FBAリードタイムなど）
-- **ログイン**（`auth`）: `sessions`, `devices`（組立用の端末）, `worker_pins`, `login_events`（追記のみ）
+表の一覧は、ここには書かない（表が増えるたびに古くなるため）。次の2つで調べる。
+
+**何のための表か**：マイグレーションの頭の説明を読む。表の名前で探すと、その表を作ったファイルと、あとで変えたファイルが出る。
+
+```sh
+git grep -l purchase_shipments -- db/migrations
+```
+
+**どんな表があるか**：開発用DBに `npm run db:psql` でつなぎ、一覧を出す（DB がなければ、先に `npm run db:seed` で作る）。
+
+```
+\dt core.*                  core の表の一覧（auth.*・pii.*・audit.* も同じ）
+\dt core.ad_*               名前が ad_ で始まる表だけ
+\d core.purchase_shipments  1つの表の列・制約・つながる先
+\q                          終わる
+```
 
 ## データベースが自動で止めること
 
