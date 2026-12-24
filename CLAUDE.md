@@ -11,7 +11,7 @@ Amazon.co.jp（FBA）を主軸にPCを月100台組立・販売する会社の基
 - Google Cloud: Cloud Run、Cloud Storage、Cloud Scheduler、Secret Manager
 - ログイン: Googleアカウント（Workspace で2段階認証を必須）
 - ローカルLLM: 事務所のGPUサーバー上の Ollama（`worker/` が AIゲートウェイから仕事を取りに行く）
-- Claude API: 個人情報を含まない分析・計画・改善案だけ
+- Claude API: 個人情報を含まない分析・計画・改善案だけ。例外は、ローカルLLM で読めなかった仕入れのメールの読み取りと明細の仕分けで、伏せ字にして回す（`app/src/lib/ai/fallback.ts`）。お客様への返信は回さない
 
 ## フォルダ
 
