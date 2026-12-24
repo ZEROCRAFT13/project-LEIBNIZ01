@@ -73,6 +73,13 @@ async function waitForContents(page: Page): Promise<boolean> {
   return ok;
 }
 
+/** 押せる要素があるのに、React の目印（__reactProps…）が1つも付いていないか */
+const hasNoMarks = (page: Page) =>
+  page.evaluate(() => {
+    const pressable = [...document.querySelectorAll("a[href], button, form, input:not([type=hidden]), select, textarea")];
+    return pressable.length > 0 && !pressable.some((e) => Object.keys(e).some((key) => key.startsWith("__reactProps")));
+  });
+
 async function freePort(): Promise<number> {
   const server = createServer();
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
@@ -169,7 +176,12 @@ export async function startScreens(): Promise<Screens> {
           problems.push(clean(`開き終わりません: ${error.message.split("\n")[0]}`));
         });
         const ready = async () => {
-          if (!(await waitForContents(page))) problems.push("中身が出そろわないか、ボタンなどが動き出しません");
+          if (await waitForContents(page)) return;
+          // エラーが出ていれば、部品（JavaScript）が動かない画面の不具合。何も出ていないのに目印がなければ、目印の名前が変わったと見る
+          if (problems.length === 0 && !errors && (await hasNoMarks(page))) {
+            throw notScreen("ボタンなどが動き出したかを見分けられません。", "React の目印（__reactProps…）が1つも見つかりません。React や Next を上げて名前が変わったなら、app/src/test/screens/start.ts の __reactProps を直してください。");
+          }
+          problems.push("中身が出そろわないか、ボタンなどが動き出しません");
         };
         await ready();
         const seen = await look(page, ready).catch((error) => {
