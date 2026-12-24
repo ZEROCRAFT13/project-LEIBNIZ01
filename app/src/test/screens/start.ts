@@ -27,7 +27,7 @@ export type Screens = {
   owner: BrowserContext;
   /** 組立担当の佐藤（登録した端末で PIN。検品は任されていない） */
   assembler: BrowserContext;
-  /** 画面を開き、動き出すまで待って、出たものを返す。見出し（h1）のない画面は、代わりに探す文字を title に書く。contains の文字が見えていなければ problems に入る */
+  /** 画面を開き、動き出すまで待って、出たものを返す。見出し（h1）のない画面は、代わりに探す文字を title に書く。contains の文字が見えていなければ problems に入る（折りたたみは開いてから見る） */
   open(who: BrowserContext, path: string, options?: { width?: number; title?: string; contains?: string[] }): Promise<Opened>;
   /** 画面を開き、動き出してから act で操作する。開いてから操作が終わるまでに出たエラーを返す */
   operate(who: BrowserContext, path: string, act: (page: Page) => Promise<void>, options?: { width?: number }): Promise<string[]>;
@@ -119,6 +119,8 @@ export async function startScreens(): Promise<Screens> {
   const env: Record<string, string> = {
     NODE_ENV: "production",
     HOSTNAME: "127.0.0.1",
+    // コンテナと同じ UTC で動かす。日本時間の PC で流しても、日本時間に直し忘れた日時に気づけるように
+    TZ: "UTC",
     PORT: String(await freePort()),
     ZB_STORAGE_DIR: join(files, "documents"),
     ZB_INBOX_DIR: join(files, "inbox"),
@@ -205,7 +207,13 @@ export async function startScreens(): Promise<Screens> {
           at: page.url().slice(base.length),
           headings: await (title ? page.getByRole("main").getByText(title, { exact: true }) : page.getByRole("heading", { level: 1 })).allInnerTexts(),
           overflow: await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
-          text: contains.length > 0 ? await page.getByRole("main").innerText() : "",
+          text:
+            contains.length > 0
+              ? await page.getByRole("main").evaluate((main: HTMLElement) => {
+                  for (const d of main.querySelectorAll("details")) d.open = true;
+                  return main.innerText;
+                })
+              : "",
         }));
         const missing = contains.filter((s) => !text.includes(s));
         if (missing.length > 0) problems.push(`中身が見えません: ${missing.join(" ／ ")}`);

@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { Card, Loading } from "@/components/ui";
 import { requireManager } from "@/lib/auth/session";
+import { ymdHm } from "@/lib/format";
 import { importNeedsConfirm } from "@/lib/listing/edit";
 import { getLedgerSummary } from "@/lib/listing/ledger";
 import { ImportLedgerForm } from "../forms";
@@ -35,7 +36,7 @@ async function Body() {
           </p>
           {lastImport && (
             <p className="text-xs text-stone-600">
-              最後に取り込んだもの：{lastImport.fileName}（{lastImport.at.toLocaleString("ja-JP")}、{lastImport.by}）
+              最後に取り込んだもの：{lastImport.fileName}（{ymdHm(lastImport.at)}、{lastImport.by}）
             </p>
           )}
           <ImportLedgerForm hasData={series.length > 0 || partCount > 0} needConfirm={needConfirm} />

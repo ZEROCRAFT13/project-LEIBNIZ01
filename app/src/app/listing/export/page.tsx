@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import { Card, Loading, Tag } from "@/components/ui";
 import { requireManager } from "@/lib/auth/session";
 import { query } from "@/lib/db";
+import { ymdHm } from "@/lib/format";
 import { getTemplate, listExports, planExport, PRESET_LIST, type Preset } from "@/lib/listing/export";
 import { colName } from "@/lib/listing/xlsx-core";
 import { ConfirmPriceButton, RuleRow, RunExport, TemplateUpload, UndoButton } from "./forms";
@@ -58,7 +59,7 @@ async function Export({ searchParams }: { searchParams: PageProps<"/listing/expo
           </p>
           {t && (
             <p className="text-xs text-stone-600">
-              いま使うテンプレート：{t.fileName}（シート「{t.info.sheetName}」・{t.info.dataRow}行目から書く・Amazon 側の既定値 {Object.keys(t.info.defaults ?? {}).length} 列。{t.uploadedAt.toLocaleString("ja-JP")}）
+              いま使うテンプレート：{t.fileName}（シート「{t.info.sheetName}」・{t.info.dataRow}行目から書く・Amazon 側の既定値 {Object.keys(t.info.defaults ?? {}).length} 列。{ymdHm(t.uploadedAt)}）
             </p>
           )}
           <TemplateUpload />
@@ -221,7 +222,7 @@ async function Export({ searchParams }: { searchParams: PageProps<"/listing/expo
             <tbody>
               {history.map((h) => (
                 <tr key={h.id} className="border-b border-stone-100 last:border-0">
-                  <td className="whitespace-nowrap px-5 py-2 text-xs text-stone-600">{h.exported_at.toLocaleString("ja-JP")}</td>
+                  <td className="whitespace-nowrap px-5 py-2 text-xs text-stone-600">{ymdHm(h.exported_at)}</td>
                   <td className="py-2 pr-3">{PRESET_LIST[h.preset]?.label ?? h.preset}</td>
                   <td className="py-2 pr-3 text-right font-mono text-xs">
                     {h.row_count} 行（売価 {h.priced}）
