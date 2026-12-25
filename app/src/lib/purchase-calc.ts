@@ -1,6 +1,8 @@
 // 仕入れの金額の計算と、入力の確かめ。DBを使わないので、そのままテストできる（CLAUDE.md ルール5・10）。
 // 金額はすべて円の整数。部品の消費税は10%。
 
+import { yenText as yen } from "@/lib/format";
+
 export const PAYMENT_METHODS = ["card", "bank", "cash", "cod", "other"] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
@@ -81,7 +83,6 @@ export function draftTotals(lines: Pick<LineInput, "qty" | "unitPrice">[], mail:
   const { total, tax } = purchaseTotals(lines);
   if (mail.total === total) return { total, tax: mail.tax !== null && mail.tax <= total ? mail.tax : tax, mismatchedMailTotal: null, note: null };
   if (mail.total === null) return { total, tax, mismatchedMailTotal: null, note: null };
-  const yen = (n: number) => `${n.toLocaleString("ja-JP")}円`;
   return { total, tax, mismatchedMailTotal: mail.total, note: `明細の合計（${yen(total)}）がメールの合計（${yen(mail.total)}）と合いません。明細の合計で登録しました。` };
 }
 

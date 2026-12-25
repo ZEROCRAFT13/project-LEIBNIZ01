@@ -5,7 +5,7 @@ import { Card, Loading, Tag } from "@/components/ui";
 import { listSkuProposals } from "@/lib/amazon/listing-skus";
 import { listImportedListings } from "@/lib/amazon/listings-report";
 import { requireManager } from "@/lib/auth/session";
-import { ymdHm } from "@/lib/format";
+import { yenText as yen, ymdHm } from "@/lib/format";
 import { CreateSkusButton, ImportNowButton, RegisterRow, RegisterSuggestedButton } from "./forms";
 
 export const metadata: Metadata = { title: "Amazon の出品" };
@@ -27,7 +27,6 @@ export default function ListingsPage() {
   );
 }
 
-const yen = (n: number | null) => (n === null ? "—" : `${n.toLocaleString("ja-JP")}円`);
 
 async function Listings() {
   await requireManager("/settings/listings");

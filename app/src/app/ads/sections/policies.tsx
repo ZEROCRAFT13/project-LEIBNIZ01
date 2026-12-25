@@ -2,13 +2,13 @@ import { requiredClicks } from "@/lib/amazon-ads/judge-calc";
 import type { SeriesPolicy, SkuRoleRow } from "@/lib/amazon-ads/policy";
 import { suggestRatio, type Viability } from "@/lib/amazon-ads/policy-calc";
 import type { SeriesView } from "@/lib/amazon-ads/series";
+import { yenText as yen } from "@/lib/format";
 import { SeriesPolicyForm, SkuRoleForm } from "../forms";
 
 /** シリーズ（親 ASIN）ごとの広告費・全体の売上・TACoS（追加設計書 5章）。機種ではなくシリーズで良し悪しを見る */
 export function SeriesSection({ s30, s90, policies, ratio, sellable }: { s30: SeriesView; s90: SeriesView; policies: Map<string, SeriesPolicy>; ratio: number; sellable: Map<string, number> }) {
   const tacos90 = new Map(s90.rows.map((r) => [r.key, r.tacosPct]));
   const r90 = new Map(s90.rows.map((r) => [r.key, r]));
-  const yen = (n: number) => `${n.toLocaleString("ja-JP")}円`;
   const p = (v: number | null) => (v === null ? "—" : `${v}%`);
   return (
     <section aria-labelledby="series-h" className="flex flex-col gap-3">

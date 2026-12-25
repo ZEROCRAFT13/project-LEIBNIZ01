@@ -16,11 +16,26 @@ const dateTimeFmt = new Intl.DateTimeFormat("sv-SE", {
   minute: "2-digit",
 });
 
-/** 円。例: ¥269,280 */
-export function yen(amount: number | null | undefined): string {
+type Amount = number | null | undefined;
+
+/** 下の4つの本体。空は「—」。minus が "−" なら、マイナスは ¥ の前に付く（"-" なら数字の前） */
+function formatYen(amount: Amount, unit: "¥" | "円", minus: "-" | "−"): string {
   if (amount == null) return "—";
-  return `¥${amount.toLocaleString("ja-JP")}`;
+  const sign = minus === "−" && amount < 0 ? "−" : "";
+  const digits = (minus === "−" ? Math.abs(amount) : amount).toLocaleString("ja-JP");
+  return unit === "¥" ? `${sign}¥${digits}` : `${sign}${digits}円`;
 }
+
+// 書き方は4つ。マイナスの出し方がちがうので、まとめていない（docs/remaining-work.md の22番）
+
+/** 円。例: ¥269,280。マイナスは ¥-1,000 */
+export const yen = (amount: Amount): string => formatYen(amount, "¥", "-");
+/** 円。例: ¥269,280。マイナスは −¥1,000 */
+export const yenMinus = (amount: Amount): string => formatYen(amount, "¥", "−");
+/** 円（文の中など）。例: 269,280円。マイナスは -1,000円 */
+export const yenText = (amount: Amount): string => formatYen(amount, "円", "-");
+/** 円（文の中など）。例: 269,280円。マイナスは −1,000円 */
+export const yenTextMinus = (amount: Amount): string => formatYen(amount, "円", "−");
 
 /** 日付。Date（日時）でも 'YYYY-MM-DD'（日付）でも受け取り、日本時間の 'YYYY-MM-DD' にする */
 export function ymd(value: Date | string | null | undefined): string {

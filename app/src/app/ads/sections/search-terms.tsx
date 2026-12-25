@@ -3,7 +3,7 @@ import { AD_PRODUCT_LABEL } from "@/lib/amazon-ads/calc";
 import type { RouteCandidate } from "@/lib/amazon-ads/component-route-calc";
 import { AUTO_RULE, type RateWeek } from "@/lib/amazon-ads/relevance-calc";
 import type { SearchTermRow } from "@/lib/amazon-ads/summary";
-import { yen } from "./yen";
+import { yenText as yen } from "@/lib/format";
 
 /** 関連性の除外を自動にするかの材料（追加設計書 11章）。読むだけ。自動にするかは代表が決める（CLAUDE.md ルール4の書き換えが要る） */
 export function RelevanceRateSection({ r }: { r: { weeks: RateWeek[]; ready: boolean; streak: number } }) {

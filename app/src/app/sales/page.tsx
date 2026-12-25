@@ -4,7 +4,7 @@ import { Suspense, type ReactNode } from "react";
 import { MonthBarChart } from "@/components/month-bar-chart";
 import { Card, Loading } from "@/components/ui";
 import { requireFinance } from "@/lib/auth/session";
-import { ymdHm } from "@/lib/format";
+import { yenMinus as money, ymdHm } from "@/lib/format";
 import { changePct, type MonthSummary } from "@/lib/sales-summary-calc";
 import { getBusinessSummary, getSalesSummary, latestPostedAt, summaryMonths } from "@/lib/sales-summary";
 import { adRatios, breakevenAcosPct } from "@/lib/amazon-ads/calc";
@@ -40,12 +40,6 @@ export default function SalesPage({ searchParams }: PageProps<"/sales">) {
       </Suspense>
     </main>
   );
-}
-
-/** 円（マイナスは −¥1,000） */
-function money(n: number): string {
-  if (n === 0) return "¥0";
-  return `${n < 0 ? "−" : ""}¥${Math.abs(n).toLocaleString("ja-JP")}`;
 }
 
 function monthLabel(m: string): string {

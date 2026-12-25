@@ -1,12 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState, useTransition } from "react";
+import { yenText as yen } from "@/lib/format";
 import type { MarginOption } from "@/lib/listing/pricing-calc";
 import { marginPricesAction, restorePricesAction } from "./actions";
 
 // 利益率から売価を決めるプルダウン（前の出品台帳と同じ：5〜30% の5%刻み。1つずつ・まとめて。まとめては元に戻せる）
-
-const yen = (n: number | null) => (n === null ? "—" : `${n.toLocaleString("ja-JP")}円`);
 
 function usePopover() {
   const [open, setOpen] = useState(false);

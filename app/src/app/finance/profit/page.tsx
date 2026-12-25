@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { Card, Loading, Tag } from "@/components/ui";
 import { requireFinance } from "@/lib/auth/session";
+import { yenMinus as money } from "@/lib/format";
 import { COST_SOURCE_LABELS, type CostSource } from "@/lib/gross-profit-calc";
 import { getMonthProfit, profitMonths, type MissingPart } from "@/lib/gross-profit";
 
@@ -20,12 +21,6 @@ export default function ProfitPage({ searchParams }: PageProps<"/finance/profit"
       </Suspense>
     </main>
   );
-}
-
-/** 円（マイナスは −¥1,000） */
-function money(n: number): string {
-  if (n === 0) return "¥0";
-  return `${n < 0 ? "−" : ""}¥${Math.abs(n).toLocaleString("ja-JP")}`;
 }
 
 const sourceTone: Record<CostSource, "green" | "blue" | "amber" | "red"> = {

@@ -2,8 +2,8 @@ import Link from "next/link";
 import { Tag } from "@/components/ui";
 import type { DraftRow } from "@/lib/amazon-ads/create";
 import { MATCH_LABEL, SB_FORMAT_LABEL, SD_TACTIC_LABEL, SP_MATCH_LABEL, SP_SOURCE_LABEL, SP_TARGETING_NAME, sdTargetKey, sdTargetText, spTargetKey } from "@/lib/amazon-ads/create-calc";
+import { yenText as yen } from "@/lib/format";
 import { DraftButtons } from "../forms";
-import { yen } from "./yen";
 
 /** 新しい広告（下書き） */
 export function DraftsSection({ drafts }: { drafts: { open: DraftRow[] } }) {

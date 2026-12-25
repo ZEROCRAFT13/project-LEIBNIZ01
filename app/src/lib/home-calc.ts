@@ -17,12 +17,6 @@ export function restockMeter(fba: number, coming: number, perDay: number, target
   return { fbaPct, comingPct: Math.min(100 - fbaPct, pct(coming)) };
 }
 
-/** 円（マイナスは −¥1,000） */
-export function money(n: number): string {
-  if (n === 0) return "¥0";
-  return `${n < 0 ? "−" : ""}¥${Math.abs(n).toLocaleString("ja-JP")}`;
-}
-
 /** 日本時間の「12月15日（火）16:30」 */
 export function nowLabel(now: Date = new Date()): string {
   const f = new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", month: "numeric", day: "numeric", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false });

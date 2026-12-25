@@ -2,6 +2,7 @@ import "server-only";
 import type { PoolClient } from "pg";
 import { notifyOnce } from "@/lib/amazon/order-sync";
 import { query, withActor } from "@/lib/db";
+import { yenText as yen } from "@/lib/format";
 import { completeTask, findOpenTask } from "@/lib/tasks";
 
 // メールの合計と、登録した合計がちがう仕入れ（docs/purchase-fix-design.md）。
@@ -63,7 +64,6 @@ export async function notifyMismatch(c: PoolClient, purchaseId: number, mailTota
       [purchaseId],
     )
   ).rows;
-  const yen = (n: number) => `${n.toLocaleString("ja-JP")}円`;
   await notifyOnce(
     c,
     `${TODO_PREFIX}${purchaseId}`,

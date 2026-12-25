@@ -1,6 +1,6 @@
 import type { CapStatus, SubcapStatus } from "@/lib/amazon-ads/cap";
+import { yenText as yen } from "@/lib/format";
 import { CapForm, SubcapForm } from "../forms";
-import { yen } from "./yen";
 
 /** 広告の1日の上限と、PC・小物の内訳 */
 export function CapSection({ cs, subcaps }: { cs: CapStatus; subcaps: SubcapStatus }) {
