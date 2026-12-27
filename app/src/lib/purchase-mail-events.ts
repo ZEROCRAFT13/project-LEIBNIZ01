@@ -97,12 +97,14 @@ export type MailEventRow = {
   byAi: boolean;
 };
 
-/** 最近読んだ発送・配達の知らせ */
+/** 最近読んだ発送・配達の知らせ（あとで仕入れのメールではないと分かったものは出さない） */
 export async function listMailEvents(limit = 30): Promise<MailEventRow[]> {
   return query<MailEventRow>(
     `SELECT id, occurred_at AS "occurredAt", supplier_name AS "supplierName", order_no AS "orderNo", event, carrier,
             tracking_no AS "trackingNo", status, purchase_id AS "purchaseId", note, by_ai AS "byAi"
-       FROM core.purchase_mail_events ORDER BY created_at DESC, id DESC LIMIT $1`,
+       FROM core.purchase_mail_events e
+      WHERE NOT EXISTS (SELECT 1 FROM core.gmail_messages m WHERE m.message_id = e.message_id AND m.result = 'not_order')
+      ORDER BY created_at DESC, id DESC LIMIT $1`,
     [limit],
   );
 }
