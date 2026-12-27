@@ -7,7 +7,7 @@ import { requirePurchaser } from "@/lib/auth/session";
 import { ymdHm } from "@/lib/format";
 import { gmailConfigFromEnv, gmailRedirectUri } from "@/lib/gmail/client";
 import { getGmailConnection } from "@/lib/gmail/connection";
-import { listGmailLog } from "@/lib/gmail/import";
+import { listGmailLog, listShopMailCounts } from "@/lib/gmail/import";
 import { SUPPORTED_SHOPS } from "@/lib/order-mail";
 import { listMailEvents, MAIL_EVENT_WAIT_DAYS } from "@/lib/purchase-mail-events";
 import { DELIVERED_MAIL_SHOPS, SHIPPING_MAIL_SHOPS } from "@/lib/shipping-mail";
@@ -46,6 +46,17 @@ const RESULT: Record<string, { label: string; tone: "green" | "gray" | "amber" |
   error: { label: "読めない", tone: "red" },
 };
 
+const SHOP_COLUMNS = [
+  ["purchased", "仕入れにした"],
+  ["open", "確定待ち"],
+  ["closed", "経費など"],
+  ["shipping", "発送・配達"],
+  ["duplicate", "もうある"],
+  ["waiting", "AI の順番待ち"],
+  ["unreadable", "読めない"],
+  ["notOrder", "注文ではない"],
+] as const;
+
 export default function GmailPage({ searchParams }: PageProps<"/settings/gmail">) {
   return (
     <main className="flex w-full max-w-3xl flex-1 flex-col gap-5 px-4 py-7 sm:px-8">
@@ -77,7 +88,7 @@ function AiReadState({ row }: { row: Awaited<ReturnType<typeof listGmailLog>>[nu
 async function Gmail({ searchParams }: { searchParams: PageProps<"/settings/gmail">["searchParams"] }) {
   const [, q] = await Promise.all([requirePurchaser("/settings/gmail"), searchParams]);
   const config = gmailConfigFromEnv();
-  const [conn, log, events] = await Promise.all([getGmailConnection(), listGmailLog(), listMailEvents()]);
+  const [conn, log, events, shops] = await Promise.all([getGmailConnection(), listGmailLog(), listMailEvents(), listShopMailCounts()]);
   const error = typeof q.error === "string" ? ERRORS[q.error] : undefined;
 
   return (
@@ -95,7 +106,7 @@ async function Gmail({ searchParams }: { searchParams: PageProps<"/settings/gmai
             </p>
           )}
           <p className="text-sm text-stone-700">
-            仕入れ用のアドレスに届いた注文確認メール（{SUPPORTED_SHOPS.join("・")}）を10分ごとに読み、仕入れの下書きを作ります。Gmail は読むだけで、送ったり消したりはしません。メールの本文は保存しません（宛名・住所が入るため）。下書きは、仕入れ →「下書き」で確かめて確定してください。
+            仕入れ用のアドレスに届いた注文確認メール（{SUPPORTED_SHOPS.join("・")}）を10分ごとに読み、仕入れの下書きを作ります。まだ読んでいないメールが多いときは、60日前の分まで、150通ずつ自動で読み進めます。Gmail は読むだけで、送ったり消したりはしません。メールの本文は保存しません（宛名・住所が入るため）。下書きは、仕入れ →「下書き」で確かめて確定してください。
           </p>
           <p className="text-sm text-stone-700">
             発送のお知らせ（{SHIPPING_MAIL_SHOPS.join("・")}）からは注文番号と追跡番号を読み、その仕入れを「輸送中」にします。配達済みのメール（{DELIVERED_MAIL_SHOPS.join("・")}）からは、その仕入れを「到着済み」にします。仕入れがまだ下書きのときは、確定したときに反映します（{MAIL_EVENT_WAIT_DAYS}日まで待ちます）。
@@ -145,6 +156,39 @@ async function Gmail({ searchParams }: { searchParams: PageProps<"/settings/gmai
           {conn?.status === "active" && <ReadGmailButtons />}
           {conn && <DisconnectGmailButton />}
         </div>
+      </Card>
+
+      <Card title="ショップごとの結果" aside="最近60日に受け取ったメールの数">
+        {shops.length === 0 ? (
+          <p className="px-5 py-4 text-sm text-stone-600">まだありません。</p>
+        ) : (
+          <div className="overflow-x-auto px-5 py-3">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-stone-300 text-left text-stone-600">
+                  <th className="py-1 pr-3 font-medium">ショップ</th>
+                  {SHOP_COLUMNS.map(([key, label]) => (
+                    <th key={key} className="px-2 py-1 text-right font-medium whitespace-nowrap">
+                      {label}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {shops.map((s) => (
+                  <tr key={s.shop} className="border-b border-stone-100 last:border-0">
+                    <td className="py-2 pr-3">{s.shop}</td>
+                    {SHOP_COLUMNS.map(([key]) => (
+                      <td key={key} className={`px-2 py-2 text-right font-mono ${key === "unreadable" && s[key] > 0 ? "font-bold text-red-800" : ""}`}>
+                        {s[key]}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </Card>
 
       <Card title="発送・配達の知らせ" aside="新しい順、30件">

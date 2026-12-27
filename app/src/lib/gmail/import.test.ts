@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getPool, query, withActor } from "@/lib/db";
 import { gmailConfigFromEnv } from "@/lib/gmail/client";
 import { disconnectGmail, getGmailAccess, getGmailConnection, saveGmailConnection } from "@/lib/gmail/connection";
-import { importPurchaseMails, listGmailLog } from "@/lib/gmail/import";
+import { importPurchaseMails, listGmailLog, listShopMailCounts } from "@/lib/gmail/import";
 import { dosparaMail, sofmapOrderMail } from "@/test/mail-fixtures";
 
 const config = gmailConfigFromEnv({
@@ -114,6 +114,21 @@ describe("Gmail から仕入れの下書き", () => {
     const jobs = await query(`SELECT 1 FROM core.ai_jobs j JOIN core.gmail_messages m ON m.id = j.subject_id WHERE j.kind = 'read_order_mail' AND m.message_id LIKE '18c000000000001%'`);
     expect(jobs).toHaveLength(1);
     expect(await importPurchaseMails(config, { kind: "system" }, "manual", 60, fakeGoogle)).toMatchObject({ ok: true, summary: { read: 0 } });
+  });
+
+  it("ショップごとに、結果の件数を数える（注文らしくないメールは数えない）", async () => {
+    await withActor({ kind: "system" }, async (c) => {
+      await c.query(`UPDATE core.gmail_messages SET received_at = now() WHERE message_id LIKE '18c0000000%'`);
+      await c.query(
+        `INSERT INTO core.gmail_messages (message_id, connection_id, received_at, result, shop, reader)
+         SELECT '18c0000000000021', id, now(), 'error', 'コジマネット', 2 FROM core.gmail_connections WHERE status = 'active'`,
+      );
+    });
+    const by = new Map((await listShopMailCounts()).map((s) => [s.shop, s]));
+    expect(by.get("ドスパラ")).toMatchObject({ open: 1, duplicate: 1 });
+    expect(by.get("ソフマップ")).toMatchObject({ open: 1 });
+    expect(by.get("parts.example")).toMatchObject({ waiting: 1, unreadable: 0 });
+    expect(by.get("コジマ")).toMatchObject({ waiting: 0, unreadable: 1 });
   });
 
   it("会社のアドレスでない・決めたアドレスでない接続は使わない", async () => {

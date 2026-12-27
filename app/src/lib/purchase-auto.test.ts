@@ -119,4 +119,25 @@ describe("後仕入れの自動化", () => {
     expect(await query(`SELECT status FROM core.purchase_drafts WHERE id = $1`, [d.id])).toEqual([{ status: "confirmed" }]);
     expect(await query(`SELECT category FROM core.part_models WHERE model_no = $1`, [`TMEM-${stamp}`])).toEqual([{ category: "memory" }]);
   });
+
+  it("途中で止まった仕事は、期限が過ぎたら Claude に回す。読んでいる最中の仕事は回さず、回数を使い切った仕事は失敗にする", async () => {
+    const add = async (route: string, lease: string, attempts: number) =>
+      (
+        await withActor({ kind: "system" }, (c) =>
+          c.query<{ id: number }>(
+            `INSERT INTO core.ai_jobs (kind, route, subject_type, subject_id, status, claimed_by, lease_until, attempts, created_at)
+             VALUES ('classify_purchase_lines', $1, 'purchase_draft', 999999, 'claimed', 'test', now() + $2::interval, $3, now() - interval '1 hour') RETURNING id::int AS id`,
+            [route, lease, attempts],
+          ),
+        )
+      ).rows[0].id;
+    const dead = await add("local", "-1 minute", 1);
+    const cut = await add("claude", "-1 minute", 2);
+    const busy = await add("local", "5 minutes", 1);
+    const spent = await add("claude", "-1 minute", 8);
+    await runClaudeFallbacks({ claude: (async () => ({ ok: false, error: "呼ばれない", aiCallId: null })) as never });
+    const rows = await query<{ id: number; status: string; error: string | null }>(`SELECT id::int AS id, status, error FROM core.ai_jobs WHERE id = ANY($1) ORDER BY id`, [[dead, cut, busy, spent]]);
+    expect(rows.map((r) => r.status)).toEqual(["failed", "failed", "claimed", "failed"]); // 下書きがないので、取ったあと失敗になる
+    expect(rows[3].error).toBe("途中で何度も止まりました");
+  });
 });
