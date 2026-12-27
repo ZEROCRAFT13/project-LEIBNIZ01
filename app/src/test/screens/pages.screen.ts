@@ -83,6 +83,7 @@ const SCREENS: Screen[] = [
   { name: "自社用の部品", path: "/internal", heading: "自社用の部品と機器" },
   { name: "書類", path: "/documents", heading: "書類" },
   { name: "設定", path: "/settings", heading: "設定" },
+  { name: "Gmail の取り込み", path: "/settings/gmail", heading: /Gmail/, contains: ["ショップごとの結果"] },
 ];
 
 const FOR_ASSEMBLY: Screen[] = [

@@ -14,7 +14,8 @@ export async function POST(request: NextRequest) {
   const config = gmailConfigFromEnv();
   if (!config) return Response.json({ ok: true, connected: false, note: "Gmail の鍵がない環境" });
   if (!(await getGmailConnection())) return Response.json({ ok: true, connected: false });
-  const r = await importPurchaseMails(config, { kind: "system" }, "scheduled", 3);
+  // 60日分を探す（読んだメールは飛ばす）。まだ読んでいないメールが多いときも、1回150通ずつ、最後まで自動で読む
+  const r = await importPurchaseMails(config, { kind: "system" }, "scheduled", 60);
   // 事務所の LLM で読めなかったものは Claude に回し（伏せ字にして）、読めた注文は自動で仕入れにする（後仕入れの自動化）
   const fallback = await runClaudeFallbacks();
   const auto = await runPurchaseAutomation();

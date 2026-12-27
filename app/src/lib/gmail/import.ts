@@ -6,7 +6,7 @@ import { gmailConfigFromEnv, gmailGet, newMailQuery, type Fetch, type GmailConfi
 import { getGmailAccess, reportGmailHealth } from "@/lib/gmail/connection";
 import { extractMailText, type GmailPart } from "@/lib/gmail/mime";
 import { todayJst } from "@/lib/format";
-import { SHOP_OF_PARSER, UNKNOWN_SHOP_PREFIX } from "@/lib/ai/read-order-mail-calc";
+import { MAIL_SHOPS, SHOP_OF_PARSER, UNKNOWN_SHOP_PREFIX } from "@/lib/ai/read-order-mail-calc";
 import { isPersonalSender, looksLikeAnyOrderMail, looksLikeShopMail, originalSender, senderDomain } from "@/lib/order-mail";
 import { createDraftFromMail } from "@/lib/purchase-drafts";
 import { applyWaitingMailEvents } from "@/lib/purchase-mail-events";
@@ -124,6 +124,7 @@ export async function importPurchaseMails(
       let detail: string;
       let events: MailEvent[] = [];
       let shop = "";
+      let dupShop: string | null = null; // もうある注文のショップ（画面の件数のため。AI には読ませない）
       let aiShop: string | null = null; // ローカルLLMに読ませるショップ（決まった形で読めなかった注文・発送のメール）
       const ship = text ? parseShippingMail(text) : null;
       if (!text) {
@@ -162,6 +163,7 @@ export async function importPurchaseMails(
         } else if (d.existingDraftId || d.existingPurchaseId) {
           result = "duplicate";
           detail = d.message.slice(0, 200);
+          dupShop = looksLikeShopMail(text);
         } else if (d.message.includes("対応しているショップ")) {
           // 対応しているショップの注文・発送のメールらしいのに読めない → メールの形が変わったかもしれない
           const from = originalSender((name) => headerOf(msg.payload, name), config.domain);
@@ -200,7 +202,7 @@ export async function importPurchaseMails(
                   shop = EXCLUDED.shop, reader = EXCLUDED.reader, processed_at = now()
             WHERE m.reader < EXCLUDED.reader AND m.result IN ('not_order', 'error') AND m.ai_read_at IS NULL
            RETURNING id`,
-          [id, access.connectionId, receivedAt, result, draftId, detail, aiShop, MAIL_READER],
+          [id, access.connectionId, receivedAt, result, draftId, detail, aiShop ?? dupShop, MAIL_READER],
         );
         if (r.rowCount !== 1) return; // ほかの読み込みが先に記録した
         if (aiShop) await enqueueOrderMailJob(c, r.rows[0].id, null);
@@ -321,6 +323,52 @@ export async function listGmailLog(limit = 30): Promise<GmailLogRow[]> {
        FROM core.gmail_messages m ORDER BY m.processed_at DESC LIMIT $1`,
     [limit],
   );
+}
+
+export type ShopMailCount = {
+  shop: string;
+  /** 仕入れにした・確定待ちの下書き・経費など（閉じた下書き）・発送や配達の知らせ・もうある・AI の順番待ち・読めない・AI が注文ではないと見た */
+  purchased: number;
+  open: number;
+  closed: number;
+  shipping: number;
+  duplicate: number;
+  waiting: number;
+  unreadable: number;
+  notOrder: number;
+};
+
+/** ショップごとの、受け取ったメールの結果の件数（注文らしくないメールは数えない） */
+export async function listShopMailCounts(days = 60): Promise<ShopMailCount[]> {
+  const rows = await query<{ shop: string; bucket: Exclude<keyof ShopMailCount, "shop">; n: number }>(
+    `SELECT shop, bucket, count(*)::int AS n
+       FROM (SELECT coalesce(s.name, d.supplier_name,
+                             (SELECT e.supplier_name FROM core.purchase_mail_events e WHERE e.message_id = m.message_id ORDER BY e.id LIMIT 1),
+                             m.shop, '（店の名前が分からない）') AS shop,
+                    CASE WHEN m.result = 'draft' AND d.status = 'confirmed' THEN 'purchased'
+                         WHEN m.result = 'draft' AND d.status = 'open' THEN 'open'
+                         WHEN m.result = 'draft' THEN 'closed'
+                         WHEN m.result IN ('shipping', 'duplicate') THEN m.result
+                         WHEN m.ai_read_at IS NOT NULL THEN 'notOrder'
+                         WHEN EXISTS (SELECT 1 FROM core.ai_jobs j WHERE j.kind = 'read_order_mail' AND j.subject_type = 'gmail_message'
+                                         AND j.subject_id = m.id AND j.status IN ('queued', 'claimed')) THEN 'waiting'
+                         ELSE 'unreadable' END AS bucket
+               FROM core.gmail_messages m
+               LEFT JOIN core.purchase_drafts d ON d.id = m.draft_id
+               LEFT JOIN core.suppliers s ON s.id = d.supplier_id
+              WHERE m.result <> 'not_order' AND m.received_at > now() - make_interval(days => $1)) x
+      GROUP BY shop, bucket`,
+    [days],
+  );
+  const out = new Map<string, ShopMailCount>();
+  for (const r of rows) {
+    // 読めなかったメールの店は、仕入先と同じ名前にそろえる（コジマネット → コジマ、「?ドメイン」→ ドメイン）
+    const shop = MAIL_SHOPS[r.shop]?.supplierName ?? (r.shop.startsWith(UNKNOWN_SHOP_PREFIX) ? r.shop.slice(1) : r.shop);
+    const row = out.get(shop) ?? { shop, purchased: 0, open: 0, closed: 0, shipping: 0, duplicate: 0, waiting: 0, unreadable: 0, notOrder: 0 };
+    row[r.bucket] += r.n;
+    out.set(shop, row);
+  }
+  return [...out.values()].sort((a, b) => a.shop.localeCompare(b.shop, "ja"));
 }
 
 function headerOf(p: GmailPart | undefined, name: string): string {
