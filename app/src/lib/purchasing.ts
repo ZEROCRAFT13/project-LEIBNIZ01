@@ -270,7 +270,7 @@ async function lineForReceive(lineId: number): Promise<LineForReceive | null> {
   return l ?? null;
 }
 
-function boxFor(line: LineForReceive, rawBox: string): { ok: true; box: string | null } | { ok: false; message: string } {
+export function boxFor(line: { keepBox: boolean }, rawBox: string): { ok: true; box: string | null } | { ok: false; message: string } {
   if (!line.keepBox) return { ok: true, box: null };
   const box = normalizeBoxLocation(rawBox);
   if (box === "") return { ok: false, message: "この部品は元箱を保管します。箱を置く棚番（例 B-07）を入れてください。" };
@@ -279,7 +279,7 @@ function boxFor(line: LineForReceive, rawBox: string): { ok: true; box: string |
 }
 
 /** DBが止めた理由を、画面に出せる文にする */
-function refusal(error: unknown): string | null {
+export function refusal(error: unknown): string | null {
   if (!(error instanceof DatabaseError)) return null;
   if (error.code === "P0001") return error.message; // 0005_receiving のトリガーが出す日本語のメッセージ
   if (error.code === "23505" && error.constraint === "part_items_serial_uq") {
