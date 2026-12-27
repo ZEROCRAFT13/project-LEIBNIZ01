@@ -112,3 +112,34 @@ it("輸入の書類を入れて、推測の行を確かめて登録すると、�
     await query(`SELECT supplier_order_no AS "orderNo", total_amount::int AS total FROM core.purchases WHERE supplier_order_no IN ('6000000001', '26000000002') ORDER BY 1`),
   ).toEqual([{ orderNo: "26000000002", total: 4715 }, { orderNo: "6000000001", total: 12136 }]);
 });
+
+it("登録のない JAN を読み、型番を選んで原価とシリアルを入れると、仕入れなしで在庫に入る", async () => {
+  await query(
+    `INSERT INTO core.part_models (category, maker, model_no, name, serial_required) VALUES ('ssd', 'TEST', 'OLD-SSD', '画面テスト 手持ちSSD', true)`,
+  );
+  const problems = await screens.operate(screens.owner, "/purchases/stock", async (page) => {
+    await page.keyboard.type("4900000000986");
+    await page.keyboard.press("Enter");
+    await page.getByText("覚える JAN：4900000000986").waitFor();
+    await page.getByLabel("商品のバーコード（JAN）").fill("old-ssd");
+    await page.getByRole("button", { name: "探す" }).click();
+    await page.getByRole("link", { name: /画面テスト 手持ちSSD/ }).click();
+    await page.getByLabel("1個の原価（税抜・円）").fill("3,000");
+    await page.getByLabel("理由").selectOption("old_parts");
+    for (const serial of ["OLD-1", "OLD-2"]) {
+      await page.getByLabel(/^シリアル/).fill(serial);
+      await page.keyboard.press("Enter");
+      await page.getByRole("status").filter({ hasText: serial }).filter({ hasText: "在庫に入れました" }).waitFor();
+      // 続けて入れられるように、選んだ理由は残る
+      if ((await page.getByLabel("理由").inputValue()) !== "old_parts") throw new Error("選んだ理由が消えている");
+    }
+  });
+
+  expect(problems).toEqual([]);
+  expect(
+    await query(
+      `SELECT i.serial_no AS serial, i.cost_excl_tax::int AS cost, i.purchase_line_id AS line, m.jan_code AS jan
+         FROM core.part_items i JOIN core.part_models m ON m.id = i.part_model_id WHERE m.model_no = 'OLD-SSD' ORDER BY 1`,
+    ),
+  ).toEqual(["OLD-1", "OLD-2"].map((serial) => ({ serial, cost: 3000, line: null, jan: "4900000000986" })));
+});
