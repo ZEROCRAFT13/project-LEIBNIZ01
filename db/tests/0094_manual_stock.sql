@@ -1,0 +1,28 @@
+-- ---------- 仕入れの記録がない部品の在庫（0094_manual_stock） ----------
+SET ROLE zb_app;
+SET app.actor_user_id = '1';
+SET app.actor_kind = 'system';
+SELECT pg_temp.expect_error($$INSERT INTO core.manual_stock_entries (part_model_id, qty, unit_cost, cost_source, reason, created_by) VALUES (3, 2, 500, 'manual', 'old_parts', 1)$$, '自動の処理が在庫を足す');
+SET app.actor_kind = 'user';
+SELECT pg_temp.expect_error($$INSERT INTO core.manual_stock_entries (part_model_id, qty, unit_cost, cost_source, reason, created_by) VALUES (3, 2, 500, 'manual', 'old_parts', 2)$$, 'ほかの人の名前で在庫を足す');
+SELECT pg_temp.expect_error($$INSERT INTO core.manual_stock_entries (part_model_id, qty, unit_cost, cost_source, reason, created_by) VALUES (3, 0, 500, 'manual', 'old_parts', 1)$$, '0個の登録');
+INSERT INTO core.manual_stock_entries (part_model_id, qty, unit_cost, cost_source, reason, note, created_by) VALUES (3, 2, 500, 'manual', 'old_parts', 'DBテスト', 1);
+CREATE TEMP VIEW ms AS SELECT id FROM core.manual_stock_entries WHERE note = 'DBテスト';
+SELECT pg_temp.expect_error($$INSERT INTO core.part_items (part_model_id, manual_entry_id, cost_excl_tax) SELECT 1, id, 500 FROM ms$$, '登録とちがう型番の部品');
+SELECT pg_temp.expect_error($$INSERT INTO core.part_items (part_model_id, manual_entry_id, cost_excl_tax) SELECT 3, id, 501 FROM ms$$, '登録とちがう原価の部品');
+SELECT pg_temp.expect_error($$INSERT INTO core.part_items (part_model_id, manual_entry_id, cost_excl_tax) SELECT 3, id, 500 FROM ms, generate_series(1, 3)$$, '登録した数より多い部品');
+INSERT INTO core.part_items (part_model_id, manual_entry_id, cost_excl_tax) SELECT 3, id, 500 FROM ms, generate_series(1, 2);
+SELECT pg_temp.check((SELECT count(*) = 2 FROM core.part_items WHERE manual_entry_id = (SELECT id FROM ms)), '登録した数だけ在庫に入る');
+INSERT INTO core.purchases (supplier_id, supplier_order_no, ordered_on, total_amount, tax_amount, payment_method) VALUES (1, 'SO-MANUAL', '2026-12-10', 2200, 200, 'card');
+INSERT INTO core.purchase_lines (purchase_id, part_model_id, description, qty, unit_price, unit_tax) SELECT id, 3, 'ケースファン', 2, 1100, 100 FROM core.purchases WHERE supplier_order_no = 'SO-MANUAL';
+SELECT pg_temp.expect_error($$UPDATE core.part_items SET purchase_line_id = (SELECT l.id FROM core.purchase_lines l JOIN core.purchases p ON p.id = l.purchase_id WHERE p.supplier_order_no = 'SO-MANUAL') WHERE id = (SELECT min(id) FROM core.part_items WHERE manual_entry_id = (SELECT id FROM ms))$$, '仕入れの明細と両方にひもづける');
+SELECT pg_temp.expect_error($$UPDATE core.manual_stock_entries SET unit_cost = 1 WHERE id = (SELECT id FROM ms)$$, '登録の原価を書き換える');
+SELECT pg_temp.expect_error($$UPDATE core.manual_stock_entries SET cancelled_by = 1, cancelled_at = now() WHERE id = (SELECT id FROM ms)$$, '部品が残っているのに取り消す');
+SELECT pg_temp.expect_error($$DELETE FROM core.manual_stock_entries WHERE id = (SELECT id FROM ms)$$, '登録の記録を消す');
+DELETE FROM core.part_items WHERE manual_entry_id = (SELECT id FROM ms);
+UPDATE core.manual_stock_entries SET cancelled_by = 1, cancelled_at = now() WHERE id = (SELECT id FROM ms);
+SELECT pg_temp.expect_error($$INSERT INTO core.part_items (part_model_id, manual_entry_id, cost_excl_tax) SELECT 3, id, 500 FROM ms$$, '取り消した登録に部品を入れる');
+DROP VIEW ms;
+RESET app.actor_kind;
+RESET app.actor_user_id;
+RESET ROLE;

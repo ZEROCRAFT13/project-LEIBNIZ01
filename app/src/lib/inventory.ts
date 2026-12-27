@@ -46,13 +46,14 @@ async function transitRows(): Promise<TransitRow[]> {
 }
 
 /** 型番ごとの直近の仕入れの1個の原価（税抜の本体 ＋ 振り分けた諸費用 ÷ 届く数。円未満切り捨て） */
-async function lastCosts(): Promise<Map<number, number>> {
+export async function lastCosts(partModelId: number | null = null): Promise<Map<number, number>> {
   const rows = await query<{ partModelId: number; unit: number }>(
     `SELECT DISTINCT ON (l.part_model_id) l.part_model_id AS "partModelId",
             (l.unit_price - l.unit_tax) + l.alloc_excl_tax / greatest(l.qty - l.closed_qty, 1) AS unit
        FROM core.purchase_lines l JOIN core.purchases p ON p.id = l.purchase_id AND p.status <> 'cancelled'
-      WHERE l.part_model_id IS NOT NULL
+      WHERE l.part_model_id IS NOT NULL AND ($1::bigint IS NULL OR l.part_model_id = $1)
       ORDER BY l.part_model_id, p.ordered_on DESC, l.id DESC`,
+    [partModelId],
   );
   return new Map(rows.map((r) => [r.partModelId, r.unit]));
 }
