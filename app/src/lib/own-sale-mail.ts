@@ -6,7 +6,7 @@ import { amazonOrderNos, isFbaSaleNotice } from "@/lib/order-mail";
 // 自社が Amazon で売った注文の知らせを、仕入れにしないための見分けと片付け（仕様書 F3）。
 // 仕入れの Amazon のメールと同じ形の注文番号・追跡番号が入っているので、番号の形では見分けられない。
 
-export const OWN_SALE_DETAIL = "自社が Amazon で売った注文の知らせなので、仕入れとして読まない";
+export const OWN_SALE_DETAIL = "自社が Amazon で売った注文の知らせなので、仕入れにしない";
 const OWN_SALE_TODO = "gmail:own-sale-purchases";
 
 /** 自社が Amazon で売った注文の知らせか：FBA の発送の知らせの文があるか、書いてある注文番号がすべて自社の販売の注文 */

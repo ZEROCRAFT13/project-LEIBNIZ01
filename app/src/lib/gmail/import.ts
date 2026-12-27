@@ -7,7 +7,7 @@ import { getGmailAccess, reportGmailHealth } from "@/lib/gmail/connection";
 import { detachedTextParts, mailTexts, type GmailPart } from "@/lib/gmail/mime";
 import { todayJst } from "@/lib/format";
 import { MAIL_SHOPS, SHOP_OF_PARSER, UNKNOWN_SHOP_PREFIX } from "@/lib/ai/read-order-mail-calc";
-import { isPersonalSender, looksLikeAnyOrderMail, looksLikeShopMail, originalSender, senderDomain } from "@/lib/order-mail";
+import { isFbaSaleNotice, isPersonalSender, looksLikeAnyOrderMail, looksLikeShopMail, originalSender, senderDomain } from "@/lib/order-mail";
 import { createDraftFromMail } from "@/lib/purchase-drafts";
 import { applyWaitingMailEvents } from "@/lib/purchase-mail-events";
 import { clearOwnSaleMail, isOwnSaleMail, OWN_SALE_DETAIL } from "@/lib/own-sale-mail";
@@ -166,8 +166,10 @@ export async function importPurchaseMails(
         result = "not_order";
         detail = "本文がない";
       } else if (ownSale) {
-        result = "not_order";
-        detail = OWN_SALE_DETAIL;
+        // 決まった形で読んで下書きを作ることはしない。注文・発送のメールらしければ、ほかのメールと同じように AI が読む（読んだあとも仕入れにはしない）
+        aiShop = personal ? null : isFbaSaleNotice(text) ? "Amazon.co.jp" : looksLikeShopMail(text);
+        result = aiShop ? "error" : "not_order";
+        detail = aiShop ? "自社が Amazon で売った注文の知らせらしい。AI が読む（仕入れにはしない）" : OWN_SALE_DETAIL;
       } else if (ship) {
         // 発送・配達のメール（注文確認メールとしては読まない）
         events = ship.events;

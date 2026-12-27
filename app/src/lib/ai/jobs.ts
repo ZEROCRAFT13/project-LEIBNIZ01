@@ -15,7 +15,7 @@ import { PART_CATEGORIES, type LineHint } from "@/lib/order-mail";
 import { pdfText } from "@/lib/documents";
 import { readMailText, syncDraftTodo } from "@/lib/gmail/import";
 import { looksLikeShopMail, normalizeMailText } from "@/lib/order-mail";
-import { clearOwnSaleMail, isOwnSaleMail, OWN_SALE_DETAIL } from "@/lib/own-sale-mail";
+import { clearOwnSaleMail, isOwnSaleMail } from "@/lib/own-sale-mail";
 import { insertDraft } from "@/lib/purchase-drafts";
 import { applyWaitingMailEvents } from "@/lib/purchase-mail-events";
 import { todayJst } from "@/lib/format";
@@ -214,11 +214,6 @@ const readOrderMail: JobKind = {
     if (row.result !== "error") return { error: "もう読めているメールです" };
     const mail = await readMailText(row.message_id);
     if (!mail.ok) return { error: mail.error };
-    // 自社の販売の知らせには、お客様の宛名・住所が入っていることがあるので、AI に渡さない
-    if (await isOwnSaleMail(c, mail.text)) {
-      await clearOwnSaleMail(c, row.message_id, 0);
-      return { error: OWN_SALE_DETAIL };
-    }
     const shop = row.shop ?? looksLikeShopMail(mail.text);
     if (!shop) return { error: "ショップのメールではありません" };
     if (!row.shop) await c.query(`UPDATE core.gmail_messages SET shop = $2 WHERE id = $1`, [job.subjectId, shop]);
@@ -244,9 +239,11 @@ const readOrderMail: JobKind = {
     // 番号が本当に書いてあるかを確かめるため、もう一度 Gmail から読む（本文は持っていない）
     const mail = await readMailText(row.message_id);
     if (!mail.ok) throw new AcceptError(mail.error);
+    // 自社が Amazon で売った注文の知らせは、AI が何と読んでも仕入れにしない
     if (await isOwnSaleMail(c, mail.text)) {
       await clearOwnSaleMail(c, row.message_id, 0);
-      return { mailType: "other" };
+      await c.query(`UPDATE core.gmail_messages SET ai_read_at = now() WHERE id = $1`, [job.subjectId]);
+      return { mailType: "other", ownSale: true };
     }
     const reading = parseOrderMailReading(
       output,

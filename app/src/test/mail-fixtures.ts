@@ -349,6 +349,5 @@ export function amazonFbaSaleMail(opts: { orderNo?: string; tracking?: string } 
     "以下の完了した注文商品は、",
     "Amazon.co.jp",
     "によって次の発送先に発送されました。",
-    "見本 太郎 架空県架空市1-1",
   ].join("\n");
 }

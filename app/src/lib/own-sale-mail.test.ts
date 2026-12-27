@@ -81,12 +81,12 @@ describe("自社が Amazon で売った注文の知らせ", () => {
 
   it("前に読んだものは、発送の知らせと下書きを片付ける。自社が買った注文はそのまま残す", async () => {
     const r = await importPurchaseMails(config, { kind: "system" }, "scheduled", 60, fakeGoogle);
-    expect(r).toMatchObject({ ok: true, summary: { read: 5, drafts: 1, notOrder: 3 } });
+    expect(r).toMatchObject({ ok: true, summary: { read: 5, drafts: 1, notOrder: 2, errors: 1 } });
     expect(await messages()).toEqual([
       { id: "1", result: "not_order", reader: 4 },
       { id: "2", result: "shipping", reader: 4 },
       { id: "3", result: "not_order", reader: 4 },
-      { id: "4", result: "not_order", reader: 4 },
+      { id: "4", result: "error", reader: 4 }, // AI が読むのを待つ
       { id: "5", result: "draft", reader: 4 },
     ]);
     const events = (await listMailEvents()).map((e) => [e.orderNo, e.status]);
@@ -116,14 +116,15 @@ describe("自社が Amazon で売った注文の知らせ", () => {
     expect(await query(`SELECT role_code, status FROM core.tasks WHERE source_ref = $1`, [`gmail:own-sale-purchases:${p.id}`])).toEqual([{ role_code: "ceo", status: "todo" }]);
   });
 
-  it("順番を待っていた仕事でも、AI には渡さない", async () => {
-    const built = await withActor({ kind: "ai" }, async (c) => {
-      const [m] = (
-        await c.query<{ id: number }>(`UPDATE core.gmail_messages SET result = 'error', shop = 'Amazon.co.jp' WHERE message_id = '18c0000000007004' RETURNING id::int AS id`)
-      ).rows;
-      return JOB_KINDS.read_order_mail.build(c, { subjectType: "gmail_message", subjectId: m.id });
-    });
-    expect(built).toEqual({ error: "自社が Amazon で売った注文の知らせなので、仕入れとして読まない" });
+  it("AI には渡す。AI が発送の知らせと読んでも、仕入れにはしない", async () => {
+    const [m] = await query<{ id: number }>(`SELECT id::int AS id FROM core.gmail_messages WHERE message_id = '18c0000000007004'`);
+    expect(await query(`SELECT status FROM core.ai_jobs WHERE kind = 'read_order_mail' AND subject_id = $1`, [m.id])).toEqual([{ status: "queued" }]);
+    const job = { subjectType: "gmail_message", subjectId: m.id };
+    const built = await withActor({ kind: "ai" }, (c) => JOB_KINDS.read_order_mail.build(c, job));
+    expect(JSON.stringify(built)).toContain("503-0000000-0007004");
+    const output = { mail_type: "shipping", shipments: [{ order_no: "503-0000000-0007004", carrier: "amazon", tracking_no: "DA0000000001" }] };
+    expect(await withActor({ kind: "ai" }, (c) => JOB_KINDS.read_order_mail.accept(c, job, output))).toEqual({ mailType: "other", ownSale: true });
     expect((await messages())[3].result).toBe("not_order");
+    expect(await query(`SELECT 1 FROM core.purchase_mail_events WHERE order_no = '503-0000000-0007004'`)).toHaveLength(0);
   });
 });
