@@ -4,7 +4,7 @@ import { query, withActor, type Actor } from "@/lib/db";
 import type { PoolClient } from "pg";
 import { gmailConfigFromEnv, gmailGet, newMailQuery, type Fetch, type GmailConfig } from "@/lib/gmail/client";
 import { getGmailAccess, reportGmailHealth } from "@/lib/gmail/connection";
-import { extractMailText, type GmailPart } from "@/lib/gmail/mime";
+import { detachedTextParts, mailTexts, type GmailPart } from "@/lib/gmail/mime";
 import { todayJst } from "@/lib/format";
 import { MAIL_SHOPS, SHOP_OF_PARSER, UNKNOWN_SHOP_PREFIX } from "@/lib/ai/read-order-mail-calc";
 import { isPersonalSender, looksLikeAnyOrderMail, looksLikeShopMail, originalSender, senderDomain } from "@/lib/order-mail";
@@ -28,8 +28,9 @@ const MAX_READ_PER_RUN = 150;
 /**
  * 読み方の版（core.gmail_messages.reader）。対応するショップや見分け方を足したら、1つ上げる。
  * 2：どのショップも AI が読む・Claude に回せるメールを増やした（2026年12月）
+ * 3：文字コードを中身でも見分ける・text/plain が注文らしくなければ HTML を読む・別になっている本文も取る（2026年12月）
  */
-const MAIL_READER = 2;
+const MAIL_READER = 3;
 const DRAFT_TODO = "purchase-drafts:open";
 const UNREADABLE_TODO = "gmail:unreadable";
 
@@ -51,6 +52,22 @@ export type GmailImportResult = { ok: true; summary: GmailImportSummary } | { ok
 
 type ListReply = { messages?: { id?: unknown }[]; nextPageToken?: unknown };
 type MessageReply = { id?: unknown; internalDate?: unknown; payload?: GmailPart };
+
+/** メールを1通読む。大きいメールは本文が別になっているので、それも取る */
+async function getMail(accessToken: string, id: string, f: Fetch): Promise<MessageReply> {
+  const msg = (await gmailGet(accessToken, `/messages/${id}`, { format: "full" }, f)) as MessageReply;
+  for (const p of msg.payload ? detachedTextParts(msg.payload) : []) {
+    const a = (await gmailGet(accessToken, `/messages/${id}/attachments/${p.body!.attachmentId}`, {}, f)) as { data?: unknown };
+    if (typeof a.data === "string") p.body!.data = a.data;
+  }
+  return msg;
+}
+
+/** 仕入れとして読む本文。text/plain が「HTML で見てください」のように注文らしくなく、HTML が注文らしければ HTML を読む */
+function orderMailText(payload: GmailPart | undefined): string | null {
+  const texts = payload ? mailTexts(payload) : [];
+  return texts.find((t) => looksLikeShopMail(t) !== null || looksLikeAnyOrderMail(t)) ?? texts[0] ?? null;
+}
 
 export async function importPurchaseMails(
   config: GmailConfig,
@@ -110,7 +127,7 @@ export async function importPurchaseMails(
     for (const id of todo.slice(0, MAX_READ_PER_RUN)) {
       let msg: MessageReply;
       try {
-        msg = (await gmailGet(access.accessToken, `/messages/${id}`, { format: "full" }, f)) as MessageReply;
+        msg = await getMail(access.accessToken, id, f);
       } catch {
         summary.errors += 1; // 記録しない：次の読み込みでもう一度
         continue;
@@ -118,14 +135,17 @@ export async function importPurchaseMails(
       summary.read += 1;
       if (stale.has(id)) summary.reread = (summary.reread ?? 0) + 1;
       const receivedAt = typeof msg.internalDate === "string" && /^\d+$/.test(msg.internalDate) ? new Date(Number(msg.internalDate)) : null;
-      const text = msg.payload ? extractMailText(msg.payload) : null;
+      const text = orderMailText(msg.payload);
       let result: "draft" | "shipping" | "not_order" | "duplicate" | "error";
       let draftId: number | null = null;
       let detail: string;
       let events: MailEvent[] = [];
       let shop = "";
-      let dupShop: string | null = null; // もうある注文のショップ（画面の件数のため。AI には読ませない）
+      let seenShop: string | null = null; // もうある注文のショップ・注文ではないメールの送り主のドメイン（画面のため。AI には読ませない）
       let aiShop: string | null = null; // ローカルLLMに読ませるショップ（決まった形で読めなかった注文・発送のメール）
+      // 送り主。個人のアドレス（お客様かもしれない）は、AI に読ませず、ドメインも残さない（Claude に回さないため）
+      const from = originalSender((name) => headerOf(msg.payload, name), config.domain);
+      const personal = isPersonalSender(from);
       const ship = text ? parseShippingMail(text) : null;
       if (!text) {
         result = "not_order";
@@ -163,12 +183,9 @@ export async function importPurchaseMails(
         } else if (d.existingDraftId || d.existingPurchaseId) {
           result = "duplicate";
           detail = d.message.slice(0, 200);
-          dupShop = looksLikeShopMail(text);
+          seenShop = looksLikeShopMail(text);
         } else if (d.message.includes("対応しているショップ")) {
           // 対応しているショップの注文・発送のメールらしいのに読めない → メールの形が変わったかもしれない
-          const from = originalSender((name) => headerOf(msg.payload, name), config.domain);
-          // お客様からのメールらしいもの（Amazon の購入者・個人のアドレス）は、AI に読ませない（Claude に回さないため）
-          const personal = isPersonalSender(from);
           const shop = personal ? null : looksLikeShopMail(text);
           // 決まったショップでなくても、注文・発送のメールらしければ AI に読ませる（送り主のドメインをショップの名前にする）
           const domain = !personal && !shop && looksLikeAnyOrderMail(text) ? senderDomain(from) : null;
@@ -189,6 +206,8 @@ export async function importPurchaseMails(
           detail = d.message.slice(0, 200);
         }
       }
+      const sender = result === "not_order" && !personal ? senderDomain(from) : null;
+      if (sender) seenShop = `${UNKNOWN_SHOP_PREFIX}${sender}`;
       if (result === "draft") summary.drafts += 1;
       else if (result === "shipping") summary.shipping += 1;
       else if (result === "duplicate") summary.duplicate += 1;
@@ -202,7 +221,7 @@ export async function importPurchaseMails(
                   shop = EXCLUDED.shop, reader = EXCLUDED.reader, processed_at = now()
             WHERE m.reader < EXCLUDED.reader AND m.result IN ('not_order', 'error') AND m.ai_read_at IS NULL
            RETURNING id`,
-          [id, access.connectionId, receivedAt, result, draftId, detail, aiShop ?? dupShop, MAIL_READER],
+          [id, access.connectionId, receivedAt, result, draftId, detail, aiShop ?? seenShop, MAIL_READER],
         );
         if (r.rowCount !== 1) return; // ほかの読み込みが先に記録した
         if (aiShop) await enqueueOrderMailJob(c, r.rows[0].id, null);
@@ -290,8 +309,8 @@ export async function readMailText(messageId: string): Promise<{ ok: true; text:
   const access = await getGmailAccess(config, undefined, f);
   if (!access.ok) return { ok: false, error: `Gmail につながりません：${access.error}`.slice(0, 200) };
   try {
-    const msg = (await gmailGet(access.accessToken, `/messages/${messageId}`, { format: "full" }, f)) as MessageReply;
-    const text = msg.payload ? extractMailText(msg.payload) : null;
+    const msg = await getMail(access.accessToken, messageId, f);
+    const text = orderMailText(msg.payload);
     return text ? { ok: true, text } : { ok: false, error: "メールに本文がありません" };
   } catch {
     return { ok: false, error: "Gmail からメールを読めませんでした（消されたかもしれません）" };
@@ -369,6 +388,27 @@ export async function listShopMailCounts(days = 60): Promise<ShopMailCount[]> {
     out.set(shop, row);
   }
   return [...out.values()].sort((a, b) => a.shop.localeCompare(b.shop, "ja"));
+}
+
+/** 「注文のメールではない」としたメールの、送り主のドメインごとの数（多い順）。sender が null は、個人のアドレスか、送り主が分からないもの。empty は、そのうち本文がなかった数 */
+export async function listNotOrderSenders(days = 60): Promise<{ sender: string | null; n: number; empty: number }[]> {
+  return query(
+    `SELECT CASE WHEN left(shop, 1) = $2 THEN substr(shop, 2) ELSE shop END AS sender, count(*)::int AS n,
+            (count(*) FILTER (WHERE detail = '本文がない'))::int AS empty
+       FROM core.gmail_messages WHERE result = 'not_order' AND received_at > now() - make_interval(days => $1)
+      GROUP BY 1 ORDER BY 2 DESC, 1`,
+    [days, UNKNOWN_SHOP_PREFIX],
+  );
+}
+
+/** 10分ごとの処理（60日分）が、最後に終わったときの様子：見つけた数と、まだ読んでいない数 */
+export async function lastScheduledRead(): Promise<{ at: Date; listed: number; remaining: number } | null> {
+  const [r] = await query<{ at: Date; listed: number; remaining: number }>(
+    `SELECT finished_at AS at, coalesce((summary->>'listed')::int, 0) AS listed, coalesce((summary->>'remaining')::int, 0) AS remaining
+       FROM core.integration_runs WHERE kind = $1 AND mode = 'scheduled' AND ok ORDER BY id DESC LIMIT 1`,
+    [KIND],
+  );
+  return r ?? null;
 }
 
 function headerOf(p: GmailPart | undefined, name: string): string {

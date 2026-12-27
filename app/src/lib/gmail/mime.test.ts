@@ -1,6 +1,6 @@
 // Gmail のメールから本文の文字を取り出す（ダミーのメール）
 import { describe, expect, it } from "vitest";
-import { decodeBody, extractMailText, htmlToText } from "@/lib/gmail/mime";
+import { decodeBody, extractMailText, htmlToText, mailTexts } from "@/lib/gmail/mime";
 
 const b64 = (s: string) => Buffer.from(s, "utf8").toString("base64url");
 const TEXT = "【ご注文番号】EC0000000123\n合計 12,980円";
@@ -11,6 +11,14 @@ describe("本文の文字コード", () => {
     expect(decodeBody("gXmCspKNlbaU1I2GgXpFQzAwMDAwMDAxMjMKjYeMdiAxMiw5ODCJfg", "shift_jis")).toBe(TEXT);
     expect(decodeBody(b64(TEXT), "utf-8")).toBe(TEXT);
     expect(decodeBody(b64(TEXT), "x-unknown-charset")).toBe(TEXT); // 知らない文字コードは UTF-8 で
+  });
+
+  it("書いてある文字コードと中身がちがっても、中身で読む。日本のメールの別名も読む", () => {
+    const jis = "GyRCIVokNENtSjhIVjlmIVsbKEJFQzAwMDAwMDAxMjMKGyRCOWc3VxsoQiAxMiw5ODAbJEIxXxsoQg";
+    const sjis = "gXmCspKNlbaU1I2GgXpFQzAwMDAwMDAxMjMKjYeMdiAxMiw5ODCJfg";
+    for (const c of ["iso-2022-jp", "shift_jis", "euc-jp"]) expect(decodeBody(b64(TEXT), c)).toBe(TEXT);
+    for (const c of ["utf-8", "us-ascii", "cp50220", "iso-2022-jp-ms"]) expect(decodeBody(jis, c)).toBe(TEXT);
+    for (const c of ["cp932", "windows-31j"]) expect(decodeBody(sjis, c)).toBe(TEXT);
   });
 });
 
@@ -40,6 +48,14 @@ describe("メールの本文", () => {
       ],
     };
     expect(extractMailText(payload)).toBe(TEXT);
+  });
+
+  it("text/plain と text/html の両方を、この順で返す", () => {
+    const parts = [
+      { mimeType: "text/html", body: { data: b64("<p>注文番号：1</p>") } },
+      { mimeType: "text/plain", body: { data: b64("HTML で見てください") } },
+    ];
+    expect(mailTexts({ mimeType: "multipart/alternative", parts })).toEqual(["HTML で見てください", "注文番号：1"]);
   });
 
   it("HTML だけなら文字にする。本文がなければ null", () => {
