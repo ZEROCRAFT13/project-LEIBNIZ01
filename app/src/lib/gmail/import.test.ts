@@ -106,10 +106,10 @@ describe("Gmail から仕入れの下書き", () => {
       `SELECT message_id AS id, result, shop, reader FROM core.gmail_messages WHERE message_id LIKE '18c000000000001%' ORDER BY 1`,
     );
     expect(rows).toEqual([
-      { id: "18c0000000000011", result: "draft", shop: null, reader: 3 },
-      { id: "18c0000000000012", result: "error", shop: "?parts.example", reader: 3 }, // AI に読ませる
+      { id: "18c0000000000011", result: "draft", shop: null, reader: 4 },
+      { id: "18c0000000000012", result: "error", shop: "?parts.example", reader: 4 }, // AI に読ませる
       { id: "18c0000000000013", result: "error", shop: null, reader: 1 },
-      { id: "18c0000000000014", result: "not_order", shop: null, reader: 3 }, // 購入者のメールは AI に回さない
+      { id: "18c0000000000014", result: "not_order", shop: null, reader: 4 }, // 購入者のメールは AI に回さない
     ]);
     expect(await query(`SELECT 1 FROM core.suppliers WHERE name = 'ソフマップ'`)).toHaveLength(1);
     const jobs = await query(`SELECT 1 FROM core.ai_jobs j JOIN core.gmail_messages m ON m.id = j.subject_id WHERE j.kind = 'read_order_mail' AND m.message_id LIKE '18c000000000001%'`);

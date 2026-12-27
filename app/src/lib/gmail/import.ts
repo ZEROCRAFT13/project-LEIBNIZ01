@@ -1,15 +1,16 @@
 import "server-only";
 import { notifyOnce } from "@/lib/amazon/order-sync";
-import { query, withActor, type Actor } from "@/lib/db";
+import { getPool, query, withActor, type Actor } from "@/lib/db";
 import type { PoolClient } from "pg";
 import { gmailConfigFromEnv, gmailGet, newMailQuery, type Fetch, type GmailConfig } from "@/lib/gmail/client";
 import { getGmailAccess, reportGmailHealth } from "@/lib/gmail/connection";
 import { detachedTextParts, mailTexts, type GmailPart } from "@/lib/gmail/mime";
 import { todayJst } from "@/lib/format";
 import { MAIL_SHOPS, SHOP_OF_PARSER, UNKNOWN_SHOP_PREFIX } from "@/lib/ai/read-order-mail-calc";
-import { isPersonalSender, looksLikeAnyOrderMail, looksLikeShopMail, originalSender, senderDomain } from "@/lib/order-mail";
+import { isFbaSaleNotice, isPersonalSender, looksLikeAnyOrderMail, looksLikeShopMail, originalSender, senderDomain } from "@/lib/order-mail";
 import { createDraftFromMail } from "@/lib/purchase-drafts";
 import { applyWaitingMailEvents } from "@/lib/purchase-mail-events";
+import { clearOwnSaleMail, isOwnSaleMail, OWN_SALE_DETAIL } from "@/lib/own-sale-mail";
 import { parseShippingMail, type MailEvent } from "@/lib/shipping-mail";
 import { completeTask, findOpenTask } from "@/lib/tasks";
 
@@ -29,8 +30,9 @@ const MAX_READ_PER_RUN = 150;
  * 読み方の版（core.gmail_messages.reader）。対応するショップや見分け方を足したら、1つ上げる。
  * 2：どのショップも AI が読む・Claude に回せるメールを増やした（2026年12月）
  * 3：文字コードを中身でも見分ける・text/plain が注文らしくなければ HTML を読む・別になっている本文も取る（2026年12月）
+ * 4：自社が Amazon で売った注文の知らせを、仕入れにしない（2026年12月）
  */
-const MAIL_READER = 3;
+const MAIL_READER = 4;
 const DRAFT_TODO = "purchase-drafts:open";
 const UNREADABLE_TODO = "gmail:unreadable";
 
@@ -113,13 +115,17 @@ export async function importPurchaseMails(
     }
     summary.listed = ids.length;
     // 記録のあるメールは読まない。ただし、前の読み方で「注文ではない」「読めない」としたものは読み直す（AI が見て注文ではないとしたものは除く）
-    const known = await query<{ id: string; stale: boolean }>(
-      `SELECT message_id AS id, (reader < $2 AND result IN ('not_order', 'error') AND ai_read_at IS NULL) AS stale
+    // AI が Amazon の注文・発送として読んだものは、自社の販売の知らせでないかだけを、一度確かめ直す（check_sale）
+    const known = await query<{ id: string; stale: boolean; check_sale: boolean }>(
+      `SELECT message_id AS id, (reader < $2 AND result IN ('not_order', 'error') AND ai_read_at IS NULL) AS stale,
+              (reader < $2 AND result IN ('draft', 'shipping') AND ai_read_at IS NOT NULL AND coalesce(shop, '') ILIKE '%amazon%') AS check_sale
          FROM core.gmail_messages WHERE message_id = ANY($1)`,
       [ids, MAIL_READER],
     );
-    const done = new Set(known.filter((r) => !r.stale).map((r) => r.id));
+    const done = new Set(known.filter((r) => !r.stale && !r.check_sale).map((r) => r.id));
     const stale = new Set(known.filter((r) => r.stale).map((r) => r.id));
+
+    const checkSale = new Set(known.filter((r) => r.check_sale).map((r) => r.id));
 
     const unreadable: string[] = []; // 読めなかったショップのメール
     const todo = ids.filter((x) => !done.has(x));
@@ -136,6 +142,15 @@ export async function importPurchaseMails(
       if (stale.has(id)) summary.reread = (summary.reread ?? 0) + 1;
       const receivedAt = typeof msg.internalDate === "string" && /^\d+$/.test(msg.internalDate) ? new Date(Number(msg.internalDate)) : null;
       const text = orderMailText(msg.payload);
+      const ownSale = text !== null && (await isOwnSaleMail(getPool(), text));
+      if (checkSale.has(id)) {
+        if (ownSale) summary.notOrder += 1;
+        await withActor(actor, async (c) => {
+          if (ownSale) await clearOwnSaleMail(c, id, MAIL_READER);
+          else await c.query(`UPDATE core.gmail_messages SET reader = $2 WHERE message_id = $1`, [id, MAIL_READER]);
+        });
+        continue;
+      }
       let result: "draft" | "shipping" | "not_order" | "duplicate" | "error";
       let draftId: number | null = null;
       let detail: string;
@@ -146,10 +161,15 @@ export async function importPurchaseMails(
       // 送り主。個人のアドレス（お客様かもしれない）は、AI に読ませず、ドメインも残さない（Claude に回さないため）
       const from = originalSender((name) => headerOf(msg.payload, name), config.domain);
       const personal = isPersonalSender(from);
-      const ship = text ? parseShippingMail(text) : null;
+      const ship = text && !ownSale ? parseShippingMail(text) : null;
       if (!text) {
         result = "not_order";
         detail = "本文がない";
+      } else if (ownSale) {
+        // 決まった形で読んで下書きを作ることはしない。注文・発送のメールらしければ、ほかのメールと同じように AI が読む（読んだあとも仕入れにはしない）
+        aiShop = personal ? null : isFbaSaleNotice(text) ? "Amazon.co.jp" : looksLikeShopMail(text);
+        result = aiShop ? "error" : "not_order";
+        detail = aiShop ? "自社が Amazon で売った注文の知らせらしい。AI が読む（仕入れにはしない）" : OWN_SALE_DETAIL;
       } else if (ship) {
         // 発送・配達のメール（注文確認メールとしては読まない）
         events = ship.events;

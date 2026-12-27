@@ -338,3 +338,16 @@ export function appliedOrderMail(opts: { orderNo?: string; shipping?: number } =
     "クレジットカード",
   ].join("\n");
 }
+
+/** 自社の商品を Amazon（FBA）がお客様へ発送した知らせ（出品者に届く） */
+export function amazonFbaSaleMail(opts: { orderNo?: string; tracking?: string } = {}): string {
+  return [
+    `注文番号： ${opts.orderNo ?? "503-0000000-0000001"}`,
+    "数量 注文商品 発送元：",
+    "1 見本ポーチ 2層式 Amazon",
+    `配送の追跡： ${opts.tracking ?? "DA0000000001"}`,
+    "以下の完了した注文商品は、",
+    "Amazon.co.jp",
+    "によって次の発送先に発送されました。",
+  ].join("\n");
+}

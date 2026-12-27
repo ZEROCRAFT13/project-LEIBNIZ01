@@ -459,6 +459,19 @@ export function looksLikeAnyOrderMail(raw: string): boolean {
   return order && detail;
 }
 
+/**
+ * 自社の商品を、Amazon（FBA）がお客様へ発送した知らせか（出品者に届く「以下の完了した注文商品は、Amazon.co.jp によって次の発送先に発送されました」）。
+ * 自社が Amazon で買ったときのメールと同じ形の注文番号・追跡番号が入っているので、文で見分ける
+ */
+export function isFbaSaleNotice(raw: string): boolean {
+  return /以下の完了した注文商品は.{0,100}によって.{0,20}発送/.test(normalizeMailText(raw).replace(/\s+/g, ""));
+}
+
+/** メールに書いてある Amazon の注文番号（3-7-7 桁） */
+export function amazonOrderNos(raw: string): string[] {
+  return [...new Set([...normalizeMailText(raw).matchAll(/(?<![\d-])\d{3}-\d{7}-\d{7}(?![\d-])/g)].map((m) => m[0]))];
+}
+
 /** メールの送り主のドメイン（From の @ より後ろ。決まったショップでないときのショップの名前に使う） */
 export function senderDomain(from: string): string | null {
   const m = /@([A-Za-z0-9.-]+\.[A-Za-z]{2,})/.exec(from);
