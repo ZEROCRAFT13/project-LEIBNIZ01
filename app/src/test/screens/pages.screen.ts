@@ -65,6 +65,7 @@ const SCREENS: Screen[] = [
   { name: "仕入れの下書きの一覧", path: "/purchases/drafts", heading: "メールから仕入れの下書き" },
   { name: "仕入れの下書き", path: "/purchases/drafts/{draft}", heading: `下書き：${DRAFT_ORDER}` },
   { name: "輸入", path: "/imports", heading: "輸入（代行業者の買い付けと前払い）" },
+  { name: "輸入の書類から登録", path: "/imports/upload", heading: "輸入の書類から登録" },
   { name: "検品", path: "/inspection", heading: "検品" },
   { name: "検品の個体", path: `/inspection/${AT_FBA}`, heading: AT_FBA, noHeading: true },
   { name: "個体トレース", path: "/trace", heading: "個体トレース" },

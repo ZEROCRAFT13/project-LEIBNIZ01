@@ -19,8 +19,11 @@ export default function ImportsPage() {
           <Link href="/purchases" className="flex h-11 items-center rounded-md border border-blue-800 px-4 font-bold text-blue-800">
             ← 仕入れ
           </Link>
-          <Link href="/imports/new" className="flex h-11 items-center rounded-md bg-blue-800 px-4 font-bold text-white">
-            買い付けを登録
+          <Link href="/imports/new" className="flex h-11 items-center rounded-md border border-blue-800 px-4 font-bold text-blue-800">
+            手で登録
+          </Link>
+          <Link href="/imports/upload" className="flex h-11 items-center rounded-md bg-blue-800 px-4 font-bold text-white">
+            書類から登録
           </Link>
         </div>
       </div>
