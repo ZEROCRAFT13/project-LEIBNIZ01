@@ -4,6 +4,7 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { getPool, query } from "@/lib/db";
 import { createDraftFromMail } from "@/lib/purchase-drafts";
+import { importFiles } from "@/test/import-docs-fixtures";
 import { dosparaMail } from "@/test/mail-fixtures";
 import { startScreens, type Screens } from "./start";
 
@@ -88,4 +89,26 @@ it("組立担当がスマホで部品を読むと、個体に取り付く", asyn
         WHERE i.serial_no = 'PS85-2301' AND up.removed_at IS NULL`,
     ),
   ).toEqual([{ mgmtNo: "ZB-2610-0045", slot: "PSU", email: "sato@zerobit.example" }]);
+});
+
+it("輸入の書類を入れて、推測の行を確かめて登録すると、便ごとの買い付けができる", async () => {
+  const files = (await importFiles()).map((f) => ({ name: f.name, mimeType: "application/octet-stream", buffer: Buffer.from(f.bytes) }));
+  const problems = await screens.operate(screens.owner, "/imports/upload", async (page) => {
+    await page.getByLabel("輸入の書類").setInputFiles(files);
+    await page.getByRole("heading", { name: "船便 6000000001" }).waitFor();
+    const register = page.getByRole("button", { name: "登録", exact: true });
+    if (await register.isEnabled()) throw new Error("確かめる前に登録できる");
+    // 部品の名前を直すと、計算し直すまで登録できない
+    await page.getByLabel("部品の名前").first().fill("画面テストのケース");
+    await page.getByRole("button", { name: "計算し直す" }).click();
+    await page.getByRole("cell", { name: "画面テストのケース" }).waitFor();
+    await page.getByLabel("「要確認」の行を、書類と見比べて確かめた").check();
+    await register.click();
+    await page.getByRole("status").filter({ hasText: "買い付け 2件" }).waitFor();
+  });
+
+  expect(problems).toEqual([]);
+  expect(
+    await query(`SELECT supplier_order_no AS "orderNo", total_amount::int AS total FROM core.purchases WHERE supplier_order_no IN ('6000000001', '26000000002') ORDER BY 1`),
+  ).toEqual([{ orderNo: "26000000002", total: 4715 }, { orderNo: "6000000001", total: 12136 }]);
 });
