@@ -1,11 +1,11 @@
 // Gmail の注文確認メールから仕入れの下書きを作る（テスト用 DB。Google と Gmail はまねる。メールはダミー）
 import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { getPool, query } from "@/lib/db";
+import { getPool, query, withActor } from "@/lib/db";
 import { gmailConfigFromEnv } from "@/lib/gmail/client";
 import { disconnectGmail, getGmailAccess, getGmailConnection, saveGmailConnection } from "@/lib/gmail/connection";
 import { importPurchaseMails, listGmailLog } from "@/lib/gmail/import";
-import { dosparaMail } from "@/test/mail-fixtures";
+import { dosparaMail, sofmapOrderMail } from "@/test/mail-fixtures";
 
 const config = gmailConfigFromEnv({
   GOOGLE_CLIENT_ID: "cid",
@@ -81,6 +81,39 @@ describe("Gmail から仕入れの下書き", () => {
     }) as unknown as typeof fetch;
     await importPurchaseMails({ ...config, toAddress: "support@zerobit.example" }, { kind: "system" }, "manual", 3, spy);
     expect(asked).toContain("to:support@zerobit.example");
+  });
+
+  it("前の読み方で「注文ではない」「読めない」としたメールは、新しい読み方で一度だけ読み直す。AI が注文ではないとしたものは読まない", async () => {
+    const plain = (id: string, text: string, headers: { name: string; value: string }[] = []) => ({ id, internalDate: "1764900000000", payload: { mimeType: "text/plain", headers, body: { data: b64(text) } } });
+    const order = "ご注文ありがとうございます。ご注文番号 A-100 合計 1,000円 数量 1";
+    const own = "'ショップ' via サポート <support@zerobit.example>"; // Google グループを通って書き換わった From
+    mails["18c0000000000011"] = plain("18c0000000000011", sofmapOrderMail({ orderNo: "000009011" }));
+    mails["18c0000000000012"] = plain("18c0000000000012", order, [{ name: "From", value: own }, { name: "X-Original-From", value: "ショップ <order@parts.example>" }]);
+    mails["18c0000000000013"] = plain("18c0000000000013", dosparaMail({ orderNo: "EC0000009013" }));
+    mails["18c0000000000014"] = plain("18c0000000000014", order, [{ name: "From", value: "購入者 <abc@marketplace.amazon.co.jp>" }]);
+    await withActor({ kind: "system" }, (c) =>
+      c.query(
+        `INSERT INTO core.gmail_messages (message_id, connection_id, result, detail, ai_read_at)
+         SELECT v.id, g.id, v.result, '前の読み方', v.ai::timestamptz FROM core.gmail_connections g,
+           (VALUES ('18c0000000000011', 'not_order', NULL), ('18c0000000000012', 'error', NULL), ('18c0000000000013', 'error', '2026-12-10'), ('18c0000000000014', 'not_order', NULL)) AS v(id, result, ai)
+          WHERE g.status = 'active'`,
+      ),
+    );
+    const r = await importPurchaseMails(config, { kind: "system" }, "manual", 60, fakeGoogle);
+    expect(r).toMatchObject({ ok: true, summary: { read: 3, reread: 3, drafts: 1, notOrder: 1, errors: 1 } });
+    const rows = await query<{ id: string; result: string; shop: string | null; reader: number }>(
+      `SELECT message_id AS id, result, shop, reader FROM core.gmail_messages WHERE message_id LIKE '18c000000000001%' ORDER BY 1`,
+    );
+    expect(rows).toEqual([
+      { id: "18c0000000000011", result: "draft", shop: null, reader: 2 },
+      { id: "18c0000000000012", result: "error", shop: "?parts.example", reader: 2 }, // AI に読ませる
+      { id: "18c0000000000013", result: "error", shop: null, reader: 1 },
+      { id: "18c0000000000014", result: "not_order", shop: null, reader: 2 }, // 購入者のメールは AI に回さない
+    ]);
+    expect(await query(`SELECT 1 FROM core.suppliers WHERE name = 'ソフマップ'`)).toHaveLength(1);
+    const jobs = await query(`SELECT 1 FROM core.ai_jobs j JOIN core.gmail_messages m ON m.id = j.subject_id WHERE j.kind = 'read_order_mail' AND m.message_id LIKE '18c000000000001%'`);
+    expect(jobs).toHaveLength(1);
+    expect(await importPurchaseMails(config, { kind: "system" }, "manual", 60, fakeGoogle)).toMatchObject({ ok: true, summary: { read: 0 } });
   });
 
   it("会社のアドレスでない・決めたアドレスでない接続は使わない", async () => {

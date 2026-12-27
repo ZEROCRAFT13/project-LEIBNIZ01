@@ -29,7 +29,7 @@ export async function readGmailNowAction(_prev: GmailState, formData: FormData):
   const s = r.summary;
   return {
     ok: true,
-    message: `最近${days}日のメール ${s.listed}通のうち、新しく ${s.read}通を読みました：下書き ${s.drafts}件、発送・配達の知らせ ${s.shipping}件、もうある ${s.duplicate}件、注文のメールではない ${s.notOrder}件${s.errors ? `、AI が読む・読めなかった ${s.errors}件` : ""}。自動で仕入れにした ${auto.confirmed}件・経費に回した ${auto.expense}件。${s.remaining ? `まだ ${s.remaining}通あります。もう一度押すと続きを読みます。` : ""}`,
+    message: `最近${days}日のメール ${s.listed}通のうち、新しく ${s.read}通を読みました${s.reread ? `（うち ${s.reread}通は、前に「注文ではない」「読めない」としたメールの読み直し）` : ""}：下書き ${s.drafts}件、発送・配達の知らせ ${s.shipping}件、もうある ${s.duplicate}件、注文のメールではない ${s.notOrder}件${s.errors ? `、AI が読む・読めなかった ${s.errors}件` : ""}。自動で仕入れにした ${auto.confirmed}件・経費に回した ${auto.expense}件。${s.remaining ? `まだ ${s.remaining}通あります。もう一度押すと続きを読みます。` : ""}`,
     at: Date.now(),
   };
 }

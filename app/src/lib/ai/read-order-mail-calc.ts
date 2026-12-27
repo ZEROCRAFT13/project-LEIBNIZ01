@@ -216,6 +216,17 @@ export function appearsInMail(mailText: string, no: string): boolean {
   return n.length >= 5 && compact(mailText).includes(n);
 }
 
+/**
+ * 本文に「注文番号」として書いてある番号が1つだけなら、その番号。
+ * Claude に送るときは長い番号も伏せ字になり、AI の答えに注文番号が入らないため（番号がないと、同じ注文を二重に登録しうる）
+ */
+export function onlyOrderNoInMail(mailText: string): string | null {
+  const found = new Set(
+    [...mailText.matchAll(/注文番号[ \t\])】>」]*[:：]?\s*([0-9A-Z][0-9A-Z-]{5,39})(?![0-9A-Za-z-])/g)].map((m) => m[1]),
+  );
+  return found.size === 1 ? [...found][0] : null;
+}
+
 function orderNoOf(v: unknown): string | null {
   const s =
     typeof v === "string" ? v.normalize("NFKC").trim().toUpperCase() : "";
@@ -293,6 +304,19 @@ export function parseOrderMailReading(
   }
   if (o.mail_type !== "order" || !Array.isArray(o.lines)) return null;
   const first = parseOneOrder(o, shopInfo, receivedOn, today, mailText);
+  const others = Array.isArray(o.other_orders) && o.other_orders.length > 0;
+  // 番号が空か、伏せ字（［番号］など）のままのときだけ。ちがう番号を答えたときは、これまでどおり空にする
+  const hidden = o.order_no == null || /[［\[].*番号[］\]]/.test(String(o.order_no));
+  if (!first.order.orderNo && hidden && !others) {
+    const no = onlyOrderNoInMail(mailText);
+    if (no) {
+      first.order = {
+        ...first.order,
+        orderNo: no,
+        issues: first.order.issues.filter((i) => !i.includes("注文番号")),
+      };
+    }
+  }
   const orders = [first.order];
   let dropped = first.dropped;
   // 1通に注文が2つ以上（Amazon など）：2つ目からは other_orders に入っている

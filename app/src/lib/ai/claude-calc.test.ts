@@ -5,8 +5,19 @@ import { CLAUDE_MODEL, extractJson, looksPersonal, maskForClaude, numbersFromInp
 describe("伏せ字", () => {
   it("メール・電話・郵便番号・住所・名前・長い番号・注文番号を伏せる", () => {
     const m = maskForClaude("テスト 太郎様 taro@example.jp 090-1234-5678 〒123-4567 東京都千代田区1-2-3 カード 4111 1111 1111 1111 注文 250-1234567-7654321");
-    expect(m.text).toBe("テスト ［名前］様 ［メール］ ［電話］ ［郵便番号］ ［住所］ カード ［番号］ 注文 ［注文番号］");
+    expect(m.text).toBe("［名前］様 ［メール］ ［電話］ ［郵便番号］ ［住所］ カード ［番号］ 注文 ［注文番号］");
     expect(m).toMatchObject({ masked: true, safe: true });
+  });
+
+  it("姓・名・様の間が空いた名前と、様の付かない名前の欄も伏せる。金額と前の行は残す", () => {
+    for (const t of ["山田 太郎 様", "山田　太郎　様", "山田太郎 様", "お届け先：山田 太郎", "■お名前：山田　太郎"]) {
+      const m = maskForClaude(`数量 2\n${t}\n合計 1,000円`);
+      expect(m.safe).toBe(true);
+      expect(m.text).not.toMatch(/山田|太郎/);
+      expect(m.text).toMatch(/^数量 2\n[^\n]*［名前］[^\n]*\n合計 1,000円$/);
+    }
+    expect(maskForClaude("合計 1,000円 山田 様").text).toBe("合計 1,000円 ［名前］様");
+    expect(maskForClaude("、様々な商品")).toMatchObject({ masked: false, safe: true });
   });
 
   it("広告の数字や「仕様」「同様」はそのまま。何も伏せなければ masked は false", () => {

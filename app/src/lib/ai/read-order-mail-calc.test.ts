@@ -43,6 +43,17 @@ describe("ローカルLLMが読んだ注文確認メール", () => {
     });
   });
 
+  it("AI の答えに注文番号がなくても（伏せ字で読めない）、本文に1つだけ書いてあればそれを使う。2つ以上なら決めない", () => {
+    const read = (text: string) => {
+      const r = parseOrderMailReading({ ...good, order_no: "［番号］" }, "コジマネット", null, TODAY, text);
+      if (r?.mailType !== "order") throw new Error("order");
+      return r.order;
+    };
+    const one = read("[ご注文番号] 2026000003005\n合計 30,800円\nご注文番号：2026000003005".normalize("NFKC"));
+    expect(one).toMatchObject({ orderNo: "2026000003005", issues: [AI_DRAFT_NOTE] });
+    expect(read("注文番号 249-0000001-0000001\n注文番号 249-0000002-0000002").orderNo).toBeNull();
+  });
+
   it("合計が合わなければ、ほかの読み方と同じように気になる点に出す（モデルに計算させない）", () => {
     const r = parseOrderMailReading({ ...good, total: 31000 }, "ソフマップ", null, TODAY, MAIL);
     if (r?.mailType !== "order") throw new Error("order");
