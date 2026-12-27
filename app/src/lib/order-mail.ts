@@ -465,6 +465,24 @@ export function senderDomain(from: string): string | null {
   return m ? m[1].toLowerCase().slice(0, 90) : null;
 }
 
+/**
+ * 本当の送り主。Google グループ（support@ など）を通ったメールは、From がグループのアドレス（自社のドメイン）に
+ * 書き換わることがあるので、そのときは元の送り主（X-Original-From、なければ Reply-To）を使う
+ */
+export function originalSender(header: (name: string) => string, ownDomain: string): string {
+  const from = header("from");
+  if (senderDomain(from) !== ownDomain.toLowerCase()) return from;
+  return [header("x-original-from"), header("reply-to")].find((h) => senderDomain(h)) ?? from;
+}
+
+const PERSONAL_DOMAINS =
+  /^(marketplace\.amazon\.co\.jp|gmail\.com|googlemail\.com|icloud\.com|me\.com|(outlook|hotmail|live)\.(com|jp)|yahoo\.(co\.jp|com)|ymail\.ne\.jp|docomo\.ne\.jp|ezweb\.ne\.jp|au\.com|(i\.)?softbank\.(ne\.)?jp)$/;
+
+/** お客様かもしれない送り主か（Amazon の購入者のメッセージ・個人がよく使うメールのドメイン） */
+export function isPersonalSender(from: string): boolean {
+  return PERSONAL_DOMAINS.test(senderDomain(from) ?? "");
+}
+
 /** 対応しているショップの一覧（画面の説明用） */
 export const SUPPORTED_SHOPS = ["ドスパラ", "Joshin web", "Amazon.co.jp", "ソフマップ", "アプライドネット"];
 

@@ -189,7 +189,7 @@ app.自社ドメイン.   A   （本番の IP）
    | `FREEE_COMPANY_ID` | この環境でつないでよい freee の事業所の ID（手順13。検証はテスト用の事業所、本番は本番の事業所） |
    | `GMAIL_ENABLED` | `true`（手順15。`setup.sh` を動かし直してから） |
    | `GMAIL_ADDRESS` | 仕入れの注文確認メールが届く**受信箱のアカウント**（手順15。例：`info@自社ドメイン`） |
-   | `GMAIL_TO` | 仕入れに使っている別名のアドレス（任意。例：`support@自社ドメイン`）。決めると、このあて先のメールだけを読む |
+   | `GMAIL_TO` | 仕入れに使っている別名のアドレス（任意。例：`support@自社ドメイン`）。決めると、このあて先のメールだけを読む。**ふつうは入れない**：Gmail の画面の検索は別名も補って探すが、Gmail API は補わないので、別名あてのメールが漏れることがある。空なら受信箱の全部を読む |
    | `GMAIL_INBOX_TO` | 受信箱で読む問い合わせ用のアドレス（手順19。空白で区切る。**本番だけ**。検証には入れないか、ダミーしか届かない試し用の別名だけ） |
 
    どれも秘密の値ではありません（鍵は Google Cloud の中だけにあります）。チャットに貼ってもらえれば、こちらで入れることもできます。
@@ -328,7 +328,7 @@ ZERO-BIT から freee の明細を読み、仕訳を登録するための接続�
    ```
 2. 同じ「API とサービス」→「OAuth 同意画面」（Google Auth Platform）のユーザーの種類が「内部」になっていることを確かめる（会社のアカウントだけが使え、Google の審査が要らない）
 3. Cloud Shell で新しい `setup.sh` を検証・本番で動かし直す（Gmail API を有効にし、鍵 `gmail-token-key` と10分ごとの呼び出しを作る。聞かれることはない）
-4. GitHub の Environment（`staging`／`production`）の Variables に `GMAIL_ENABLED` = `true` と `GMAIL_ADDRESS` = 受信箱のアカウントを足して、反映する。仕入れに Workspace の別名のアドレス（エイリアス）を使っているときは、`GMAIL_ADDRESS` は別名が届く受信箱のアカウント（例：`info@…`）にし、`GMAIL_TO` に別名（例：`support@…`）を入れる（そのあて先のメールだけを読み、ほかのメールは開かない）
+4. GitHub の Environment（`staging`／`production`）の Variables に `GMAIL_ENABLED` = `true` と `GMAIL_ADDRESS` = 受信箱のアカウントを足して、反映する。仕入れに Workspace の別名のアドレス（エイリアス）を使っているときも、`GMAIL_ADDRESS` は別名が届く受信箱のアカウント（例：`info@…`）にする。`GMAIL_TO` は空のままにする（入れると、別名あてのメールが漏れることがある。手順7の表）
 5. 仕入れ →「下書き」の説明の「Gmail の設定」→「Gmail につなぐ」→ 仕入れ用のアドレスの Google アカウントで「メールの表示」を許可する
 6. 「最近3日のメールを今すぐ読む」で、下書きができるか確かめる
 

@@ -7,7 +7,7 @@ import { getGmailAccess, reportGmailHealth } from "@/lib/gmail/connection";
 import { extractMailText, type GmailPart } from "@/lib/gmail/mime";
 import { todayJst } from "@/lib/format";
 import { SHOP_OF_PARSER, UNKNOWN_SHOP_PREFIX } from "@/lib/ai/read-order-mail-calc";
-import { looksLikeAnyOrderMail, looksLikeShopMail, senderDomain } from "@/lib/order-mail";
+import { isPersonalSender, looksLikeAnyOrderMail, looksLikeShopMail, originalSender, senderDomain } from "@/lib/order-mail";
 import { createDraftFromMail } from "@/lib/purchase-drafts";
 import { applyWaitingMailEvents } from "@/lib/purchase-mail-events";
 import { parseShippingMail, type MailEvent } from "@/lib/shipping-mail";
@@ -17,6 +17,7 @@ import { completeTask, findOpenTask } from "@/lib/tasks";
 // 発送・配達のメールなら、注文番号・運送会社・追跡番号を読み、仕入れの「モノ」の状態を進める（purchase-mail-events.ts）。
 // 対応しているショップの注文・発送のメールらしいのに読めなければ、ローカルLLMに読ませる仕事を積む（ai/jobs.ts の read_order_mail）。
 //   ・まだ読んでいないメールだけを読む。結果（下書き・発送の知らせ・注文のメールではない・もうある・読めない）と Gmail の ID だけを残す
+//   ・読み方を新しくしたら（MAIL_READER を上げる）、前に「注文のメールではない」「読めない」としたメールを、日数の範囲で一度だけ読み直す
 //   ・本文は読み取りに使うだけで、保存もログもしない（宛名・住所が入るため）。下書きは人が確かめて確定する
 //   ・下書きができたら、確かめる ToDo（工場長）を出す。確定待ちがなくなれば閉じる
 
@@ -24,6 +25,11 @@ const KIND = "gmail_purchases";
 const MAX_MESSAGES = 1000;
 /** 1回で読むメールの数（多いときは、もう一度押すと続きを読む） */
 const MAX_READ_PER_RUN = 150;
+/**
+ * 読み方の版（core.gmail_messages.reader）。対応するショップや見分け方を足したら、1つ上げる。
+ * 2：どのショップも AI が読む・Claude に回せるメールを増やした（2026年12月）
+ */
+const MAIL_READER = 2;
 const DRAFT_TODO = "purchase-drafts:open";
 const UNREADABLE_TODO = "gmail:unreadable";
 
@@ -36,6 +42,8 @@ export type GmailImportSummary = {
   notOrder: number;
   duplicate: number;
   errors: number;
+  /** 読んだうち、前に「注文ではない」「読めない」としていて読み直したもの */
+  reread?: number;
   /** まだ読んでいないメール（多すぎて次に回したもの） */
   remaining?: number;
 };
@@ -75,7 +83,7 @@ export async function importPurchaseMails(
   }
 
   try {
-    // 新しいメールの ID（最近 days 日。多くても 200 通）
+    // 新しいメールの ID（最近 days 日。多くても MAX_MESSAGES 通）
     const ids: string[] = [];
     let pageToken = "";
     while (ids.length < MAX_MESSAGES) {
@@ -87,9 +95,14 @@ export async function importPurchaseMails(
       pageToken = r.nextPageToken;
     }
     summary.listed = ids.length;
-    const done = new Set(
-      (await query<{ id: string }>(`SELECT message_id AS id FROM core.gmail_messages WHERE message_id = ANY($1)`, [ids])).map((r) => r.id),
+    // 記録のあるメールは読まない。ただし、前の読み方で「注文ではない」「読めない」としたものは読み直す（AI が見て注文ではないとしたものは除く）
+    const known = await query<{ id: string; stale: boolean }>(
+      `SELECT message_id AS id, (reader < $2 AND result IN ('not_order', 'error') AND ai_read_at IS NULL) AS stale
+         FROM core.gmail_messages WHERE message_id = ANY($1)`,
+      [ids, MAIL_READER],
     );
+    const done = new Set(known.filter((r) => !r.stale).map((r) => r.id));
+    const stale = new Set(known.filter((r) => r.stale).map((r) => r.id));
 
     const unreadable: string[] = []; // 読めなかったショップのメール
     const todo = ids.filter((x) => !done.has(x));
@@ -103,6 +116,7 @@ export async function importPurchaseMails(
         continue;
       }
       summary.read += 1;
+      if (stale.has(id)) summary.reread = (summary.reread ?? 0) + 1;
       const receivedAt = typeof msg.internalDate === "string" && /^\d+$/.test(msg.internalDate) ? new Date(Number(msg.internalDate)) : null;
       const text = msg.payload ? extractMailText(msg.payload) : null;
       let result: "draft" | "shipping" | "not_order" | "duplicate" | "error";
@@ -150,15 +164,20 @@ export async function importPurchaseMails(
           detail = d.message.slice(0, 200);
         } else if (d.message.includes("対応しているショップ")) {
           // 対応しているショップの注文・発送のメールらしいのに読めない → メールの形が変わったかもしれない
-          const shop = looksLikeShopMail(text);
+          const from = originalSender((name) => headerOf(msg.payload, name), config.domain);
+          // お客様からのメールらしいもの（Amazon の購入者・個人のアドレス）は、AI に読ませない（Claude に回さないため）
+          const personal = isPersonalSender(from);
+          const shop = personal ? null : looksLikeShopMail(text);
           // 決まったショップでなくても、注文・発送のメールらしければ AI に読ませる（送り主のドメインをショップの名前にする）
-          const domain = !shop && looksLikeAnyOrderMail(text) ? senderDomain(headerOf(msg.payload, "from")) : null;
+          const domain = !personal && !shop && looksLikeAnyOrderMail(text) ? senderDomain(from) : null;
           result = shop || domain ? "error" : "not_order";
           detail = shop
             ? `${shop}の注文・発送のメールらしいが読めない（メールの形が変わったかもしれない）`
             : domain
               ? `${domain} からの注文・発送のメールらしい。AI が読む`
-              : "注文確認メールではない（注文・発送のメールらしくない）";
+              : personal
+                ? "購入者か個人のアドレスからのメールなので、仕入れとして読まない"
+                : "注文確認メールではない（注文・発送のメールらしくない）";
           if (shop) {
             unreadable.push(shop);
             aiShop = shop;
@@ -175,9 +194,13 @@ export async function importPurchaseMails(
       else summary.errors += 1;
       await withActor(actor, async (c) => {
         const r = await c.query<{ id: number }>(
-          `INSERT INTO core.gmail_messages (message_id, connection_id, received_at, result, draft_id, detail, shop)
-           VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (message_id) DO NOTHING RETURNING id`,
-          [id, access.connectionId, receivedAt, result, draftId, detail, aiShop],
+          `INSERT INTO core.gmail_messages AS m (message_id, connection_id, received_at, result, draft_id, detail, shop, reader)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+           ON CONFLICT (message_id) DO UPDATE SET result = EXCLUDED.result, draft_id = EXCLUDED.draft_id, detail = EXCLUDED.detail,
+                  shop = EXCLUDED.shop, reader = EXCLUDED.reader, processed_at = now()
+            WHERE m.reader < EXCLUDED.reader AND m.result IN ('not_order', 'error') AND m.ai_read_at IS NULL
+           RETURNING id`,
+          [id, access.connectionId, receivedAt, result, draftId, detail, aiShop, MAIL_READER],
         );
         if (r.rowCount !== 1) return; // ほかの読み込みが先に記録した
         if (aiShop) await enqueueOrderMailJob(c, r.rows[0].id, null);
