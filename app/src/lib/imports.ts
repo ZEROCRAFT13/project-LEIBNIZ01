@@ -119,6 +119,44 @@ async function refreshTotals(c: PoolClient, purchaseId: number) {
   );
 }
 
+/** 買い付けを1つ書き込む（確かめるのは呼ぶ側。呼ぶ側のトランザクションの中で） */
+export async function insertImportPurchase(
+  c: PoolClient,
+  p: {
+    supplierId: number;
+    orderNo: string | null;
+    orderedOn: string;
+    lines: (ImportLineInput & { description: string })[];
+    costs: { kind: CostKind; note: string; amount: number }[];
+  },
+): Promise<number> {
+  const r = await c.query<{ id: number }>(
+    `INSERT INTO core.purchases (supplier_id, supplier_order_no, ordered_on, total_amount, tax_amount, payment_method, kind, paid_on, paid_source)
+     VALUES ($1, $2, $3, 0, 0, 'prepaid', 'import', $3, 'at_order') RETURNING id`,
+    [p.supplierId, p.orderNo, p.orderedOn],
+  );
+  const id = r.rows[0].id;
+  for (const l of p.lines) {
+    await c.query(`INSERT INTO core.purchase_lines (purchase_id, part_model_id, description, qty, unit_price, unit_tax) VALUES ($1, $2, $3, $4, $5, 0)`, [
+      id,
+      l.partModelId,
+      l.description,
+      l.qty,
+      l.unitPrice,
+    ]);
+  }
+  for (const x of p.costs) await insertCost(c, id, x.kind, x.note, x.amount);
+  await refreshTotals(c, id);
+  return id;
+}
+
+async function insertCost(c: PoolClient, purchaseId: number, kind: CostKind, note: string, amount: number) {
+  await c.query(
+    `INSERT INTO core.purchase_lines (purchase_id, part_model_id, description, qty, unit_price, unit_tax, cost_kind) VALUES ($1, NULL, $2, 1, $3, 0, $4)`,
+    [purchaseId, note ? `${costKindLabel[kind]}（${note}）` : costKindLabel[kind], amount, kind],
+  );
+}
+
 /** 買い付けを登録する（諸費用はあとから足す）。登録した仕入れの番号を返す */
 export async function createImportPurchase(
   actorId: number,
@@ -137,19 +175,7 @@ export async function createImportPurchase(
       const dup = await c.query(`SELECT 1 FROM core.purchases WHERE supplier_id = $1 AND supplier_order_no = $2`, [input.supplierId, input.orderNo]);
       if (dup.rowCount) return { ok: false, message: "この代行業者の同じ注文番号は、もう登録されています。" };
     }
-    const p = await c.query<{ id: number }>(
-      `INSERT INTO core.purchases (supplier_id, supplier_order_no, ordered_on, total_amount, tax_amount, payment_method, kind, paid_on, paid_source)
-       VALUES ($1, $2, $3, 0, 0, 'prepaid', 'import', $3, 'at_order') RETURNING id`,
-      [input.supplierId, input.orderNo, input.orderedOn],
-    );
-    const id = p.rows[0].id;
-    for (const l of input.lines) {
-      await c.query(
-        `INSERT INTO core.purchase_lines (purchase_id, part_model_id, description, qty, unit_price, unit_tax) VALUES ($1, $2, $3, $4, $5, 0)`,
-        [id, l.partModelId, name.get(l.partModelId), l.qty, l.unitPrice],
-      );
-    }
-    await refreshTotals(c, id);
+    const id = await insertImportPurchase(c, { ...input, lines: input.lines.map((l) => ({ ...l, description: name.get(l.partModelId)! })), costs: [] });
     return { ok: true, id };
   });
 }
@@ -176,11 +202,7 @@ export async function addImportCost(actorId: number, purchaseId: number, kind: s
   return withActor(actor(actorId), async (c) => {
     const err = await lockOpenImport(c, purchaseId);
     if (err) return { ok: false, message: err };
-    await c.query(
-      `INSERT INTO core.purchase_lines (purchase_id, part_model_id, description, qty, unit_price, unit_tax, cost_kind)
-       VALUES ($1, NULL, $2, 1, $3, 0, $4)`,
-      [purchaseId, note ? `${costKindLabel[k]}（${note}）` : costKindLabel[k], amount.value, k],
-    );
+    await insertCost(c, purchaseId, k, note, amount.value);
     await refreshTotals(c, purchaseId);
     return { ok: true, message: `${costKindLabel[k]} ${amount.value.toLocaleString("ja-JP")}円 を足しました。` };
   });
