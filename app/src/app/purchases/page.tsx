@@ -23,6 +23,9 @@ export default function PurchasesPage() {
           <Link href="/imports" className="flex h-11 items-center rounded-md border border-blue-800 px-4 font-bold text-blue-800">
             輸入（買い付け・前払い） →
           </Link>
+          <Link href="/purchases/stock" className="flex h-11 items-center rounded-md border border-blue-800 px-4 font-bold text-blue-800">
+            仕入れの記録なしで在庫に入れる →
+          </Link>
           <Link
             href="/purchases/new"
             className="flex h-11 items-center rounded-md bg-blue-800 px-5 font-bold text-white hover:bg-blue-900"
