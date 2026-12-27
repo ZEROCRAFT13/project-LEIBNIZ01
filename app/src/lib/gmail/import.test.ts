@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getPool, query, withActor } from "@/lib/db";
 import { gmailConfigFromEnv } from "@/lib/gmail/client";
 import { disconnectGmail, getGmailAccess, getGmailConnection, saveGmailConnection } from "@/lib/gmail/connection";
-import { importPurchaseMails, listGmailLog, listShopMailCounts } from "@/lib/gmail/import";
+import { importPurchaseMails, lastScheduledRead, listGmailLog, listNotOrderSenders, listShopMailCounts } from "@/lib/gmail/import";
 import { dosparaMail, sofmapOrderMail } from "@/test/mail-fixtures";
 
 const config = gmailConfigFromEnv({
@@ -29,6 +29,7 @@ const fakeGoogle = (async (input: string | URL) => {
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
   if (url.hostname === "oauth2.googleapis.com") return json({ access_token: "AT" });
   if (url.pathname.endsWith("/messages")) return json({ messages: Object.keys(mails).map((id) => ({ id, threadId: id })) });
+  if (url.pathname.endsWith("/18c0000000000034/attachments/BODY-1_x")) return json({ data: b64(sofmapOrderMail({ orderNo: "000009034" })) });
   const id = url.pathname.split("/").pop()!;
   if (id === failMessage) return json({}, 500);
   return json(mails[id] ?? {}, mails[id] ? 200 : 404);
@@ -105,10 +106,10 @@ describe("Gmail から仕入れの下書き", () => {
       `SELECT message_id AS id, result, shop, reader FROM core.gmail_messages WHERE message_id LIKE '18c000000000001%' ORDER BY 1`,
     );
     expect(rows).toEqual([
-      { id: "18c0000000000011", result: "draft", shop: null, reader: 2 },
-      { id: "18c0000000000012", result: "error", shop: "?parts.example", reader: 2 }, // AI に読ませる
+      { id: "18c0000000000011", result: "draft", shop: null, reader: 3 },
+      { id: "18c0000000000012", result: "error", shop: "?parts.example", reader: 3 }, // AI に読ませる
       { id: "18c0000000000013", result: "error", shop: null, reader: 1 },
-      { id: "18c0000000000014", result: "not_order", shop: null, reader: 2 }, // 購入者のメールは AI に回さない
+      { id: "18c0000000000014", result: "not_order", shop: null, reader: 3 }, // 購入者のメールは AI に回さない
     ]);
     expect(await query(`SELECT 1 FROM core.suppliers WHERE name = 'ソフマップ'`)).toHaveLength(1);
     const jobs = await query(`SELECT 1 FROM core.ai_jobs j JOIN core.gmail_messages m ON m.id = j.subject_id WHERE j.kind = 'read_order_mail' AND m.message_id LIKE '18c000000000001%'`);
@@ -129,6 +130,35 @@ describe("Gmail から仕入れの下書き", () => {
     expect(by.get("ソフマップ")).toMatchObject({ open: 1 });
     expect(by.get("parts.example")).toMatchObject({ waiting: 1, unreadable: 0 });
     expect(by.get("コジマ")).toMatchObject({ waiting: 0, unreadable: 1 });
+  });
+
+  it("text/plain が注文らしくなければ HTML を読む。注文ではないメールは、送り主のドメインだけを数える", async () => {
+    const now = String(Date.now());
+    mails["18c0000000000031"] = {
+      id: "18c0000000000031",
+      internalDate: now,
+      payload: {
+        mimeType: "multipart/alternative",
+        parts: [
+          { mimeType: "text/plain", body: { data: b64("このメールは HTML で見てください。") } },
+          // 中身は UTF-8 なのに、ISO-2022-JP と書いてある
+          { mimeType: "text/html", headers: [{ name: "Content-Type", value: "text/html; charset=ISO-2022-JP" }], body: { data: b64(sofmapOrderMail({ orderNo: "000009031" }).replace(/\n/g, "<br>")) } },
+        ],
+      },
+    };
+    const news = (id: string, from: string) => ({ id, internalDate: now, payload: { mimeType: "text/plain", headers: [{ name: "From", value: from }], body: { data: b64("今週のおすすめ") } } });
+    mails["18c0000000000032"] = news("18c0000000000032", "お店 <news@shop.example>");
+    mails["18c0000000000033"] = news("18c0000000000033", "山田 <taro@gmail.com>");
+    // 大きいメールは、本文が別になっている
+    mails["18c0000000000034"] = { id: "18c0000000000034", internalDate: now, payload: { mimeType: "text/plain", body: { attachmentId: "BODY-1_x", size: 9 } } };
+    mails["18c0000000000035"] = { id: "18c0000000000035", internalDate: now, payload: { mimeType: "image/png", filename: "a.png", headers: [{ name: "From", value: "fax@shop.example" }], body: { attachmentId: "z" } } };
+    const r = await importPurchaseMails(config, { kind: "system" }, "scheduled", 60, fakeGoogle);
+    expect(r).toMatchObject({ ok: true, summary: { drafts: 2, notOrder: 3 } });
+    expect(await query(`SELECT 1 FROM core.purchase_drafts WHERE supplier_order_no IN ('000009031', '000009034')`)).toHaveLength(2);
+    const senders = await listNotOrderSenders();
+    expect(senders).toContainEqual({ sender: "shop.example", n: 2, empty: 1 });
+    expect(JSON.stringify(senders)).not.toMatch(/gmail\.com|taro|news@/); // 個人のアドレスは出さない
+    expect(await lastScheduledRead()).toMatchObject({ listed: Object.keys(mails).length, remaining: 0 });
   });
 
   it("会社のアドレスでない・決めたアドレスでない接続は使わない", async () => {

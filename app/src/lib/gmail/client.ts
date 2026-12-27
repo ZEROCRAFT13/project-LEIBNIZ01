@@ -139,7 +139,7 @@ export async function refreshGmailToken(config: GmailConfig, refreshToken: strin
 
 /** Gmail を読む（GET だけ） */
 export async function gmailGet(accessToken: string, path: string, query: Record<string, string>, f: Fetch = fetch): Promise<unknown> {
-  if (!/^\/(profile|messages(\/[0-9a-f]{8,32})?|settings\/sendAs)$/.test(path)) throw new GmailError("Gmail の呼び先の形がちがいます。", null);
+  if (!/^\/(profile|messages(\/[0-9a-f]{8,32}(\/attachments\/[\w-]+)?)?|settings\/sendAs)$/.test(path)) throw new GmailError("Gmail の呼び先の形がちがいます。", null);
   const qs = new URLSearchParams(query).toString();
   let res: Response;
   try {

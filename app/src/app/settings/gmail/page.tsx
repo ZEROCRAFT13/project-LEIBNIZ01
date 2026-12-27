@@ -7,7 +7,7 @@ import { requirePurchaser } from "@/lib/auth/session";
 import { ymdHm } from "@/lib/format";
 import { gmailConfigFromEnv, gmailRedirectUri } from "@/lib/gmail/client";
 import { getGmailConnection } from "@/lib/gmail/connection";
-import { listGmailLog, listShopMailCounts } from "@/lib/gmail/import";
+import { lastScheduledRead, listGmailLog, listNotOrderSenders, listShopMailCounts } from "@/lib/gmail/import";
 import { SUPPORTED_SHOPS } from "@/lib/order-mail";
 import { listMailEvents, MAIL_EVENT_WAIT_DAYS } from "@/lib/purchase-mail-events";
 import { DELIVERED_MAIL_SHOPS, SHIPPING_MAIL_SHOPS } from "@/lib/shipping-mail";
@@ -49,11 +49,11 @@ const RESULT: Record<string, { label: string; tone: "green" | "gray" | "amber" |
 const SHOP_COLUMNS = [
   ["purchased", "仕入れにした"],
   ["open", "確定待ち"],
-  ["closed", "経費など"],
+  ["waiting", "AI 待ち"],
+  ["unreadable", "読めない"],
   ["shipping", "発送・配達"],
   ["duplicate", "もうある"],
-  ["waiting", "AI の順番待ち"],
-  ["unreadable", "読めない"],
+  ["closed", "経費など"],
   ["notOrder", "注文ではない"],
 ] as const;
 
@@ -88,7 +88,14 @@ function AiReadState({ row }: { row: Awaited<ReturnType<typeof listGmailLog>>[nu
 async function Gmail({ searchParams }: { searchParams: PageProps<"/settings/gmail">["searchParams"] }) {
   const [, q] = await Promise.all([requirePurchaser("/settings/gmail"), searchParams]);
   const config = gmailConfigFromEnv();
-  const [conn, log, events, shops] = await Promise.all([getGmailConnection(), listGmailLog(), listMailEvents(), listShopMailCounts()]);
+  const [conn, log, events, shops, others, lastRead] = await Promise.all([
+    getGmailConnection(),
+    listGmailLog(),
+    listMailEvents(),
+    listShopMailCounts(),
+    listNotOrderSenders(),
+    lastScheduledRead(),
+  ]);
   const error = typeof q.error === "string" ? ERRORS[q.error] : undefined;
 
   return (
@@ -189,6 +196,19 @@ async function Gmail({ searchParams }: { searchParams: PageProps<"/settings/gmai
             </table>
           </div>
         )}
+        <div className="flex flex-col gap-2 border-t border-stone-200 px-5 py-3 text-sm text-stone-600">
+          {lastRead && (
+            <p>
+              10分ごとの読み込み（{ymdHm(lastRead.at)}）：60日分で {lastRead.listed}通、まだ読んでいないメール <b>{lastRead.remaining}通</b>
+            </p>
+          )}
+          {others.length > 0 && (
+            <details>
+              <summary className="cursor-pointer">注文のメールではないと判断した {others.reduce((n, o) => n + o.n, 0)}通の送り主</summary>
+              <p className="pt-2 break-words">{others.map((o) => `${o.sender ?? "個人のアドレス・不明"} ${o.n}通${o.empty > 0 ? `（本文なし ${o.empty}通）` : ""}`).join("、")}</p>
+            </details>
+          )}
+        </div>
       </Card>
 
       <Card title="発送・配達の知らせ" aside="新しい順、30件">
