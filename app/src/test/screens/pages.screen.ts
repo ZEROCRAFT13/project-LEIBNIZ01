@@ -139,6 +139,20 @@ describe.concurrent("代表は、主な画面を開ける（PC の幅）", () =>
   it.each([...SCREENS, ...FOR_ASSEMBLY])("$name", (s) => opens("owner", s, 1280));
 });
 
+describe("シールの印刷", () => {
+  it.each([18, 24])("%dmm テープ：用紙が少し小さくても、余白が付いても、シールの枚数だけのページになる（白いページを出さない）", async (tape) => {
+    await screens.operate(screens.owner, `/labels/print?u=${ASSEMBLING}&set=both&tape=${tape}`, async (page) => {
+      const pages = async () => (await page.pdf({ preferCSSPageSize: true })).toString("latin1").match(/\/Type\s*\/Page\b/g)?.length;
+      expect(await pages()).toBe(2);
+      for (const [height, margin] of [[tape - 0.4, 0], [tape - 1, 0], [tape, 1.1], [tape, 2]]) {
+        const style = await page.addStyleTag({ content: `@page { size: 62mm ${height}mm !important; margin: ${margin}mm !important; }` });
+        expect(await pages(), `用紙 ${height}mm・余白 ${margin}mm`).toBe(2);
+        await style.evaluate((e) => (e as Element).remove());
+      }
+    });
+  });
+});
+
 describe("お客様が、シールの QR から開くページ", () => {
   it.each(["/r/ZB-2610-0045#k=7KQ2M9XH4RTA", "/r/ZB-9999-9999"])("%s：ログインなしで、どの番号でも同じ「準備中」が出る（スマホの幅）", async (path) => {
     expect(await screens.open(screens.visitor, path, { width: 390 })).toEqual({

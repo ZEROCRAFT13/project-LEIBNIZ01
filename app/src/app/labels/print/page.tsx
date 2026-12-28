@@ -10,13 +10,18 @@ import { brandName } from "@/lib/brand";
 
 export const metadata: Metadata = { title: "シールを印刷" };
 
-// 1枚＝1ページ。PT-P700 のテープの幅に合わせた大きさ
+// 1枚＝1ページ。PT-P700 のテープの幅に合わせた大きさ。
+// ドライバーの用紙は、指定より少し小さい（端数や余白の分）ことがある。シールの高さを決め打ちにすると、あふれて
+// 1枚ごとに白いページが出るので、実際の用紙の高さ（100vh）より少し低くして、その中央に置く。
+// 幅も用紙に合わせる（はみ出すと、ブラウザが全体を縮め、QR のマスがそろわなくなる）。
+// ページは「シールとシールの間」でだけ分け、画面の枠の高さ（min-height）も消す（最後に白いページを出さない）
 const pageCss = (tapeMm: number) => `
 @page { size: ${LABEL_LENGTH_MM}mm ${tapeMm}mm; margin: 0; }
 @media print {
-  html, body { background: #fff !important; margin: 0 !important; }
-  .label-sheet { zoom: 1 !important; gap: 0 !important; }
-  .label { border: 0 !important; break-after: page; }
+  html, body, body > div, body > div > div { background: #fff !important; margin: 0 !important; height: auto !important; min-height: 0 !important; display: block !important; }
+  .label-sheet { zoom: 1 !important; display: block !important; }
+  .label { border: 0 !important; height: calc(100vh - 0.5mm) !important; padding-block: 0 !important; max-width: 100%; break-inside: avoid; }
+  .label + .label { break-before: page; }
 }
 @media screen { .label-sheet { zoom: 1.6; } }
 `;
@@ -79,7 +84,11 @@ async function Labels({ searchParams }: { searchParams: PageProps<"/labels/print
           <ul className="mt-2 list-disc space-y-1 pl-5">
             <li>PT-P700 を事務所の PC に USB でつなぎ、{width}mm のテープを入れる</li>
             <li>印刷の画面でプリンターに PT-P700 を選び、余白は「なし」、倍率は「100%（実際のサイズ）」にする</li>
-            <li>用紙のサイズが選べるときは、幅 {width}mm・長さ {LABEL_LENGTH_MM}mm にする（プリンターの設定で長さを決める場合もある）</li>
+            <li>
+              Windows の「設定 → Bluetooth とデバイス → プリンターとスキャナー → Brother PT-P700 → 印刷設定」で、用紙サイズを {width}mm、長さを{" "}
+              {LABEL_LENGTH_MM}mm にして「適用」を押す（テープの幅を変えたときも、ここを変える）
+            </li>
+            <li>「本体のカセットがアプリケーションで選んだものと一致しません」と出たら、その用紙サイズがテープとちがっている。「キャンセル」で閉じて直し、この画面を開き直してから刷る</li>
             <li>はじめは1枚だけ刷って、QR がスマホや読み取り機で読めるか確かめる</li>
           </ul>
         </details>
