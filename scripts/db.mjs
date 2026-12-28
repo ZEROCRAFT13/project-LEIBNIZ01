@@ -42,6 +42,7 @@ const MIGRATIONS_WITHOUT_TEST = [
   '0002_roles.sql', // 確認は 0001_init.sql の中にある
   '0003_tokyo_dates.sql', // 確認は 0001_init.sql の中にある
   '0052_internal_part_reviewed.sql', // 確認はない（列を1つ足すだけ）
+  '0096_camera_shots.sql', // 作った表は 0097 で消した
 ];
 
 function fail(message) {
