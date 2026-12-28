@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { scanPart, startUnit } from "@/lib/assembly";
 import { getPool, query, withActor } from "@/lib/db";
 import { labelUrl } from "@/lib/label-calc";
-import { getLabelUnits, listLabelUnits, markLabelsPrinted, qrSvg } from "@/lib/label-print";
+import { getLabelUnits, listLabelUnits, markLabelsPrinted, qrModules, qrSvg } from "@/lib/label-print";
 
 let sato: number;
 let first: string;
@@ -91,6 +91,11 @@ describe("QR", () => {
     const svg = await qrSvg(labelUrl("https://zero-bit.jp", first));
     expect(svg).toMatch(/^<svg [^>]*viewBox="0 0 (\d+) \1"/);
     expect(svg).toContain("<path");
+  });
+
+  it("マスの数は、刷る QR と同じ", async () => {
+    const url = labelUrl("https://zero-bit.jp", first, "7KQ2M9XH4RTA");
+    expect(await qrSvg(url)).toContain(`viewBox="0 0 ${qrModules(url)} ${qrModules(url)}"`);
   });
 
   it("組立の画面でシールの QR を読むと、その個体へ移る", async () => {

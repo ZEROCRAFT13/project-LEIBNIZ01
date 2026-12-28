@@ -14,7 +14,7 @@ export default function LabelsPage() {
     <main className="flex w-full max-w-4xl flex-1 flex-col gap-5 px-4 py-7 sm:px-8">
       <h1 className="text-2xl font-bold">管理番号シール</h1>
       <p className="text-sm text-stone-600">
-        組立で発行した管理番号のシールを、事務所のPC（PT-P700・24mm テープ）で刷ります。1台につき本体と箱の2枚がふつうです。
+        組立で発行した管理番号のシールを、事務所のPC（PT-P700・24mm か 18mm のテープ）で刷ります。1台につき本体と箱の2枚がふつうです。
         本体のシールには、お客様が製品登録に使う製品シリアルが入ります。
       </p>
       <Suspense fallback={<Loading />}>
@@ -65,6 +65,13 @@ async function Units() {
             <option value="both">本体と箱（2枚）</option>
             <option value="body">本体だけ（1枚）</option>
             <option value="box">箱だけ（1枚）</option>
+          </select>
+        </label>
+        <label className="flex flex-col gap-1 text-sm font-medium">
+          テープの幅
+          <select name="tape" defaultValue="24" className="h-11 rounded-md border border-stone-400 bg-white px-3">
+            <option value="24">24mm</option>
+            <option value="18">18mm</option>
           </select>
         </label>
         <button type="submit" className="h-11 rounded-md bg-blue-800 px-5 font-bold text-white">

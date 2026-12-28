@@ -1,19 +1,18 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { Suspense } from "react";
 import { LabelControls } from "@/components/label-controls";
 import { Loading } from "@/components/ui";
 import { requireAssembler } from "@/lib/auth/session";
-import { LABEL_LENGTH_MM, LABEL_SETS, TAPES, formatProductSerial, isPlaceholderUrl, labelUrl, parseLabelRequest } from "@/lib/label-calc";
-import { getLabelUnits, qrSvg } from "@/lib/label-print";
+import { LABEL_LENGTH_MM, LABEL_SETS, TAPES, formatProductSerial, isPlaceholderUrl, labelUrl, parseLabelRequest, qrSizeMm } from "@/lib/label-calc";
+import { getLabelUnits, qrModules, qrSvg } from "@/lib/label-print";
 import { brandName } from "@/lib/brand";
 
 export const metadata: Metadata = { title: "シールを印刷" };
 
-const tape = TAPES[24];
-
-// 1枚＝1ページ。PT-P700 のテープ（24mm 幅）に合わせた大きさ
-const pageCss = `
-@page { size: ${LABEL_LENGTH_MM}mm ${tape.tape}mm; margin: 0; }
+// 1枚＝1ページ。PT-P700 のテープの幅に合わせた大きさ
+const pageCss = (tapeMm: number) => `
+@page { size: ${LABEL_LENGTH_MM}mm ${tapeMm}mm; margin: 0; }
 @media print {
   html, body { background: #fff !important; margin: 0 !important; }
   .label-sheet { zoom: 1 !important; gap: 0 !important; }
@@ -25,7 +24,6 @@ const pageCss = `
 export default function PrintLabelsPage({ searchParams }: PageProps<"/labels/print">) {
   return (
     <main className="flex w-full max-w-4xl flex-1 flex-col gap-5 px-4 py-7 sm:px-8 print:m-0 print:block print:max-w-none print:p-0">
-      <style>{pageCss}</style>
       <Suspense fallback={<Loading />}>
         <Labels searchParams={searchParams} />
       </Suspense>
@@ -35,20 +33,24 @@ export default function PrintLabelsPage({ searchParams }: PageProps<"/labels/pri
 
 async function Labels({ searchParams }: { searchParams: PageProps<"/labels/print">["searchParams"] }) {
   const [, sp] = await Promise.all([requireAssembler("/labels"), searchParams]);
-  const { mgmtNos, set } = parseLabelRequest(sp);
+  const { mgmtNos, set, tape: width } = parseLabelRequest(sp);
+  const tape = TAPES[width];
+  const other = width === 24 ? 18 : 24;
   const units = await getLabelUnits(mgmtNos);
   const publicUrl = process.env.ZB_PUBLIC_URL;
   const labels = await Promise.all(
     units.flatMap((u) =>
       LABEL_SETS[set].map(async (kind) => {
         const serial = kind === "body" ? u.productSerial : undefined;
-        return { ...u, kind, serial, svg: await qrSvg(labelUrl(publicUrl, u.mgmtNo, serial)) };
+        const url = labelUrl(publicUrl, u.mgmtNo, serial);
+        return { ...u, kind, serial, svg: await qrSvg(url), qrMm: qrSizeMm(width, qrModules(url)) };
       }),
     ),
   );
 
   return (
     <>
+      <style>{pageCss(tape.tape)}</style>
       <div className="flex flex-col gap-3 print:hidden">
         <h1 className="text-2xl font-bold">シールを印刷</h1>
         {isPlaceholderUrl(publicUrl) && (
@@ -61,12 +63,23 @@ async function Labels({ searchParams }: { searchParams: PageProps<"/labels/print
           <p className="rounded-md bg-red-100 px-4 py-3 text-red-900">刷る管理番号が選ばれていません。シールの一覧から選んでください。</p>
         )}
         {labels.length > 0 && <LabelControls mgmtNos={units.map((u) => u.mgmtNo)} count={labels.length} canMark={set !== "box"} />}
+        {labels.length > 0 && (
+          <p className="text-sm">
+            <b>{width}mm のテープ</b>用です（用紙は幅 {width}mm・長さ {LABEL_LENGTH_MM}mm）。
+            <Link
+              href={{ pathname: "/labels/print", query: { u: units.map((u) => u.mgmtNo), set, tape: other } }}
+              className="ml-2 text-blue-800 underline"
+            >
+              {other}mm のテープに変える
+            </Link>
+          </p>
+        )}
         <details className="text-sm text-stone-700">
           <summary className="cursor-pointer font-medium">PT-P700 で刷るときの設定</summary>
           <ul className="mt-2 list-disc space-y-1 pl-5">
-            <li>PT-P700 を事務所の PC に USB でつなぎ、24mm のテープを入れる</li>
+            <li>PT-P700 を事務所の PC に USB でつなぎ、{width}mm のテープを入れる</li>
             <li>印刷の画面でプリンターに PT-P700 を選び、余白は「なし」、倍率は「100%（実際のサイズ）」にする</li>
-            <li>用紙のサイズが選べるときは、幅 24mm・長さ {LABEL_LENGTH_MM}mm にする（プリンターの設定で長さを決める場合もある）</li>
+            <li>用紙のサイズが選べるときは、幅 {width}mm・長さ {LABEL_LENGTH_MM}mm にする（プリンターの設定で長さを決める場合もある）</li>
             <li>はじめは1枚だけ刷って、QR がスマホや読み取り機で読めるか確かめる</li>
           </ul>
         </details>
@@ -95,7 +108,7 @@ async function Labels({ searchParams }: { searchParams: PageProps<"/labels/print
             <div
               aria-label={`${l.mgmtNo} の QR（${l.serial ? "本体用" : "箱用"}）`}
               role="img"
-              style={{ width: `${tape.printable}mm`, height: `${tape.printable}mm`, flex: "none" }}
+              style={{ width: `${l.qrMm}mm`, height: `${l.qrMm}mm`, flex: "none" }}
               // QR は qrcode が作った SVG（中身は labelUrl の URL だけ）
               dangerouslySetInnerHTML={{ __html: l.svg.replace("<svg ", '<svg width="100%" height="100%" ') }}
             />

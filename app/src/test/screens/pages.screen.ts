@@ -92,7 +92,8 @@ const FOR_ASSEMBLY: Screen[] = [
   { name: "組立", path: "/assembly", heading: "組立", phone: true },
   { name: "組立の個体", path: `/assembly/${ASSEMBLING}`, heading: ASSEMBLING, noHeading: true, phone: true },
   { name: "管理番号シール", path: "/labels", heading: "管理番号シール" },
-  { name: "シールの印刷", path: `/labels/print?u=${ASSEMBLING}&set=both`, heading: "シールを印刷", contains: ["S/N ", "・箱用"] },
+  { name: "シールの印刷", path: `/labels/print?u=${ASSEMBLING}&set=both`, heading: "シールを印刷", contains: ["S/N ", "・箱用", "24mm のテープ用です"] },
+  { name: "シールの印刷（18mm テープ）", path: `/labels/print?u=${ASSEMBLING}&set=both&tape=18`, heading: "シールを印刷", contains: ["S/N ", "・箱用", "18mm のテープ用です"] },
 ];
 
 let screens: Screens;
