@@ -15,18 +15,13 @@ import {
   type Rotation,
 } from "@/lib/doc-camera-calc";
 import { documentKindLabel, label } from "@/lib/labels";
-import { PhoneGuide } from "./phone-guide";
-import { takeWithPhone, turnPhoto } from "./phone-shot";
 
-// 書類カメラ。スマホで撮った写真を、今開いている仕入れにつける。撮り方は2つ。
-//   ・高画質：スマホで撮影用のページ（/documents/camera）を開いておき、合図を出して写真を送ってもらう
-//   ・USB：USB でつないだスマホ（Android の「ウェブカメラ」）の映像を出し、その1コマを撮る。画質は 1080p ほど
+// 書類カメラ。USB でつないだスマホ（Android の「ウェブカメラ」）の映像を出し、撮った写真を今開いている仕入れにつける。
 //   ・取り込んだ書類は消せないので、撮ったあとに見て確かめてから保存する
 //   ・ボタンを押しても、シリアルの欄からカーソルを動かさない（続けて読み取り機で読めるように）
 
-type Mode = "phone" | "usb";
-type Settings = { on: boolean; mode: Mode; cameraId: string | null; rotation: Rotation };
-type Shot = { blob: Blob; url: string; takenAt: Date; width: number; height: number };
+type Settings = { on: boolean; cameraId: string | null; rotation: Rotation };
+type Shot = { blob: Blob; url: string; takenAt: Date };
 type Live = { state: "starting" } | { state: "ready"; width: number; height: number } | { state: "error"; message: string };
 
 // 使うかどうか・カメラ・向きは、この PC に覚えておく（次の仕入れを開いても、そのまま撮れる）
@@ -49,12 +44,11 @@ function parseSettings(raw: string | null): Settings {
     const s = JSON.parse(raw ?? "{}") as Partial<Settings> | null;
     return {
       on: s?.on === true,
-      mode: s?.mode === "usb" ? "usb" : "phone",
       cameraId: typeof s?.cameraId === "string" ? s.cameraId : null,
       rotation: ([0, 90, 180, 270] as const).find((r) => r === s?.rotation) ?? 0,
     };
   } catch {
-    return { on: false, mode: "phone", cameraId: null, rotation: 0 };
+    return { on: false, cameraId: null, rotation: 0 };
   }
 }
 
@@ -102,7 +96,7 @@ export function DocCamera({ purchaseId, supplier }: { purchaseId: number; suppli
 function CameraPanel({
   purchaseId,
   supplier,
-  settings: { mode, cameraId, rotation },
+  settings: { cameraId, rotation },
   save,
 }: {
   purchaseId: number;
@@ -118,15 +112,10 @@ function CameraPanel({
   const [shot, setShot] = useState<Shot | null>(null);
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState<UploadResult | null>(null);
-  const [asking, setAsking] = useState(false);
-  const [phoneError, setPhoneError] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
-  const askRef = useRef<AbortController | null>(null);
-  const usb = mode === "usb";
 
   // カメラを開く。画面を離れたら必ず止める（スマホの電池と熱のため）
   useEffect(() => {
-    if (!usb) return;
     let closed = false;
     let stream: MediaStream | null = null;
     const fail = (message: string) => {
@@ -170,42 +159,31 @@ function CameraPanel({
       devices?.removeEventListener("devicechange", onChange);
       if (stream) stopStream(stream);
     };
-  }, [usb, cameraId, attempt]);
-
-  // 閉じたら、スマホの写真を待つのをやめる
-  useEffect(() => () => askRef.current?.abort(), []);
+  }, [cameraId, attempt]);
 
   useEffect(() => () => void (shot && URL.revokeObjectURL(shot.url)), [shot]);
 
-  const show = (photo: { blob: Blob; width: number; height: number }, takenAt: Date) => {
-    setResult(null);
-    setShot({ ...photo, url: URL.createObjectURL(photo.blob), takenAt });
-  };
-
-  const takeUsb = async () => {
+  const take = () => {
     const video = videoRef.current;
     if (live.state !== "ready" || !video?.videoWidth) return;
+    const { videoWidth: w, videoHeight: h } = video;
+    const canvas = document.createElement("canvas");
+    Object.assign(canvas, rotatedSize(w, h, rotation));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.rotate((rotation * Math.PI) / 180);
+    ctx.drawImage(video, -w / 2, -h / 2);
     const takenAt = new Date();
-    show(await turnPhoto(video, { width: video.videoWidth, height: video.videoHeight }, rotation), takenAt);
-  };
-
-  const takePhone = async () => {
-    if (asking) return;
-    const abort = new AbortController();
-    askRef.current = abort;
-    setAsking(true);
-    setPhoneError(null);
-    const takenAt = new Date();
-    try {
-      const photo = await takeWithPhone(rotation, abort.signal);
-      if (!abort.signal.aborted) show(photo, takenAt);
-    } catch (error) {
-      if (abort.signal.aborted) return;
-      setPhoneError(error instanceof Error ? error.message : "撮れませんでした。");
-      beep(false);
-    } finally {
-      setAsking(false);
-    }
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) return;
+        setResult(null);
+        setShot({ blob, url: URL.createObjectURL(blob), takenAt });
+      },
+      "image/jpeg",
+      0.92,
+    );
   };
 
   const store = async () => {
@@ -228,7 +206,7 @@ function CameraPanel({
   };
 
   // F9：撮る → もう一度押すと保存。日本語の変換中の F9（英数にする）は取らない
-  const main = shot ? store : usb ? takeUsb : takePhone;
+  const main = shot ? store : take;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "F9" || e.repeat || e.isComposing) return;
@@ -240,10 +218,9 @@ function CameraPanel({
   });
 
   const keepFocus = (e: MouseEvent) => e.preventDefault();
-  const ready = usb && live.state === "ready";
-  const size = usb && live.state === "ready" ? live : { width: 16, height: 9 };
-  const out = shot ?? rotatedSize(size.width, size.height, rotation);
-  const quality = shot ?? (ready ? size : null);
+  const ready = live.state === "ready";
+  const size = ready ? live : { width: 16, height: 9 };
+  const out = rotatedSize(size.width, size.height, rotation);
   const small = "h-9 rounded-md border border-stone-400 px-3 text-sm";
 
   return (
@@ -263,34 +240,8 @@ function CameraPanel({
         </button>
       </div>
 
-      <div role="group" aria-label="撮り方" className="flex gap-1">
-        {(["phone", "usb"] as const).map((m) => (
-          <button
-            key={m}
-            type="button"
-            aria-pressed={mode === m}
-            disabled={shot !== null || asking}
-            onMouseDown={keepFocus}
-            onClick={() => {
-              setLive({ state: "starting" });
-              save({ mode: m });
-            }}
-            className={`h-9 flex-1 rounded-md border px-3 text-sm disabled:opacity-60 ${mode === m ? "border-blue-700 bg-blue-50 font-bold text-blue-900" : "border-stone-300"}`}
-          >
-            {m === "phone" ? "高画質（スマホのページ）" : "USB の映像"}
-          </button>
-        ))}
-      </div>
-
-      {!usb && !shot && <PhoneGuide />}
-      {!usb && phoneError && (
-        <p role="alert" className="rounded-md bg-red-100 px-3 py-2 text-sm text-red-900">
-          {phoneError}
-        </p>
-      )}
-
       <div
-        className={`relative mx-auto overflow-hidden rounded bg-stone-900 ${usb || shot ? "" : "hidden"}`}
+        className="relative mx-auto overflow-hidden rounded bg-stone-900"
         style={{ width: `min(100%, ${((shot ? 62 : 50) * out.width) / out.height}vh)`, aspectRatio: `${out.width} / ${out.height}` }}
       >
         <video
@@ -299,16 +250,16 @@ function CameraPanel({
           playsInline
           aria-label="カメラの映像"
           className="absolute left-1/2 top-1/2 max-w-none"
-          style={{ width: `${(100 * size.width) / rotatedSize(size.width, size.height, rotation).width}%`, transform: `translate(-50%, -50%) rotate(${rotation}deg)` }}
+          style={{ width: `${(100 * size.width) / out.width}%`, transform: `translate(-50%, -50%) rotate(${rotation}deg)` }}
         />
         {shot && (
           // eslint-disable-next-line @next/next/no-img-element -- 撮ったばかりで、まだ送っていない写真
           <img src={shot.url} alt="撮った写真" className="absolute inset-0 h-full w-full object-contain" />
         )}
-        {usb && live.state === "starting" && <p className="absolute inset-0 grid place-items-center text-sm text-white">カメラを開いています…</p>}
+        {live.state === "starting" && <p className="absolute inset-0 grid place-items-center text-sm text-white">カメラを開いています…</p>}
       </div>
 
-      {usb && live.state === "error" && (
+      {live.state === "error" && (
         <div role="alert" className="flex flex-col items-start gap-2 rounded-md bg-red-100 px-3 py-2 text-sm text-red-900">
           {live.message}
           <button type="button" onClick={() => setAttempt((n) => n + 1)} className="font-bold underline">
@@ -337,10 +288,10 @@ function CameraPanel({
           type="button"
           onMouseDown={keepFocus}
           onClick={main}
-          disabled={saving || asking || (!shot && usb && !ready)}
+          disabled={saving || (!shot && !ready)}
           className="h-12 flex-1 rounded-md bg-blue-800 font-bold text-white disabled:opacity-60"
         >
-          {saving ? "保存しています…" : asking ? "スマホで撮っています…" : shot ? "保存（F9）" : "撮る（F9）"}
+          {saving ? "保存しています…" : shot ? "保存（F9）" : "撮る（F9）"}
         </button>
         {shot && (
           <button
@@ -375,7 +326,7 @@ function CameraPanel({
       )}
 
       <div className="flex flex-wrap items-center gap-2 text-sm">
-        {usb && cameras.length > 0 && (
+        {cameras.length > 0 && (
           <select
             aria-label="カメラ"
             value={ready ? usingId : ""}
@@ -397,28 +348,27 @@ function CameraPanel({
           type="button"
           onMouseDown={keepFocus}
           onClick={() => save({ rotation: ((rotation + 90) % 360) as Rotation })}
-          disabled={shot !== null || asking}
+          disabled={shot !== null}
           className={`${small} disabled:opacity-60`}
         >
-          向きを回す{!usb && rotation > 0 && `（${rotation}°）`}
+          向きを回す
         </button>
       </div>
-      {quality && (
+      {ready && (
         <p className="text-xs text-stone-600">
-          画質 {quality.width}×{quality.height}。
-          {!enoughForA4(quality.width, quality.height) && "A4 を写すと 200dpi に届きません。紙は捨てずに残してください。"}
+          画質 {live.width}×{live.height}。
+          {!enoughForA4(live.width, live.height) && "A4 を写すと 200dpi に届きません。紙は捨てずに残してください。"}
         </p>
       )}
-      {usb && (
       <details className="text-sm">
         <summary className="cursor-pointer text-blue-800">スマホのつなぎ方（Pixel）</summary>
         <ol className="mt-1 list-decimal pl-5 text-stone-700">
           <li>データ通信のできる USB ケーブルで、PC につなぐ</li>
           <li>スマホの通知「このデバイスを USB で充電中」を押し、「USB の接続用途」で「ウェブカメラ」を選ぶ</li>
-          <li>通知の「ウェブカメラ」を開き、背面のカメラと、書類が画面いっぱいになる大きさを選ぶ。「HQ」があれば入れる</li>
+          <li>通知の「ウェブカメラ」を開き、背面のカメラと、書類が画面いっぱいになる大きさを選ぶ</li>
+          <li>同じ画面で、高画質（HQ）を入れる。入れないと、細かい字が読みにくい</li>
         </ol>
       </details>
-      )}
     </section>
   );
 }

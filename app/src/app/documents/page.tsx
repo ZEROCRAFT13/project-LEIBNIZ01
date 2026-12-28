@@ -42,9 +42,6 @@ async function Documents({ searchParams }: { searchParams: PageProps<"/documents
         <Card title="ファイルを取り込む">
           <div className="p-5">
             <UploadBox />
-            <Link href="/documents/camera" className="mt-3 inline-block text-sm text-blue-800 underline">
-              スマホを PC の書類カメラにする（スマホで開く）
-            </Link>
           </div>
         </Card>
       </div>
