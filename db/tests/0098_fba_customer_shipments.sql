@@ -1,4 +1,4 @@
--- ---------- FBA のお客様への出荷（0097_fba_customer_shipments） ----------
+-- ---------- FBA のお客様への出荷（0098_fba_customer_shipments） ----------
 SET ROLE zb_app;
 SET app.actor_kind = 'system';
 INSERT INTO core.fba_customer_shipments (order_no, seller_sku, shipped_at, qty) VALUES ('503-0000000-0000961', 'ZB-T-1', '2026-12-01T10:00:00+09:00', 1);
