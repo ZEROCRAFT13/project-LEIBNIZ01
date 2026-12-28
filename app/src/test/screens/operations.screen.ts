@@ -153,6 +153,7 @@ it("書類カメラで撮って保存すると、開いている仕入れにつ�
   const problems = await screens.operate(screens.owner, `/purchases/${id}`, async (page) => {
     const camera = page.getByRole("complementary", { name: "書類カメラ" });
     await camera.getByRole("button", { name: "書類カメラを使う" }).click();
+    await camera.getByRole("button", { name: "USB の映像" }).click();
     await camera.getByText(/画質 \d+×\d+/).waitFor();
     const serial = page.getByLabel("箱のシリアル（バーコードを読む）").first();
     await serial.focus();
@@ -202,4 +203,38 @@ it("スマホの撮影用のページは、合図が来ると写真を撮って�
     { width: 390 },
   );
   expect(problems).toEqual([]);
+});
+
+it("PC の書類カメラで撮ると、スマホが撮った写真が届き、確かめて保存すると仕入れにつく", async () => {
+  const [{ id }] = await query<{ id: number }>("SELECT max(id) AS id FROM core.purchases WHERE status <> 'cancelled'");
+  await query("UPDATE core.camera_phones SET seen_at = now() - interval '1 hour'"); // 前のテストで開いたスマホ
+  const problems = await screens.operate(screens.owner, `/purchases/${id}`, async (page) => {
+    const camera = page.getByRole("complementary", { name: "書類カメラ" });
+    // 前のテストで開いた設定を、この PC が覚えているので、もう開いている
+    await camera.getByRole("button", { name: "高画質（スマホのページ）" }).click();
+    await camera.getByRole("img", { name: "撮影用のページの QR" }).waitFor();
+
+    const phone = await page.context().newPage();
+    try {
+      await phone.goto(new URL("/documents/camera", page.url()).href);
+      await phone.getByText("PC で「撮る」を押すと、ここで撮ります。").waitFor();
+      await camera.getByRole("button", { name: "向きを回す" }).click();
+      await camera.getByRole("button", { name: "納品書" }).click();
+      await page.keyboard.press("F9"); // 撮る
+      await camera.getByRole("img", { name: "撮った写真" }).waitFor();
+      await phone.getByRole("status").filter({ hasText: "PC に送りました" }).waitFor();
+      await page.keyboard.press("F9"); // 保存
+      await camera.getByRole("status").filter({ hasText: "を保存しました" }).waitFor();
+    } finally {
+      await phone.close();
+    }
+  });
+  expect(problems).toEqual([]);
+  expect(
+    await query(
+      `SELECT d.kind, d.mime_type AS mime, (SELECT count(*)::int FROM core.camera_shots) AS left FROM core.documents d JOIN core.document_links l ON l.document_id = d.id
+        WHERE l.entity_type = 'purchase' AND l.entity_id = $1 AND d.original_name LIKE '納品書 %.jpg'`,
+      [id],
+    ),
+  ).toEqual([{ kind: "delivery_note", mime: "image/jpeg", left: 0 }]);
 });
