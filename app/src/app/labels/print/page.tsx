@@ -3,7 +3,7 @@ import { Suspense } from "react";
 import { LabelControls } from "@/components/label-controls";
 import { Loading } from "@/components/ui";
 import { requireAssembler } from "@/lib/auth/session";
-import { LABEL_LENGTH_MM, TAPES, isPlaceholderUrl, labelUrl, parseLabelRequest } from "@/lib/label-calc";
+import { LABEL_LENGTH_MM, LABEL_SETS, TAPES, formatProductSerial, isPlaceholderUrl, labelUrl, parseLabelRequest } from "@/lib/label-calc";
 import { getLabelUnits, qrSvg } from "@/lib/label-print";
 import { brandName } from "@/lib/brand";
 
@@ -35,11 +35,16 @@ export default function PrintLabelsPage({ searchParams }: PageProps<"/labels/pri
 
 async function Labels({ searchParams }: { searchParams: PageProps<"/labels/print">["searchParams"] }) {
   const [, sp] = await Promise.all([requireAssembler("/labels"), searchParams]);
-  const { mgmtNos, copies } = parseLabelRequest(sp);
+  const { mgmtNos, set } = parseLabelRequest(sp);
   const units = await getLabelUnits(mgmtNos);
   const publicUrl = process.env.ZB_PUBLIC_URL;
   const labels = await Promise.all(
-    units.map(async (u) => ({ ...u, url: labelUrl(publicUrl, u.mgmtNo), svg: await qrSvg(labelUrl(publicUrl, u.mgmtNo)) })),
+    units.flatMap((u) =>
+      LABEL_SETS[set].map(async (kind) => {
+        const serial = kind === "body" ? u.productSerial : undefined;
+        return { ...u, kind, serial, svg: await qrSvg(labelUrl(publicUrl, u.mgmtNo, serial)) };
+      }),
+    ),
   );
 
   return (
@@ -55,7 +60,7 @@ async function Labels({ searchParams }: { searchParams: PageProps<"/labels/print
         {labels.length === 0 && (
           <p className="rounded-md bg-red-100 px-4 py-3 text-red-900">刷る管理番号が選ばれていません。シールの一覧から選んでください。</p>
         )}
-        {labels.length > 0 && <LabelControls mgmtNos={labels.map((l) => l.mgmtNo)} count={labels.length * copies} />}
+        {labels.length > 0 && <LabelControls mgmtNos={units.map((u) => u.mgmtNo)} count={labels.length} canMark={set !== "box"} />}
         <details className="text-sm text-stone-700">
           <summary className="cursor-pointer font-medium">PT-P700 で刷るときの設定</summary>
           <ul className="mt-2 list-disc space-y-1 pl-5">
@@ -65,46 +70,53 @@ async function Labels({ searchParams }: { searchParams: PageProps<"/labels/print
             <li>はじめは1枚だけ刷って、QR がスマホや読み取り機で読めるか確かめる</li>
           </ul>
         </details>
+        <p className="text-sm text-stone-700">「箱用」と書いてあるものは箱に、「S/N」のあるものは本体に貼ります。</p>
         <p className="text-xs text-stone-500">下は実物より大きく表示しています（印刷は実物の大きさ）。</p>
       </div>
 
       <div className="label-sheet flex flex-col items-start gap-2">
-        {labels.flatMap((l) =>
-          Array.from({ length: copies }, (_, i) => (
+        {labels.map((l) => (
+          <div
+            key={`${l.mgmtNo}-${l.kind}`}
+            className="label border border-dashed border-stone-400"
+            style={{
+              width: `${LABEL_LENGTH_MM}mm`,
+              height: `${tape.tape}mm`,
+              padding: `${(tape.tape - tape.printable) / 2}mm 2mm`,
+              boxSizing: "border-box",
+              display: "flex",
+              alignItems: "center",
+              gap: "2.5mm",
+              background: "#fff",
+              color: "#000",
+              overflow: "hidden",
+            }}
+          >
             <div
-              key={`${l.mgmtNo}-${i}`}
-              className="label border border-dashed border-stone-400"
-              style={{
-                width: `${LABEL_LENGTH_MM}mm`,
-                height: `${tape.tape}mm`,
-                padding: `${(tape.tape - tape.printable) / 2}mm 2mm`,
-                boxSizing: "border-box",
-                display: "flex",
-                alignItems: "center",
-                gap: "2.5mm",
-                background: "#fff",
-                color: "#000",
-                overflow: "hidden",
-              }}
-            >
-              <div
-                aria-label={`QR（${l.url}）`}
-                role="img"
-                style={{ width: `${tape.printable}mm`, height: `${tape.printable}mm`, flex: "none" }}
-                // QR は qrcode が作った SVG（中身は管理番号の URL だけ）
-                dangerouslySetInnerHTML={{ __html: l.svg.replace("<svg ", '<svg width="100%" height="100%" ') }}
-              />
-              <div style={{ display: "flex", flexDirection: "column", gap: "1mm", minWidth: 0 }}>
-                <span
-                  style={{ fontFamily: "ui-monospace, Menlo, Consolas, monospace", fontSize: "4.6mm", fontWeight: 700, lineHeight: 1 }}
-                >
-                  {l.mgmtNo}
+              aria-label={`${l.mgmtNo} の QR（${l.serial ? "本体用" : "箱用"}）`}
+              role="img"
+              style={{ width: `${tape.printable}mm`, height: `${tape.printable}mm`, flex: "none" }}
+              // QR は qrcode が作った SVG（中身は labelUrl の URL だけ）
+              dangerouslySetInnerHTML={{ __html: l.svg.replace("<svg ", '<svg width="100%" height="100%" ') }}
+            />
+            <div style={{ display: "flex", flexDirection: "column", gap: "1mm", minWidth: 0 }}>
+              <span
+                style={{ fontFamily: "ui-monospace, Menlo, Consolas, monospace", fontSize: "4.6mm", fontWeight: 700, lineHeight: 1 }}
+              >
+                {l.mgmtNo}
+              </span>
+              {l.serial && (
+                <span style={{ fontFamily: "ui-monospace, Menlo, Consolas, monospace", fontSize: "3.2mm", fontWeight: 700, lineHeight: 1 }}>
+                  S/N {formatProductSerial(l.serial)}
                 </span>
-                <span style={{ fontSize: "2.4mm", lineHeight: 1.1 }}>{brandName()}・{l.skuCode}</span>
-              </div>
+              )}
+              <span style={{ fontSize: "2.4mm", lineHeight: 1.1 }}>
+                {brandName()}・{l.skuCode}
+                {!l.serial && "・箱用"}
+              </span>
             </div>
-          )),
-        )}
+          </div>
+        ))}
       </div>
     </>
   );

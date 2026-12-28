@@ -5,7 +5,7 @@ import { useActionState } from "react";
 import { markPrintedAction, type PrintState } from "@/app/labels/actions";
 
 // 印刷の画面のボタン（印刷するときは隠れる）
-export function LabelControls({ mgmtNos, count }: { mgmtNos: string[]; count: number }) {
+export function LabelControls({ mgmtNos, count, canMark }: { mgmtNos: string[]; count: number; canMark: boolean }) {
   const [state, action, pending] = useActionState<PrintState, FormData>(markPrintedAction, null);
   return (
     <div className="flex flex-col gap-3 print:hidden">
@@ -17,14 +17,17 @@ export function LabelControls({ mgmtNos, count }: { mgmtNos: string[]; count: nu
         >
           印刷する（{count}枚）
         </button>
-        <form action={action}>
-          {mgmtNos.map((m) => (
-            <input key={m} type="hidden" name="u" value={m} />
-          ))}
-          <button type="submit" disabled={pending} className="h-12 rounded-md border border-stone-400 px-4">
-            刷れたので「刷った」にする
-          </button>
-        </form>
+        {/* 箱だけを刷り足したときは、本体のシールを刷ったことにしない */}
+        {canMark && (
+          <form action={action}>
+            {mgmtNos.map((m) => (
+              <input key={m} type="hidden" name="u" value={m} />
+            ))}
+            <button type="submit" disabled={pending} className="h-12 rounded-md border border-stone-400 px-4">
+              刷れたので「刷った」にする
+            </button>
+          </form>
+        )}
         <Link href="/labels" className="text-sm text-blue-800 underline">
           シールの一覧に戻る
         </Link>

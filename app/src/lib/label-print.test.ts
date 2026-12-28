@@ -1,7 +1,7 @@
 // 管理番号シールの一覧・刷った記録・QR（ダミーデータの DB に対して）
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { scanPart, startUnit } from "@/lib/assembly";
-import { getPool, query } from "@/lib/db";
+import { getPool, query, withActor } from "@/lib/db";
 import { labelUrl } from "@/lib/label-calc";
 import { getLabelUnits, listLabelUnits, markLabelsPrinted, qrSvg } from "@/lib/label-print";
 
@@ -63,6 +63,29 @@ describe("刷った記録", () => {
   });
 });
 
+describe("製品シリアル", () => {
+  it("個体を発行すると、1台ごとにちがう番号が付く", async () => {
+    const units = await getLabelUnits([first, second]);
+    expect(units.every((u) => /^[2-9A-HJ-NP-Z]{12}$/.test(u.productSerial))).toBe(true);
+    expect(units[0].productSerial).not.toBe(units[1].productSerial);
+  });
+
+  it("製品シリアルの入っていない古いシールは、手元にあるあいだ、前に刷ったものでも刷り直しに出る", async () => {
+    const third = await startUnit(sato, (await query<{ id: number }>("SELECT id FROM core.skus WHERE code = 'ZB-G5070-R7'"))[0].id);
+    const mine = async () => (await listLabelUnits()).find((u) => u.mgmtNo === third);
+    expect(await mine()).toMatchObject({ printedAt: null, needsReprint: false }); // まだ刷っていないだけ
+    const set = (sql: string) =>
+      withActor({ kind: "user", userId: sato }, (c) => c.query(`UPDATE core.units SET ${sql} WHERE mgmt_no = $1`, [third]));
+    await set("label_printed_at = now() - interval '60 days'");
+    expect((await mine())?.needsReprint).toBe(true);
+    await markLabelsPrinted(sato, [third]);
+    expect((await mine())?.needsReprint).toBe(false);
+    // お客様の手元にあるものは、刷り直せないので出さない
+    await set("label_printed_at = now() - interval '60 days', label_printed_serial = NULL, status = 'shipped'");
+    expect(await mine()).toBeUndefined();
+  });
+});
+
 describe("QR", () => {
   it("URL を QR の SVG にする（余白なし）", async () => {
     const svg = await qrSvg(labelUrl("https://zero-bit.jp", first));
@@ -71,7 +94,7 @@ describe("QR", () => {
   });
 
   it("組立の画面でシールの QR を読むと、その個体へ移る", async () => {
-    const r = await scanPart(sato, first, labelUrl("https://zero-bit.jp", second));
+    const r = await scanPart(sato, first, labelUrl("https://zero-bit.jp", second, "7KQ2M9XH4RTA"));
     expect(r).toMatchObject({ kind: "unit", mgmtNo: second });
     const self = await scanPart(sato, first, labelUrl(undefined, first));
     expect(self.kind).toBe("error");

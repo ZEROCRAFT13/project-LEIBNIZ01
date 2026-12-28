@@ -1,12 +1,22 @@
 // 管理番号シールの中身（QR の URL）と、印刷画面の URL の値の確かめ方
 import { describe, expect, it } from "vitest";
 import { mgmtNoFromLabel, normalizeSearch } from "@/lib/codes";
-import { LABEL_LENGTH_MM, MAX_UNITS, PLACEHOLDER_PUBLIC_URL, TAPES, isPlaceholderUrl, labelUrl, parseLabelRequest } from "@/lib/label-calc";
+import { LABEL_LENGTH_MM, LABEL_SETS, MAX_UNITS, PLACEHOLDER_PUBLIC_URL, TAPES, formatProductSerial, isPlaceholderUrl, labelUrl, parseLabelRequest } from "@/lib/label-calc";
 
 describe("QR に入れる URL", () => {
   it("ZB_PUBLIC_URL の後ろに /r/管理番号 を付ける（最後の / はそろえる）", () => {
     expect(labelUrl("https://zero-bit.jp", "ZB-2610-0045")).toBe("https://zero-bit.jp/r/ZB-2610-0045");
     expect(labelUrl("https://zero-bit.jp//", "ZB-2610-0045")).toBe("https://zero-bit.jp/r/ZB-2610-0045");
+  });
+
+  it("本体用は、製品シリアルを # の後ろに付ける（サーバーに送られず、アクセスの記録に残らない）", () => {
+    const url = labelUrl("https://zero-bit.jp", "ZB-2610-0045", "7KQ2M9XH4RTA");
+    expect(url).toBe("https://zero-bit.jp/r/ZB-2610-0045#k=7KQ2M9XH4RTA");
+    expect(new URL(url).pathname + new URL(url).search).toBe("/r/ZB-2610-0045");
+  });
+
+  it("製品シリアルは4文字ずつに区切って印字する", () => {
+    expect(formatProductSerial("7KQ2M9XH4RTA")).toBe("7KQ2-M9XH-4RTA");
   });
 
   it("決まっていないときは仮の URL にして、仮だと分かる", () => {
@@ -29,6 +39,9 @@ describe("シールの QR を読み取り機で読んだとき", () => {
   it("URL から管理番号を取り出す", () => {
     expect(mgmtNoFromLabel("https://zero-bit.jp/r/ZB-2610-0045")).toBe("ZB-2610-0045");
     expect(mgmtNoFromLabel("https://zerobit.example/r/zb-2610-0045?x=1")).toBe("ZB-2610-0045");
+    // 製品シリアル入りの、本体のシール
+    expect(mgmtNoFromLabel("https://zero-bit.jp/r/ZB-2610-0045#k=7KQ2M9XH4RTA")).toBe("ZB-2610-0045");
+    expect(mgmtNoFromLabel("ｈｔｔｐｓ：／／ｚｅｒｏ－ｂｉｔ．ｊｐ／ｒ／ＺＢ－２６１０－００４５＃ｋ＝７ＫＱ２Ｍ９ＸＨ４ＲＴＡ")).toBe("ZB-2610-0045");
     // 日本語入力がオンのまま読んで全角になっても戻る
     expect(mgmtNoFromLabel("ｈｔｔｐｓ：／／ｚｅｒｏ－ｂｉｔ．ｊｐ／ｒ／ＺＢ－２６１０－００４５")).toBe("ZB-2610-0045");
   });
@@ -53,17 +66,15 @@ describe("印刷画面の URL の値", () => {
   });
 
   it("1つだけでも受け取る", () => {
-    expect(parseLabelRequest({ u: "ZB-2610-0045", copies: "1" })).toEqual({ mgmtNos: ["ZB-2610-0045"], copies: 1 });
-    expect(parseLabelRequest({})).toEqual({ mgmtNos: [], copies: 2 });
+    expect(parseLabelRequest({ u: "ZB-2610-0045", set: "body" })).toEqual({ mgmtNos: ["ZB-2610-0045"], set: "body" });
+    expect(parseLabelRequest({})).toEqual({ mgmtNos: [], set: "both" });
   });
 
-  it("枚数は1〜4枚。それ以外はふつうの2枚（本体と箱）にする", () => {
-    expect(parseLabelRequest({ copies: "4" }).copies).toBe(4);
-    expect(parseLabelRequest({ copies: "5" }).copies).toBe(2);
-    expect(parseLabelRequest({ copies: "0" }).copies).toBe(2);
-    expect(parseLabelRequest({ copies: "1.5" }).copies).toBe(2);
-    expect(parseLabelRequest({ copies: "abc" }).copies).toBe(2);
-    expect(parseLabelRequest({ copies: ["3", "1"] }).copies).toBe(3);
+  it("刷るシールは、本体・箱・両方。それ以外は両方にする", () => {
+    expect(parseLabelRequest({ set: "box" }).set).toBe("box");
+    expect(parseLabelRequest({ set: ["body", "box"] }).set).toBe("body");
+    expect(parseLabelRequest({ set: "abc" }).set).toBe("both");
+    expect(LABEL_SETS.both).toEqual(["body", "box"]);
   });
 
   it(`1回に刷れるのは ${MAX_UNITS} 台まで`, () => {
