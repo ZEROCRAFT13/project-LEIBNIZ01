@@ -1,7 +1,7 @@
 // 管理番号シールの中身（QR の URL）と、印刷画面の URL の値の確かめ方
 import { describe, expect, it } from "vitest";
 import { mgmtNoFromLabel, normalizeSearch } from "@/lib/codes";
-import { LABEL_LENGTH_MM, LABEL_SETS, MAX_UNITS, PLACEHOLDER_PUBLIC_URL, TAPES, formatProductSerial, isPlaceholderUrl, labelUrl, parseLabelRequest } from "@/lib/label-calc";
+import { LABEL_LENGTH_MM, LABEL_SETS, MAX_UNITS, PLACEHOLDER_PUBLIC_URL, TAPES, formatProductSerial, isPlaceholderUrl, labelUrl, parseLabelRequest, qrSizeMm } from "@/lib/label-calc";
 
 describe("QR に入れる URL", () => {
   it("ZB_PUBLIC_URL の後ろに /r/管理番号 を付ける（最後の / はそろえる）", () => {
@@ -32,6 +32,21 @@ describe("QR に入れる URL", () => {
     expect(TAPES[24].printable).toBe(18);
     expect(TAPES[24].printable).toBeLessThan(TAPES[24].tape);
     expect(LABEL_LENGTH_MM).toBeGreaterThan(TAPES[24].printable * 2);
+    expect(qrSizeMm(24, 33)).toBe(18);
+  });
+
+  it("18mm テープの QR は、1マスがちょうど3点（180dpi）になり、上下に4マス以上の余白が残る", () => {
+    const mm = qrSizeMm(18, 33); // 本体用のマスの数
+    const dot = 25.4 / 180;
+    expect(mm / 33 / dot).toBeCloseTo(3);
+    expect(mm).toBeLessThanOrEqual(TAPES[18].printable);
+    expect((TAPES[18].tape - mm) / 2).toBeGreaterThan((mm / 33) * 4);
+    expect(qrSizeMm(18, 29) / 29 / dot).toBeCloseTo(3); // 箱用
+  });
+
+  it("テープの幅は 24mm と 18mm だけ。それ以外は 24mm にする", () => {
+    expect(parseLabelRequest({ tape: ["18", "24"] }).tape).toBe(18);
+    expect(parseLabelRequest({ tape: "12" }).tape).toBe(24);
   });
 });
 
@@ -66,8 +81,8 @@ describe("印刷画面の URL の値", () => {
   });
 
   it("1つだけでも受け取る", () => {
-    expect(parseLabelRequest({ u: "ZB-2610-0045", set: "body" })).toEqual({ mgmtNos: ["ZB-2610-0045"], set: "body" });
-    expect(parseLabelRequest({})).toEqual({ mgmtNos: [], set: "both" });
+    expect(parseLabelRequest({ u: "ZB-2610-0045", set: "body", tape: "18" })).toEqual({ mgmtNos: ["ZB-2610-0045"], set: "body", tape: 18 });
+    expect(parseLabelRequest({})).toEqual({ mgmtNos: [], set: "both", tape: 24 });
   });
 
   it("刷るシールは、本体・箱・両方。それ以外は両方にする", () => {

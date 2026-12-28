@@ -1,10 +1,22 @@
-// 管理番号シール（PT-P700・24mm テープ）の中身と大きさ。DBを使わないので、そのままテストできる。
+// 管理番号シール（PT-P700・24mm か 18mm のテープ）の中身と大きさ。DBを使わないので、そのままテストできる。
 
 import { isMgmtNo, normalizeSearch } from "@/lib/codes";
 
-/** テープの幅ごとの、印刷できる高さ（mm）。PT-P700 は 24mm テープで高さ 18mm まで印刷できる */
-export const TAPES = { 24: { tape: 24, printable: 18 } } as const;
+/** テープの幅ごとの、印刷できる高さ（mm）と点の数。PT-P700 は 180dpi で、18mm テープでは 112点（15.8mm）まで印刷できる */
+export const TAPES = { 24: { tape: 24, printable: 18, dots: 128 }, 18: { tape: 18, printable: 15.8, dots: 112 } } as const;
 export type TapeWidth = keyof typeof TAPES;
+const DOT_MM = 25.4 / 180;
+
+/**
+ * QR の1辺（mm）。24mm テープは、印刷できる高さいっぱい。
+ * 18mm テープは、いっぱいに広げると1マスが 3.4点になり、マスの幅がそろわず、上下の余白も足りない。
+ * 1マスをちょうど整数の点にして、読みやすさをとる（modules … QR の1辺のマスの数）
+ */
+export function qrSizeMm(width: TapeWidth, modules: number): number {
+  const tape = TAPES[width];
+  if (width === 24) return tape.printable;
+  return Math.floor(tape.dots / modules) * modules * DOT_MM;
+}
 
 /** シール1枚の長さ（mm）。QR（印刷できる高さの正方形）＋文字の分 */
 export const LABEL_LENGTH_MM = 62;
@@ -39,10 +51,11 @@ export function isPlaceholderUrl(publicUrl: string | undefined): boolean {
   return !publicUrl?.trim() || publicUrl.includes("example");
 }
 
-/** 印刷画面の URL の値（?u=ZB-…&u=ZB-…&set=both）を確かめる。おかしな番号は捨て、同じ番号は1つにする */
-export function parseLabelRequest(raw: { u?: string | string[]; set?: string | string[] }): {
+/** 印刷画面の URL の値（?u=ZB-…&u=ZB-…&set=both&tape=24）を確かめる。おかしな番号は捨て、同じ番号は1つにする */
+export function parseLabelRequest(raw: { u?: string | string[]; set?: string | string[]; tape?: string | string[] }): {
   mgmtNos: string[];
   set: LabelSet;
+  tape: TapeWidth;
 } {
   const list = Array.isArray(raw.u) ? raw.u : raw.u ? [raw.u] : [];
   const mgmtNos = [
@@ -54,5 +67,6 @@ export function parseLabelRequest(raw: { u?: string | string[]; set?: string | s
     ),
   ].slice(0, MAX_UNITS);
   const s = Array.isArray(raw.set) ? raw.set[0] : raw.set;
-  return { mgmtNos, set: s === "body" || s === "box" ? s : "both" };
+  const t = Array.isArray(raw.tape) ? raw.tape[0] : raw.tape;
+  return { mgmtNos, set: s === "body" || s === "box" ? s : "both", tape: t === "18" ? 18 : 24 };
 }

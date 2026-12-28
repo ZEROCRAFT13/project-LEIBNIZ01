@@ -10,6 +10,11 @@ export async function qrSvg(text: string): Promise<string> {
   return QRCode.toString(text, { type: "svg", errorCorrectionLevel: "M", margin: 0 });
 }
 
+/** QR の1辺のマスの数 */
+export function qrModules(text: string): number {
+  return QRCode.create(text, { errorCorrectionLevel: "M" }).modules.size;
+}
+
 export type LabelUnit = { mgmtNo: string; skuCode: string; status: string; createdAt: Date; printedAt: Date | null; productSerial: string; needsReprint: boolean };
 
 /** 手元にあって、本体のシールに今の製品シリアルが入っていない個体（製品シリアルを付ける前に刷ったものなど） */
