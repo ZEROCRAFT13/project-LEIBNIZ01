@@ -48,7 +48,13 @@ async function launchChrome(): Promise<Browser> {
     return await chromium.launch({
       ...(executablePath ? { executablePath } : { channel: "chrome" }),
       // 名前の引き当てごと止める（画面の外で Chrome が自分でする通信も含む）。PC のプロキシの設定があっても、そこへ回さない
-      args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost", "--no-proxy-server"],
+      // カメラは、Chrome が作る見本の映像にする（許可の確認も出さない）。PC の本物のカメラは写さない
+      args: [
+        "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost",
+        "--no-proxy-server",
+        "--use-fake-device-for-media-stream",
+        "--use-fake-ui-for-media-stream",
+      ],
     });
   } catch (error) {
     throw notScreen("Chrome が見つからないか、起動できません。Google Chrome を入れるか、ZB_CHROME に実行ファイルの場所を書いてください。", error);

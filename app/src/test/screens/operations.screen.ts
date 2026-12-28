@@ -143,3 +143,39 @@ it("登録のない JAN を読み、型番を選んで原価とシリアルを�
     ),
   ).toEqual(["OLD-1", "OLD-2"].map((serial) => ({ serial, cost: 3000, line: null, jan: "4900000000986" })));
 });
+
+it("書類カメラで撮って保存すると、開いている仕入れにつき、シリアルの欄のカーソルは動かない", async () => {
+  const [{ id }] = await query<{ id: number }>(
+    `SELECT l.purchase_id AS id FROM core.purchase_lines l JOIN core.purchases p ON p.id = l.purchase_id JOIN core.part_models m ON m.id = l.part_model_id
+      WHERE p.status NOT IN ('cancelled', 'received') AND m.serial_required
+        AND (SELECT count(*) FROM core.part_items i WHERE i.purchase_line_id = l.id) < l.qty - l.closed_qty ORDER BY l.id LIMIT 1`,
+  );
+  const problems = await screens.operate(screens.owner, `/purchases/${id}`, async (page) => {
+    const camera = page.getByRole("complementary", { name: "書類カメラ" });
+    await camera.getByRole("button", { name: "書類カメラを使う" }).click();
+    await camera.getByText(/画質 \d+×\d+/).waitFor();
+    const serial = page.getByLabel("箱のシリアル（バーコードを読む）").first();
+    await serial.focus();
+
+    await camera.getByRole("button", { name: "保証書" }).click();
+    await camera.getByRole("button", { name: "撮る（F9）" }).click();
+    await camera.getByRole("img", { name: "撮った写真" }).waitFor();
+    await camera.getByRole("button", { name: "撮り直す" }).click();
+    await page.keyboard.press("F9"); // 撮る
+    await camera.getByRole("img", { name: "撮った写真" }).waitFor();
+    await page.keyboard.press("F9"); // 保存
+    await camera.getByRole("status").filter({ hasText: "を保存しました" }).waitFor();
+    await page.getByRole("main").getByRole("link", { name: /^保証書 .+\.jpg$/ }).waitFor();
+    if (!(await serial.evaluate((e) => e === document.activeElement))) throw new Error("シリアルの欄からカーソルが動いた");
+  });
+
+  expect(problems).toEqual([]);
+  // 撮り直した1枚目は入らない
+  expect(
+    await query(
+      `SELECT d.kind, d.mime_type AS mime, d.source FROM core.documents d JOIN core.document_links l ON l.document_id = d.id
+        WHERE l.entity_type = 'purchase' AND l.entity_id = $1 AND d.original_name LIKE '保証書 %.jpg'`,
+      [id],
+    ),
+  ).toEqual([{ kind: "warranty_card", mime: "image/jpeg", source: "upload" }]);
+});

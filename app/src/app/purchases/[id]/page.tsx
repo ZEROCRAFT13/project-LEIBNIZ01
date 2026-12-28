@@ -9,6 +9,7 @@ import { FixPanel } from "@/components/purchases/fix-panel";
 import { LineInternal } from "@/components/purchases/line-internal";
 import { ShipmentPanel } from "@/components/purchases/shipment-panel";
 import { StatusPanel } from "@/components/purchases/status-panel";
+import { DocCamera } from "@/components/documents/doc-camera";
 import { UploadBox } from "@/components/documents/upload-box";
 import { documentsForPurchase } from "@/lib/documents";
 import { Card, Loading, Tag } from "@/components/ui";
@@ -175,6 +176,7 @@ async function Purchase({
           <UploadBox purchaseId={purchase.id} />
         </div>
       </Card>
+      <DocCamera key={purchase.id} purchaseId={purchase.id} supplier={purchase.supplier} />
     </>
   );
 }
