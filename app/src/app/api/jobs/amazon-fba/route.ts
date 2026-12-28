@@ -4,7 +4,6 @@ import { jobSecretOk } from "@/lib/amazon/job-auth";
 import { createSpApi, spApiConfigFromEnv } from "@/lib/amazon/sp-api";
 import { updateFbmPlanTasks } from "@/lib/fbm-plan";
 import { stepListingsImport } from "@/lib/amazon/listings-report";
-import { stepShipmentImport } from "@/lib/amazon/shipment-report";
 import { stepTrafficImport } from "@/lib/amazon/traffic-report";
 import { ensureVarianceTask } from "@/lib/listing/variance";
 
@@ -32,13 +31,6 @@ export async function POST(request: NextRequest) {
   } catch {
     // 次の回にやり直す
   }
-  // お客様への発送日（FBA の出荷レポート。保証と製品登録の期限の材料）を1歩すすめる
-  let shipments = null;
-  try {
-    shipments = (await stepShipmentImport(api)).status;
-  } catch {
-    // 次の回にやり直す
-  }
   // 毎月初め：先月の見込みと実績の差を確認する ToDo（月に1回）
   try {
     await ensureVarianceTask();
@@ -57,5 +49,5 @@ export async function POST(request: NextRequest) {
   } catch {
     // 次の回にやり直す
   }
-  return Response.json({ ...r, fbmPlan, listings, traffic, shipments }, { status: r.ok ? 200 : 502 });
+  return Response.json({ ...r, fbmPlan, listings, traffic }, { status: r.ok ? 200 : 502 });
 }

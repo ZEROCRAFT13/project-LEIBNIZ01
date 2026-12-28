@@ -86,7 +86,7 @@ export type ListingQtyApi = {
 export type ReportsApi = {
   /** レポートを頼む。reportId を返す */
   createReport(
-    reportType: "GET_MERCHANT_LISTINGS_ALL_DATA" | "GET_SALES_AND_TRAFFIC_REPORT" | "GET_FBA_FULFILLMENT_CUSTOMER_SHIPMENT_SALES_DATA",
+    reportType: "GET_MERCHANT_LISTINGS_ALL_DATA" | "GET_SALES_AND_TRAFFIC_REPORT",
     opts?: { dataStartTime: string; dataEndTime: string; reportOptions?: Record<string, string> },
   ): Promise<string>;
   /** 頼んだレポートの様子。DONE なら reportDocumentId がある */
