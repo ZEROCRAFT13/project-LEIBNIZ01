@@ -179,3 +179,27 @@ it("書類カメラで撮って保存すると、開いている仕入れにつ�
     ),
   ).toEqual([{ kind: "warranty_card", mime: "image/jpeg", source: "upload" }]);
 });
+
+it("スマホの撮影用のページは、合図が来ると写真を撮って送る", async () => {
+  const problems = await screens.operate(
+    screens.owner,
+    "/documents/camera",
+    async (page) => {
+      await page.getByText("PC で「撮る」を押すと、ここで撮ります。").waitFor();
+      const shot = await page.evaluate(async () => {
+        const asked = await fetch("/documents/camera/shots", { method: "POST" });
+        const { id } = (await asked.json()) as { id: string };
+        for (let i = 0; i < 40; i++) {
+          const r = await fetch(`/documents/camera/shots/${id}`);
+          if (r.status !== 202) return { status: r.status, type: r.headers.get("content-type"), bytes: (await r.arrayBuffer()).byteLength };
+          await new Promise((ok) => setTimeout(ok, 200));
+        }
+        return null;
+      });
+      if (shot?.status !== 200 || !/^image\/(jpeg|png)$/.test(shot.type ?? "") || shot.bytes < 1000) throw new Error(`写真が届かない: ${JSON.stringify(shot)}`);
+      await page.getByRole("status").filter({ hasText: "PC に送りました" }).waitFor();
+    },
+    { width: 390 },
+  );
+  expect(problems).toEqual([]);
+});
