@@ -27,6 +27,8 @@ export type Screens = {
   owner: BrowserContext;
   /** 組立担当の佐藤（登録した端末で PIN。検品は任されていない） */
   assembler: BrowserContext;
+  /** お客様など、ログインしていない人 */
+  visitor: BrowserContext;
   /** 画面を開き、動き出すまで待って、出たものを返す。見出し（h1）のない画面は、代わりに探す文字を title に書く。contains の文字が見えていなければ problems に入る（折りたたみは開いてから見る） */
   open(who: BrowserContext, path: string, options?: { width?: number; title?: string; contains?: string[] }): Promise<Opened>;
   /** 画面を開き、動き出してから act で操作する。開いてから操作が終わるまでに出たエラーを返す */
@@ -201,6 +203,7 @@ export async function startScreens(): Promise<Screens> {
     return {
       owner: await signedIn({ zb_session: keys.owner }),
       assembler: await signedIn({ zb_session: keys.worker, zb_device: keys.device }),
+      visitor: await signedIn({}),
       stop,
       async open(who, path, { width = 1280, title, contains = [] } = {}) {
         const { seen: { text, ...seen }, problems } = await visit(who, path, width, async (page) => ({

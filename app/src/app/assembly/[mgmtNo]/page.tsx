@@ -78,7 +78,7 @@ async function AssemblyUnit({
         <p className="rounded-md bg-blue-100 px-4 py-3 text-sm text-blue-950">
           管理番号 <span className="font-mono font-bold">{view.mgmtNo}</span> を発行しました。
           この番号のシールを本体と箱に貼ってから、部品を読んでください。シールは事務所の PC の
-          <Link href={`/labels/print?u=${view.mgmtNo}&copies=2`} className="mx-1 font-bold underline">
+          <Link href={`/labels/print?u=${view.mgmtNo}`} className="mx-1 font-bold underline">
             シールの印刷
           </Link>
           で刷れます（「シールの一覧」にも出ます）。

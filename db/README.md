@@ -68,7 +68,7 @@ git grep -l purchase_shipments -- db/migrations
 
 ## 自動で作られるもの
 
-- 管理番号 `ZB-年月-連番`（`core.next_mgmt_no()`）と、QR用のトークン
+- 管理番号 `ZB-年月-連番`（`core.next_mgmt_no()`）と、製品シリアル（`core.new_product_serial()`。シールに入れる12文字）、QR用のトークン（今は使っていない）
 - 顧客番号 `C-000001`
 - 保証期間（`core.v_unit_warranty`）: 注文日が分かれば注文日から、分からなければ自社の出荷日から数える。製品登録で24か月になる
 - タスクの期限超過（`core.v_task_board`）

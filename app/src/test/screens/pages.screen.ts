@@ -92,7 +92,7 @@ const FOR_ASSEMBLY: Screen[] = [
   { name: "組立", path: "/assembly", heading: "組立", phone: true },
   { name: "組立の個体", path: `/assembly/${ASSEMBLING}`, heading: ASSEMBLING, noHeading: true, phone: true },
   { name: "管理番号シール", path: "/labels", heading: "管理番号シール" },
-  { name: "シールの印刷", path: `/labels/print?u=${ASSEMBLING}&copies=2`, heading: "シールを印刷" },
+  { name: "シールの印刷", path: `/labels/print?u=${ASSEMBLING}&set=both`, heading: "シールを印刷", contains: ["S/N ", "・箱用"] },
 ];
 
 let screens: Screens;
@@ -136,6 +136,21 @@ afterAll(async () => {
 
 describe.concurrent("代表は、主な画面を開ける（PC の幅）", () => {
   it.each([...SCREENS, ...FOR_ASSEMBLY])("$name", (s) => opens("owner", s, 1280));
+});
+
+describe("お客様が、シールの QR から開くページ", () => {
+  it.each(["/r/ZB-2610-0045#k=7KQ2M9XH4RTA", "/r/ZB-9999-9999"])("%s：ログインなしで、どの番号でも同じ「準備中」が出る（スマホの幅）", async (path) => {
+    expect(await screens.open(screens.visitor, path, { width: 390 })).toEqual({
+      at: path,
+      headings: ["製品登録のページは準備中です"],
+      overflow: 0,
+      problems: [],
+    });
+  });
+
+  it("ほかの画面は、ログインに回る", async () => {
+    expect(await screens.sentTo(screens.visitor, "/labels")).toMatch(/^\/login/);
+  });
 });
 
 describe.concurrent("組立担当は、組立とシールを開ける", () => {

@@ -15,5 +15,6 @@ export const config = {
   // 出品台帳の商品画像（/listing-images/。Amazon が読みに来る）と、画像を作るフォント・既定のロゴもログインなしで開ける（商品画像だけ。素材は /listing/files/ でログインが要る）
   // 定期実行の窓口（/api/jobs/）は Cookie ではなく合言葉で確かめる（各 route.ts の jobSecretOk）。/api/health は動いているかの確認だけ
   // ローカルLLMサーバーの窓口（/api/ai/worker/）は worker ごとの合言葉で確かめる（lib/ai/gateway の authenticateWorker）
-  matcher: ["/((?!login|sw\\.js|auth/|api/jobs/|api/ai/worker/|api/health|listing-images/|listing-assets/|listing-fonts/|_next/static|_next/image|favicon\\.ico).*)"],
+  // 製品登録のページ（/r/管理番号。本体のシールの QR から、お客様が開く）もログインなしで開ける
+  matcher: ["/((?!login|r/|sw\\.js|auth/|api/jobs/|api/ai/worker/|api/health|listing-images/|listing-assets/|listing-fonts/|_next/static|_next/image|favicon\\.ico).*)"],
 };

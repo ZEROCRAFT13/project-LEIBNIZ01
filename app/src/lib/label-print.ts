@@ -10,16 +10,20 @@ export async function qrSvg(text: string): Promise<string> {
   return QRCode.toString(text, { type: "svg", errorCorrectionLevel: "M", margin: 0 });
 }
 
-export type LabelUnit = { mgmtNo: string; skuCode: string; status: string; createdAt: Date; printedAt: Date | null };
+export type LabelUnit = { mgmtNo: string; skuCode: string; status: string; createdAt: Date; printedAt: Date | null; productSerial: string; needsReprint: boolean };
 
-/** シールを刷る個体（まだ刷っていないものを上に、新しい順） */
+/** 手元にあって、本体のシールに今の製品シリアルが入っていない個体（製品シリアルを付ける前に刷ったものなど） */
+const NEEDS_REPRINT = `(u.label_printed_at IS NOT NULL AND u.label_printed_serial IS DISTINCT FROM u.product_serial
+              AND u.status IN ('planned', 'assembling', 'inspecting', 'ready', 'returned', 'in_repair'))`;
+
+/** シールを刷る個体（まだ刷っていないもの、刷り直しが要るものを上に、新しい順） */
 export async function listLabelUnits(): Promise<LabelUnit[]> {
   return query<LabelUnit>(
     `SELECT u.mgmt_no AS "mgmtNo", s.code AS "skuCode", u.status, u.created_at AS "createdAt",
-            u.label_printed_at AS "printedAt"
+            u.label_printed_at AS "printedAt", u.product_serial AS "productSerial", ${NEEDS_REPRINT} AS "needsReprint"
        FROM core.units u JOIN core.skus s ON s.id = u.sku_id
-      WHERE u.label_printed_at IS NULL OR u.label_printed_at > now() - interval '14 days'
-      ORDER BY u.label_printed_at IS NOT NULL, u.created_at DESC
+      WHERE u.label_printed_at IS NULL OR u.label_printed_at > now() - interval '14 days' OR ${NEEDS_REPRINT}
+      ORDER BY u.label_printed_at IS NOT NULL, ${NEEDS_REPRINT} DESC, u.created_at DESC
       LIMIT 200`,
   );
 }
@@ -28,7 +32,7 @@ export async function getLabelUnits(mgmtNos: string[]): Promise<LabelUnit[]> {
   if (mgmtNos.length === 0) return [];
   const rows = await query<LabelUnit>(
     `SELECT u.mgmt_no AS "mgmtNo", s.code AS "skuCode", u.status, u.created_at AS "createdAt",
-            u.label_printed_at AS "printedAt"
+            u.label_printed_at AS "printedAt", u.product_serial AS "productSerial", ${NEEDS_REPRINT} AS "needsReprint"
        FROM core.units u JOIN core.skus s ON s.id = u.sku_id
       WHERE u.mgmt_no = ANY($1)`,
     [mgmtNos],
@@ -37,11 +41,11 @@ export async function getLabelUnits(mgmtNos: string[]): Promise<LabelUnit[]> {
   return mgmtNos.flatMap((m) => rows.filter((r) => r.mgmtNo === m));
 }
 
-/** 刷った印を付ける（刷り直しても、最後に刷った時刻になる） */
+/** 本体のシールを刷った印を付ける（刷り直しても、最後に刷った時刻になる）。どの製品シリアルで刷ったかも残す */
 export async function markLabelsPrinted(actorId: number, mgmtNos: string[]): Promise<number> {
   if (mgmtNos.length === 0) return 0;
   const r = await withActor({ kind: "user", userId: actorId }, (client) =>
-    client.query(`UPDATE core.units SET label_printed_at = now() WHERE mgmt_no = ANY($1)`, [mgmtNos]),
+    client.query(`UPDATE core.units SET label_printed_at = now(), label_printed_serial = product_serial WHERE mgmt_no = ANY($1)`, [mgmtNos]),
   );
   return r.rowCount ?? 0;
 }
