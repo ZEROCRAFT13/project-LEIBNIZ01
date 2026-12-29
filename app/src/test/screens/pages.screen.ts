@@ -3,7 +3,9 @@
 //   組立担当：組立とシールだけを開ける。ほかの画面は開けず、組立に回る。スマホで使う組立は、スマホの幅で開く（シールは事務所の PC で刷る）
 // 画面を足したら、SCREENS に足す。落ちたときに名前で分かるよう、1画面を1件にする
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { getPool, query } from "@/lib/db";
+import { getPool, query, withActor } from "@/lib/db";
+import { todayJst } from "@/lib/format";
+import { customerTokenForTest } from "@/lib/pii/test-login";
 import { createDraftFromMail } from "@/lib/purchase-drafts";
 import { dosparaMail } from "@/test/mail-fixtures";
 import { startScreens, type Screens } from "./start";
@@ -166,6 +168,41 @@ describe("お客様が、シールの QR から開くページ", () => {
     const [u] = await query<{ s: string }>("SELECT product_serial AS s FROM core.units WHERE mgmt_no = 'ZB-2609-0118'");
     const path = `/r/ZB-2609-0118#k=${u.s}`;
     expect(await guest(path, ["搭載パーツ", "残り ", "2028-03-22 まで", "製品登録済み"])).toMatchObject({ overflow: 0, problems: [] });
+  });
+
+  it("受付を始めると、本人確認のあと、注文番号で登録できる。個人情報の取り扱いも開ける（スマホの幅）", async () => {
+    expect(await guest("/r/privacy", ["お預かりするもの", "広告や販売促進のメールには使いません"])).toMatchObject({ headings: ["個人情報の取り扱い"], overflow: 0, problems: [] });
+    const setOpen = (v: string) => withActor({ kind: "system" }, (c) => c.query(`UPDATE core.settings SET value = $1::jsonb WHERE key = 'registration_open_date'`, [v]));
+    await setOpen(`"${todayJst()}"`);
+    const orderNo = "503-0000000-0000777";
+    await withActor({ kind: "system" }, (c) => c.query(`INSERT INTO core.fba_customer_shipments (order_no, seller_sku, shipped_at, qty) VALUES ($1, 'ZB-G5070-R7-FBA', now() - interval '3 days', 1)`, [orderNo]));
+    const [u] = await query<{ id: number; s: string }>("SELECT id, product_serial AS s FROM core.units WHERE mgmt_no = $1", [AT_FBA]);
+    const path = `/r/${AT_FBA}#k=${u.s}`;
+    try {
+      expect(await guest(path, ["製品登録", "メールアドレス", "保証が180日延びます"])).toMatchObject({ overflow: 0, problems: [] });
+      // メールは送れない環境なので、コードを確かめたあとの Cookie を入れる
+      const [o] = await query<{ id: number }>("SELECT id FROM core.users WHERE email = 'owner@zerobit.example'");
+      const token = await customerTokenForTest(o.id, u.id, "dummy.screen@example.com");
+      const problems = await screens.operate(
+        screens.visitor,
+        path,
+        async (page) => {
+          await page.context().addCookies([{ name: "zb_customer", value: token, url: `${new URL(page.url()).origin}/r` }]);
+          await page.reload({ waitUntil: "networkidle" });
+          await page.getByLabel("Amazon の注文番号").fill("503-0000000-0000778");
+          await page.getByRole("button", { name: "この製品を登録する" }).click();
+          await page.getByText("登録を受け付けました").waitFor();
+          await page.getByLabel("Amazon の注文番号").fill(orderNo);
+          await page.getByRole("button", { name: "この製品を登録する" }).click();
+          await page.getByText("製品登録済み").waitFor();
+          await page.getByText("残り 5").waitFor(); // 1年と180日
+        },
+        { width: 390 },
+      );
+      expect(problems).toEqual([]);
+    } finally {
+      await setOpen("null");
+    }
   });
 
   it("製品シリアルがちがえば、中身を出さずに入れ直しを案内する。ない番号でも同じ", async () => {

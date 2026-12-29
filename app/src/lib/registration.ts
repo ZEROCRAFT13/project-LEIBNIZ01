@@ -38,6 +38,12 @@ type Match = { kind: "wait" } | { kind: "mismatch" } | { kind: "ok"; shippedOn: 
 
 const openedOn = async (c: PoolClient) => (await c.query<{ v: string | null }>(`SELECT value #>> '{}' AS v FROM core.settings WHERE key = 'registration_open_date'`)).rows[0]?.v ?? null;
 
+/** お客様の製品登録を受け付けているか */
+export async function registrationOpen(): Promise<boolean> {
+  const [r] = await query<{ v: string | null }>(`SELECT value #>> '{}' AS v FROM core.settings WHERE key = 'registration_open_date'`);
+  return Boolean(r?.v && r.v <= todayJst()); // 今日の日付は、DB を読んだあとに見る（先に見ると、画面を前もって作るときに止まる）
+}
+
 async function linkOf(c: PoolClient, unitId: number): Promise<Link | null> {
   const r = await c.query<Link>(
     `SELECT o.id AS "orderId", o.external_order_no AS "orderNo", o.is_fba AS "isFba", o.status
