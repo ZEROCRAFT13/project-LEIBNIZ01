@@ -7,6 +7,7 @@ import { stepListingsImport } from "@/lib/amazon/listings-report";
 import { stepShipmentImport } from "@/lib/amazon/shipment-report";
 import { stepTrafficImport } from "@/lib/amazon/traffic-report";
 import { ensureVarianceTask } from "@/lib/listing/variance";
+import { settlePendingRegistrations } from "@/lib/registration";
 
 // FBA の在庫と販売ペースの取り込み（Cloud Scheduler から1時間ごとに呼ぶ）。
 // あわせて、自社出荷の作り置き・出品数の直しの ToDo を見直す（lib/fbm-plan.ts）。
@@ -39,6 +40,13 @@ export async function POST(request: NextRequest) {
   } catch {
     // 次の回にやり直す
   }
+  // 発送の記録を待っている製品登録を、確かめ直す
+  let registrations = null;
+  try {
+    registrations = await settlePendingRegistrations();
+  } catch {
+    // 次の回にやり直す
+  }
   // 毎月初め：先月の見込みと実績の差を確認する ToDo（月に1回）
   try {
     await ensureVarianceTask();
@@ -57,5 +65,5 @@ export async function POST(request: NextRequest) {
   } catch {
     // 次の回にやり直す
   }
-  return Response.json({ ...r, fbmPlan, listings, traffic, shipments }, { status: r.ok ? 200 : 502 });
+  return Response.json({ ...r, fbmPlan, listings, traffic, shipments, registrations }, { status: r.ok ? 200 : 502 });
 }

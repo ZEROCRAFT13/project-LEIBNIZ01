@@ -47,7 +47,7 @@ export type DraftContext = {
   subject: string;
   messages: { direction: "in" | "out"; at: Date; text: string }[];
   unit: { mgmtNo: string; skuName: string; status: string; warrantyStart: string | null; warrantyEnd: string | null } | null;
-  order: { orderNo: string; isFba: boolean; orderedAt: Date; deliveredAt: Date | null } | null;
+  order: { orderNo: string; isFba: boolean; orderedAt: Date | null; deliveredAt: Date | null } | null;
 };
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…（以下略）` : s);
@@ -73,7 +73,8 @@ export function buildDraftInput(ctx: DraftContext, today: string): string {
   }
   if (ctx.order) {
     head.push(
-      `店の記録・注文：注文番号 ${ctx.order.orderNo}、${ctx.order.isFba ? "Amazon から発送" : "店から発送"}、注文日 ${ymd(ctx.order.orderedAt)}` +
+      `店の記録・注文：注文番号 ${ctx.order.orderNo}、${ctx.order.isFba ? "Amazon から発送" : "店から発送"}` +
+        (ctx.order.orderedAt ? `、注文日 ${ymd(ctx.order.orderedAt)}` : "") +
         (ctx.order.deliveredAt ? `、配達日 ${ymd(ctx.order.deliveredAt)}` : ""),
     );
   }
