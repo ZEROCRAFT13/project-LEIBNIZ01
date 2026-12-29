@@ -1,0 +1,32 @@
+import "server-only";
+import { query, withActor, type Actor } from "@/lib/db";
+import { parseExtension } from "@/lib/warranty-calc";
+
+// 製品登録で延びる保証の長さの設定（標準とシリーズごと。仕様書 F4）。計算は core.v_unit_warranty が行う
+
+export type WarrantySettings = { standard: string | null; series: { id: number; name: string; extension: string | null }[] };
+type R = { ok: boolean; message: string };
+
+export async function getWarrantySettings(): Promise<WarrantySettings> {
+  const [[s], series] = await Promise.all([
+    query<{ v: string | null }>(`SELECT value #>> '{}' AS v FROM core.settings WHERE key = 'warranty_extension'`),
+    query<{ id: number; name: string; extension: string | null }>(
+      `SELECT id::int AS id, name, warranty_extension AS extension FROM core.listing_series ORDER BY sort_order, id`,
+    ),
+  ]);
+  return { standard: s?.v ?? null, series };
+}
+
+/** 標準（seriesId なし）か、シリーズの値を保存する。シリーズは空にすると標準に戻る */
+export async function saveExtension(actor: Actor, seriesId: number | null, n: unknown, unit: unknown): Promise<R> {
+  const p = parseExtension(n, unit);
+  if (!p.ok) return p;
+  if (seriesId === null) {
+    if (p.value === null) return { ok: false, message: "標準は空にできません。延ばさないときは 0 を入れてください。" };
+    await withActor(actor, (c) => c.query(`UPDATE core.settings SET value = to_jsonb($1::text) WHERE key = 'warranty_extension'`, [p.value]));
+  } else {
+    const r = await withActor(actor, (c) => c.query(`UPDATE core.listing_series SET warranty_extension = $2 WHERE id = $1`, [seriesId, p.value]));
+    if (r.rowCount !== 1) return { ok: false, message: "そのシリーズはありません。" };
+  }
+  return { ok: true, message: p.value === null ? "標準を使うようにしました。" : "保存しました。これから登録する分に使います。" };
+}
