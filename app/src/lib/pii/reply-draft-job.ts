@@ -42,7 +42,7 @@ async function draftContext(conversationId: number): Promise<DraftContext | { er
       )
     : [];
   const [order] = c.order_id
-    ? await query<{ external_order_no: string; is_fba: boolean; ordered_at: Date; delivered_at: Date | null }>(
+    ? await query<{ external_order_no: string; is_fba: boolean; ordered_at: Date | null; delivered_at: Date | null }>(
         `SELECT external_order_no, is_fba, ordered_at, delivered_at FROM core.orders WHERE id = $1`,
         [c.order_id],
       )

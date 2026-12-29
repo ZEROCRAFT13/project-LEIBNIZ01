@@ -109,7 +109,7 @@ export type UnitTrace = {
     channel: string;
     externalOrderNo: string;
     isFba: boolean;
-    orderedAt: Date;
+    orderedAt: Date | null;
     linkMethod: string;
   } | null;
   registration: { registeredAt: Date; verification: string } | null;
@@ -375,7 +375,7 @@ export async function getUnitTrace(rawMgmtNo: string): Promise<UnitTrace | null>
     shippedAt: unit.shipped_at,
     shipDestination: unit.ship_destination,
     order:
-      unit.external_order_no && unit.channel && unit.ordered_at && unit.link_method
+      unit.external_order_no && unit.channel && unit.link_method
         ? {
             channel: unit.channel,
             externalOrderNo: unit.external_order_no,
