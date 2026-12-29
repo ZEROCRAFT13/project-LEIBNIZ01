@@ -1,4 +1,5 @@
 import "server-only";
+import { extensionLabel } from "@/lib/warranty-calc";
 import { normalizeSearch } from "@/lib/codes";
 import { query } from "@/lib/db";
 import { todayJst } from "@/lib/format";
@@ -160,12 +161,6 @@ export function partTotals(parts: Pick<TracePart, "costInclTax" | "boxKept">[]) 
 export function warrantyState(end: string | null, today: string = todayJst()): UnitTrace["warranty"]["state"] {
   if (end == null) return "not_started";
   return today <= end ? "active" : "expired";
-}
-
-/** DB の「180 days」「12 months」を、画面の言葉にする */
-export function extensionLabel(v: string | null): string | null {
-  const m = v?.match(/^(\d+) (days|months)$/);
-  return m ? `${m[1]}${m[2] === "days" ? "日" : "か月"}` : null;
 }
 
 export async function getUnitTrace(rawMgmtNo: string): Promise<UnitTrace | null> {

@@ -85,6 +85,7 @@ const SCREENS: Screen[] = [
   { name: "自社用の部品", path: "/internal", heading: "自社用の部品と機器" },
   { name: "書類", path: "/documents", heading: "書類" },
   { name: "設定", path: "/settings", heading: "設定" },
+  { name: "保証の設定", path: "/settings/warranty", heading: "保証", contains: ["標準", "シリーズごと"] },
   { name: "Gmail の取り込み", path: "/settings/gmail", heading: /Gmail/, contains: ["ショップごとの結果"] },
 ];
 

@@ -90,6 +90,15 @@ async function SettingsMenu() {
       </li>
       <li>
         <Link
+          href="/settings/warranty"
+          className="flex flex-col gap-1 rounded-lg border border-stone-300 bg-white p-5 hover:border-blue-700"
+        >
+          <span className="font-bold">保証</span>
+          <span className="text-sm text-stone-600">製品登録で延びる長さを、標準とシリーズごとに決める</span>
+        </Link>
+      </li>
+      <li>
+        <Link
           href="/settings/inbox"
           className="flex flex-col gap-1 rounded-lg border border-stone-300 bg-white p-5 hover:border-blue-700"
         >
