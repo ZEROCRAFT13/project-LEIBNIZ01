@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { connection } from "next/server";
 import { Suspense } from "react";
 import { Loading } from "@/components/ui";
 import { brandName } from "@/lib/brand";
@@ -50,6 +51,7 @@ export default function PrivacyPage() {
 }
 
 async function Contact() {
+  await connection(); // 開かれたときに読む（ビルドのときは DB がない）
   const c = await getCompanyProfile();
   return (
     <div className="flex flex-col gap-2 text-sm leading-7">
