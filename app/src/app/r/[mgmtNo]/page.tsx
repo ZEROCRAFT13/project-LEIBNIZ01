@@ -1,26 +1,40 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
+import { Loading } from "@/components/ui";
 import { brandName } from "@/lib/brand";
+import { productName } from "@/lib/product-page";
+import { ProductDetailView } from "./detail";
 
-// 本体のシールの QR から、お客様が開くページ（ログインなし）。製品登録ができるまでは「準備中」だけを出す。
-// 番号が本物かどうかを外から試せないように、DB は見ず、どの番号でも同じものを出す。
+// 本体のシールの QR から、お客様が開くページ（ログインなし。仕様書 F4）。
+// 管理番号だけなら機種名と製品シリアルの入力欄、製品シリアルも合えば、搭載パーツと保証の残り日数を出す。
 export const metadata: Metadata = {
-  title: "製品登録",
-  description: "製品登録のページ",
+  title: "製品のページ",
+  description: "搭載パーツと保証の期限を確かめるページ",
   robots: { index: false, follow: false },
 };
 
-export default function ProductPage() {
+export default function ProductPage({ params }: PageProps<"/r/[mgmtNo]">) {
   return (
-    <main className="mx-auto flex w-full max-w-md flex-1 flex-col gap-5 px-5 py-12">
+    <main className="mx-auto flex w-full max-w-md flex-1 flex-col gap-5 px-5 py-10">
       <p className="font-bold text-stone-600">{brandName()}</p>
-      <h1 className="text-2xl font-bold">製品登録のページは準備中です</h1>
-      <p className="leading-7">
-        お買い上げいただき、ありがとうございます。ただいま、このページで製品登録ができるように準備しています。
+      <Suspense fallback={<Loading />}>
+        <Product params={params} />
+      </Suspense>
+      <p className="text-sm leading-7 text-stone-600">
+        製品登録は準備中です。QR コードのシールは、製品登録やお問い合わせのときに使います。はがさずに、そのままお使いください。
       </p>
-      <p className="leading-7">
-        QR コードのシールは、製品登録やお問い合わせのときに使います。はがさずに、そのままお使いください。
-      </p>
-      <p className="leading-7">製品についてのお問い合わせは、ご購入になった店舗の窓口へお願いいたします。</p>
+      <p className="text-sm leading-7 text-stone-600">製品についてのお問い合わせは、ご購入になった店舗の窓口へお願いいたします。</p>
     </main>
+  );
+}
+
+async function Product({ params }: { params: Promise<{ mgmtNo: string }> }) {
+  const { mgmtNo } = await params;
+  const name = await productName(mgmtNo);
+  return (
+    <>
+      <h1 className="text-2xl font-bold">{name ?? "製品のページ"}</h1>
+      <ProductDetailView mgmtNo={mgmtNo} />
+    </>
   );
 }
