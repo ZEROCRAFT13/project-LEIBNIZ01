@@ -89,6 +89,7 @@ async function Labels({ searchParams }: { searchParams: PageProps<"/labels/print
               {LABEL_LENGTH_MM}mm にして「適用」を押す（テープの幅を変えたときも、ここを変える）
             </li>
             <li>「本体のカセットがアプリケーションで選んだものと一致しません」と出たら、その用紙サイズがテープとちがっている。「キャンセル」で閉じて直し、この画面を開き直してから刷る</li>
+            <li>シールがテープ2本に割れて出るときは、用紙サイズが「{width}mm×2」になっている。「×2」の付かない {width}mm を選び直す</li>
             <li>はじめは1枚だけ刷って、QR がスマホや読み取り機で読めるか確かめる</li>
           </ul>
         </details>
