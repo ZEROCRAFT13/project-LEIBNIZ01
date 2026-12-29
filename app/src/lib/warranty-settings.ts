@@ -4,17 +4,18 @@ import { parseExtension } from "@/lib/warranty-calc";
 
 // 製品登録で延びる保証の長さの設定（標準とシリーズごと。仕様書 F4）。計算は core.v_unit_warranty が行う
 
-export type WarrantySettings = { standard: string | null; series: { id: number; name: string; extension: string | null }[] };
+export type WarrantySettings = { standard: string | null; openDate: string | null; series: { id: number; name: string; extension: string | null }[] };
 type R = { ok: boolean; message: string };
 
 export async function getWarrantySettings(): Promise<WarrantySettings> {
-  const [[s], series] = await Promise.all([
+  const [[s], [open], series] = await Promise.all([
     query<{ v: string | null }>(`SELECT value #>> '{}' AS v FROM core.settings WHERE key = 'warranty_extension'`),
+    query<{ v: string | null }>(`SELECT value #>> '{}' AS v FROM core.settings WHERE key = 'registration_open_date'`),
     query<{ id: number; name: string; extension: string | null }>(
       `SELECT id::int AS id, name, warranty_extension AS extension FROM core.listing_series ORDER BY sort_order, id`,
     ),
   ]);
-  return { standard: s?.v ?? null, series };
+  return { standard: s?.v ?? null, openDate: open?.v ?? null, series };
 }
 
 /** 標準（seriesId なし）か、シリーズの値を保存する。シリーズは空にすると標準に戻る */
@@ -29,4 +30,16 @@ export async function saveExtension(actor: Actor, seriesId: number | null, n: un
     if (r.rowCount !== 1) return { ok: false, message: "そのシリーズはありません。" };
   }
   return { ok: true, message: p.value === null ? "標準を使うようにしました。" : "保存しました。これから登録する分に使います。" };
+}
+
+/** 製品登録の受付を始める日。空にすると受付を止める。ready は、確認コードのメールを送れる環境か */
+export async function saveOpenDate(actor: Actor, raw: unknown, ready: boolean): Promise<R> {
+  const day = typeof raw === "string" ? raw.trim() : "";
+  if (day !== "") {
+    const t = /^\d{4}-\d{2}-\d{2}$/.test(day) ? new Date(`${day}T00:00:00Z`) : null;
+    if (!t || Number.isNaN(t.getTime()) || t.toISOString().slice(0, 10) !== day) return { ok: false, message: "日付を選んでください。" };
+    if (!ready) return { ok: false, message: "確認コードのメールを送れないので、受付を始められません。「設定 → Gmail」で、送信も許してつないでください。" };
+  }
+  await withActor(actor, (c) => c.query(`UPDATE core.settings SET value = $1::jsonb WHERE key = 'registration_open_date'`, [JSON.stringify(day || null)]));
+  return { ok: true, message: day ? `${day} から製品登録を受け付けます。` : "製品登録の受付を止めました。" };
 }
