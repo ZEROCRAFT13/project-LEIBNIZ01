@@ -5,14 +5,16 @@ import { Card, Tag } from "@/components/ui";
 import { label, partCategoryLabel } from "@/lib/labels";
 import type { ProductDetail } from "@/lib/product-page";
 import { parseProductSerial, serialFromHash } from "@/lib/product-page-calc";
-import { lookUpProduct } from "./actions";
+import { lookUpProduct, type CustomerView } from "./actions";
+import { RegisterCard } from "./register";
 
 const NOT_FOUND = "製品シリアルが合いません。本体のシールの「S/N」の12文字を確かめて、もう一度入れてください。";
 
 /** 製品シリアルが分かったら中身を出す。本体の QR から来たときは、URL の # の後ろから読む */
 export function ProductDetailView({ mgmtNo }: { mgmtNo: string }) {
   const [serial, setSerial] = useState("");
-  const [detail, setDetail] = useState<ProductDetail | null>(null);
+  const [detail, setDetail] = useState<CustomerView | null>(null);
+  const [shown, setShown] = useState("");
   const [error, setError] = useState("");
   const [pending, start] = useTransition();
 
@@ -22,6 +24,7 @@ export function ProductDetailView({ mgmtNo }: { mgmtNo: string }) {
       try {
         const d = await lookUpProduct(mgmtNo, s);
         setDetail(d);
+        setShown(s);
         setError(d ? "" : NOT_FOUND);
       } catch {
         setError("読み込めませんでした。通信を確かめて、もう一度お試しください。");
@@ -35,7 +38,14 @@ export function ProductDetailView({ mgmtNo }: { mgmtNo: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  if (detail) return <Detail d={detail} />;
+  if (detail) {
+    return (
+      <>
+        {detail.registration && <RegisterCard mgmtNo={mgmtNo} serial={shown} view={detail.registration} signedIn={detail.signedIn} reload={() => look(shown)} />}
+        <Detail d={detail} />
+      </>
+    );
+  }
   return (
     <form
       onSubmit={(e) => {

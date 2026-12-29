@@ -5,7 +5,7 @@ import { getGmailConnection, getGmailAccess } from "@/lib/gmail/connection";
 import { gmailGet, gmailSend, type Fetch, type GmailConfig } from "@/lib/gmail/client";
 import { encryptPii, hashPii, type PiiKeys } from "@/lib/pii/crypto";
 import { CODE_ATTEMPTS, CODE_MINUTES, codeMail, parseCode, parseCustomerEmail, SEND_LIMITS, SESSION_DAYS } from "@/lib/pii/customer-login-calc";
-import { piiKeys, piiQuery, withPiiActor } from "@/lib/pii/db";
+import { piiKeys, piiQuery, piiReady, withPiiActor } from "@/lib/pii/db";
 import { buildReplyMime, canSendAs, newMessageId } from "@/lib/pii/reply-calc";
 
 // お客様の本人確認（仕様書 F4）。メールに届く6桁のコードで確かめ、お客様用のログインを作る。
@@ -21,6 +21,11 @@ const codeHash = (keys: PiiKeys, emailHash: Buffer, code: string) =>
   createHmac("sha256", keys.hash).update("customer-code:").update(emailHash).update(code).digest();
 const tokenHash = (token: string) => createHash("sha256").update(token).digest();
 
+/** 確認コードのメールを送れる環境か（個人情報の窓口と、送信を許した Gmail） */
+export async function customerLoginReady(config: GmailConfig | null): Promise<boolean> {
+  return Boolean(config) && piiReady() && Boolean((await getGmailConnection())?.canSend);
+}
+
 /** 確認コードを作ってメールで送る */
 export async function requestCode(unitId: number, rawEmail: unknown, deps: MailDeps): Promise<Result> {
   const email = parseCustomerEmail(rawEmail);
@@ -28,8 +33,8 @@ export async function requestCode(unitId: number, rawEmail: unknown, deps: MailD
   const { config, inboxAddresses } = deps;
   const f = deps.f ?? fetch;
   const failed = { ok: false as const, message: "確認コードを送れませんでした。時間をおいて、もう一度お試しください。" };
-  const conn = config && (await getGmailConnection());
-  if (!config || !conn?.canSend) return failed;
+  const conn = config && piiReady() && (await getGmailConnection());
+  if (!config || !conn || !conn.canSend) return failed;
   const from = inboxAddresses?.[0] ?? conn.email;
 
   const keys = piiKeys();
@@ -128,7 +133,7 @@ export async function verifyCode(rawEmail: unknown, rawCode: unknown, agreed: bo
 
 /** ログイン中のお客様。鍵がない・期限切れ・ログアウト済みなら null */
 export async function findCustomer(token: string | undefined): Promise<{ customerId: number } | null> {
-  if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
+  if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token) || !piiReady()) return null;
   const [r] = await piiQuery<{ customerId: number }>(
     `SELECT customer_id AS "customerId" FROM pii.customer_sessions WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now()`,
     [tokenHash(token)],
