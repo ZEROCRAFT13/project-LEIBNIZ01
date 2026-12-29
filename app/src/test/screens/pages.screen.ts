@@ -155,13 +155,23 @@ describe("シールの印刷", () => {
 });
 
 describe("お客様が、シールの QR から開くページ", () => {
-  it.each(["/r/ZB-2610-0045#k=7KQ2M9XH4RTA", "/r/ZB-9999-9999"])("%s：ログインなしで、どの番号でも同じ「準備中」が出る（スマホの幅）", async (path) => {
-    expect(await screens.open(screens.visitor, path, { width: 390 })).toEqual({
-      at: path,
-      headings: ["製品登録のページは準備中です"],
-      overflow: 0,
-      problems: [],
-    });
+  const guest = (path: string, contains: string[]) => screens.open(screens.visitor, path, { width: 390, contains });
+
+  it("管理番号だけなら、機種名と製品シリアルの入力欄だけ（スマホの幅）", async () => {
+    const path = "/r/ZB-2609-0118";
+    expect(await guest(path, ["製品シリアル", "製品登録は準備中です"])).toEqual({ at: path, headings: ["ゲーミングPC RTX 5070 / Ryzen 7"], overflow: 0, problems: [] });
+  });
+
+  it("本体の QR（製品シリアル入り）なら、搭載パーツと保証の残り日数が出る", async () => {
+    const [u] = await query<{ s: string }>("SELECT product_serial AS s FROM core.units WHERE mgmt_no = 'ZB-2609-0118'");
+    const path = `/r/ZB-2609-0118#k=${u.s}`;
+    expect(await guest(path, ["搭載パーツ", "残り ", "2028-03-22 まで", "製品登録済み"])).toMatchObject({ overflow: 0, problems: [] });
+  });
+
+  it("製品シリアルがちがえば、中身を出さずに入れ直しを案内する。ない番号でも同じ", async () => {
+    for (const no of ["ZB-2609-0118", "ZB-9999-9999"]) {
+      expect(await guest(`/r/${no}#k=7KQ2M9XH4RTA`, ["製品シリアルが合いません"])).toMatchObject({ overflow: 0, problems: [] });
+    }
   });
 
   it("ほかの画面は、ログインに回る", async () => {
