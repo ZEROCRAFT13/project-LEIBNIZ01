@@ -64,7 +64,7 @@ describe("返信の下書き（ローカルLLM）", () => {
     expect(job.kind).toBe("draft_reply");
     expect(job.messages[1].content).toContain("昨日届いたPCの電源が入りません。");
     expect(job.messages[1].content).toContain("管理番号 ZB-2608-0077");
-    expect(job.messages[1].content).toContain("保証の期限 2027-08-24");
+    expect(job.messages[1].content).toContain("保証の期限 2027-08-27");
     expect((await replyDraftJob(id))?.status).toBe("claimed");
 
     const reply = "お客様\n\nお問い合わせいただき、ありがとうございます。\n電源ケーブルがしっかり挿さっているか、ご確認いただけますでしょうか。\n\nどうぞよろしくお願いいたします。";

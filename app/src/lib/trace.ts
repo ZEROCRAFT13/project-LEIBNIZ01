@@ -115,7 +115,10 @@ export type UnitTrace = {
   warranty: {
     start: string | null;
     end: string | null;
+    /** 基本の月数。製品登録で延びる分は入らない */
     months: number;
+    /** 製品登録で延びた長さ（例「180日」）。延びていなければ null */
+    extension: string | null;
     state: "active" | "expired" | "not_started";
   };
   parts: TracePart[];
@@ -159,6 +162,12 @@ export function warrantyState(end: string | null, today: string = todayJst()): U
   return today <= end ? "active" : "expired";
 }
 
+/** DB の「180 days」「12 months」を、画面の言葉にする */
+export function extensionLabel(v: string | null): string | null {
+  const m = v?.match(/^(\d+) (days|months)$/);
+  return m ? `${m[1]}${m[2] === "days" ? "日" : "か月"}` : null;
+}
+
 export async function getUnitTrace(rawMgmtNo: string): Promise<UnitTrace | null> {
   const mgmtNo = normalizeQuery(rawMgmtNo);
 
@@ -178,6 +187,7 @@ export async function getUnitTrace(rawMgmtNo: string): Promise<UnitTrace | null>
     warranty_start: string | null;
     warranty_end: string | null;
     warranty_months: number;
+    warranty_extension: string | null;
     channel: string | null;
     external_order_no: string | null;
     is_fba: boolean | null;
@@ -190,7 +200,7 @@ export async function getUnitTrace(rawMgmtNo: string): Promise<UnitTrace | null>
             u.assembled_at, ua.display_name AS assembled_by,
             u.inspected_at, ui.display_name AS inspected_by,
             u.shipped_at, u.ship_destination,
-            w.warranty_start, w.warranty_end, w.warranty_months,
+            w.warranty_start, w.warranty_end, w.warranty_months, w.warranty_extension,
             o.channel, o.external_order_no, o.is_fba, o.ordered_at, ou.link_method,
             pr.registered_at, pr.verification
        FROM core.units u
@@ -387,6 +397,7 @@ export async function getUnitTrace(rawMgmtNo: string): Promise<UnitTrace | null>
       start: unit.warranty_start,
       end: unit.warranty_end,
       months: unit.warranty_months,
+      extension: extensionLabel(unit.warranty_extension),
       state: warrantyState(unit.warranty_end),
     },
     parts,

@@ -22,7 +22,7 @@ const api: ReportsApi = {
   },
 };
 const file = (...rows: string[]) => ["shipment-date\tsku\tquantity\tamazon-order-id\tship-city\tship-postal-code", ...rows].join("\n");
-const saved = () => query(`SELECT order_no, seller_sku, shipped_at, qty FROM core.fba_customer_shipments ORDER BY shipped_at`);
+const saved = () => query(`SELECT order_no, seller_sku, shipped_at, qty FROM core.fba_customer_shipments WHERE seller_sku = 'ZB-T-FBA' ORDER BY shipped_at`);
 const openTasks = async () => (await query(`SELECT 1 FROM core.tasks WHERE source_ref = 'amazon-fba-shipments' AND status NOT IN ('done', 'cancelled')`)).length;
 const A = "503-0000000-0000901\tダミー市\t000-0000";
 const B = "503-0000000-0000902\tダミー市\t000-0000";

@@ -147,16 +147,11 @@ RESET ROLE;
 SET ROLE zb_app;
 SELECT pg_temp.check((SELECT customer_no FROM core.customers WHERE id = 1) = 'C-000001', '顧客番号が発行される');
 INSERT INTO core.product_registrations (unit_id, customer_id, order_id, verification) VALUES (1, 1, 1, 'verified');
-UPDATE core.units SET warranty_months = 24 WHERE id = 1;
 SELECT pg_temp.check(
-  (SELECT warranty_start = '2026-10-20' AND warranty_end = '2028-10-20' AND registered
-     FROM core.v_unit_warranty WHERE unit_id = 1),
-  '保証は注文日から起算し、登録で2年になる');
-SELECT pg_temp.check(
-  (SELECT warranty_start = '2026-10-05' FROM core.v_unit_warranty WHERE unit_id = 2),
-  '注文が分からない個体は自社の出荷日から起算');
+  (SELECT registered FROM core.v_unit_warranty WHERE unit_id = 1),
+  '登録した個体が分かる（保証の数え方は 0099）');
 
--- DBの時刻設定が UTC でも、日本時間の深夜の注文は日本の日付で数える（0003）
+-- DBの時刻設定が UTC でも、管理番号の年月は日本の日付で数える（0003。保証の日付は 0099）
 SET TIME ZONE 'UTC';
 INSERT INTO core.orders (channel, external_order_no, is_fba, ordered_at, total_amount)
 VALUES ('amazon', '250-0000000-0000002', true, '2026-09-30 01:00+09', 349800);
@@ -164,9 +159,6 @@ INSERT INTO core.order_lines (order_id, sku_id, description, qty, unit_price)
 SELECT id, 1, 'ZB-G5070-R7', 1, 349800 FROM core.orders WHERE external_order_no = '250-0000000-0000002';
 INSERT INTO core.order_units (order_id, unit_id, link_method)
 SELECT id, 2, 'support' FROM core.orders WHERE external_order_no = '250-0000000-0000002';
-SELECT pg_temp.check(
-  (SELECT warranty_start = '2026-09-30' FROM core.v_unit_warranty WHERE unit_id = 2),
-  '日本時間 9/30 1:00 の注文は、DBがUTCでも 9/30 起算になる');
 SELECT pg_temp.check(core.next_mgmt_no('2026-10-01') LIKE 'ZB-2610-%', '管理番号の年月は渡した日付（日本時間）で決まる');
 RESET TIME ZONE;
 

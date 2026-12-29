@@ -1,20 +1,22 @@
 // 返信の下書き（ローカルLLM）に渡す文と、答えの確かめ方（DB・通信なし。文面は作ったダミー）
 import { describe, expect, it } from "vitest";
-import { buildDraftInput, parseDraftOutput, REPLY_DRAFT_PROMPT, warrantyUntil } from "./reply-draft-calc";
+import { buildDraftInput, parseDraftOutput, REPLY_DRAFT_PROMPT } from "./reply-draft-calc";
 
 const base = {
   channel: "amazon" as const,
   subject: "注文 250-1100223-0000077 について",
   messages: [{ direction: "in" as const, at: new Date("2026-12-15T03:00:00Z"), text: "昨日届いたPCの電源が入りません。" }],
-  unit: { mgmtNo: "ZB-2609-0118", skuName: "ゲーミングPC RTX 5060", status: "shipped", shippedAt: new Date("2026-01-10T03:00:00Z"), warrantyMonths: 12 },
+  unit: { mgmtNo: "ZB-2609-0118", skuName: "ゲーミングPC RTX 5060", status: "shipped", warrantyStart: "2026-01-10", warrantyEnd: "2027-01-10" },
   order: { orderNo: "250-1100223-0000077", isFba: true, orderedAt: new Date("2026-01-08T03:00:00Z"), deliveredAt: new Date("2026-01-12T03:00:00Z") },
 };
 
 describe("返信の下書きに渡す文", () => {
-  it("保証の期限はプログラムで計算し、期間内かも書く", () => {
-    expect(warrantyUntil(new Date("2026-01-10T03:00:00Z"), 12)).toBe("2027-01-10");
-    expect(warrantyUntil(null, 12)).toBeNull();
+  it("保証の期限は計算済みの値を書き、期間内かも書く。分からなければ、分からないと書く", () => {
+    const unknown = buildDraftInput({ ...base, unit: { ...base.unit, warrantyStart: null, warrantyEnd: null } }, "2026-12-16");
+    expect(unknown).toContain("保証の期限は分からない");
+    expect(unknown).not.toContain("お客様への発送日");
     const t = buildDraftInput(base, "2026-12-16");
+    expect(t).toContain("お客様への発送日 2026-01-10");
     expect(t).toContain("保証の期限 2027-01-10（保証期間内）");
     expect(t).toContain("管理番号 ZB-2609-0118");
     expect(t).toContain("注文番号 250-1100223-0000077、Amazon から発送、注文日 2026-01-08、配達日 2026-01-12");
