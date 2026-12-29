@@ -81,14 +81,14 @@ describe("検索", () => {
 });
 
 describe("個体1台の履歴", () => {
-  it("ZB-2609-0118: 部品9点・原価 269,280円・元箱3点・登録で2年保証", async () => {
+  it("ZB-2609-0118: 部品9点・原価 269,280円・元箱3点・登録で180日延びる", async () => {
     const t = await getUnitTrace("ZB-2609-0118");
     expect(t).not.toBeNull();
     if (!t) return;
     expect(t.parts).toHaveLength(9);
     expect(t.parts.map((p) => p.slot)).toEqual(["CPU", "GPU", "MB", "MEMORY", "SSD", "PSU", "COOLER", "CASE", "OS"]);
     expect(t.totals).toEqual({ partsCostInclTax: 269280, boxesKept: 3 });
-    expect(t.warranty).toMatchObject({ start: "2026-09-23", end: "2028-09-23", months: 24 });
+    expect(t.warranty).toMatchObject({ start: "2026-09-24", end: "2028-03-22", months: 12, extension: "180日" });
     expect(t.order).toMatchObject({ externalOrderNo: "250-7712045-0003390", isFba: true, linkMethod: "product_registration" });
     expect(t.registration?.verification).toBe("verified");
     expect(t.assembledBy).toBe("佐藤（バイト）");
@@ -122,9 +122,9 @@ describe("個体1台の履歴", () => {
     expect(t.totals.partsCostInclTax).toBe(269280);
   });
 
-  it("ZB-2608-0077: 問い合わせで注文と紐づけた個体は、注文日から1年保証", async () => {
+  it("ZB-2608-0077: 問い合わせで注文と紐づけた個体は、Amazon の発送日から1年保証", async () => {
     const t = await getUnitTrace("ZB-2608-0077");
-    expect(t?.warranty).toMatchObject({ start: "2026-08-26", end: "2027-08-26", months: 12 });
+    expect(t?.warranty).toMatchObject({ start: "2026-08-27", end: "2027-08-27", months: 12, extension: null });
     expect(t?.registration).toBeNull();
   });
 

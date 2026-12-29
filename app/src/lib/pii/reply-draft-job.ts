@@ -36,8 +36,8 @@ async function draftContext(conversationId: number): Promise<DraftContext | { er
   );
   if (!msgs.some((m) => m.direction === "in")) return { error: "お客様のメッセージがありません" };
   const [unit] = c.unit_id
-    ? await query<{ mgmt_no: string; name: string; status: string; shipped_at: Date | null; warranty_months: number }>(
-        `SELECT u.mgmt_no, s.name, u.status, u.shipped_at, u.warranty_months FROM core.units u JOIN core.skus s ON s.id = u.sku_id WHERE u.id = $1`,
+    ? await query<{ mgmt_no: string; name: string; status: string; warranty_start: string | null; warranty_end: string | null }>(
+        `SELECT u.mgmt_no, s.name, u.status, w.warranty_start, w.warranty_end FROM core.units u JOIN core.skus s ON s.id = u.sku_id JOIN core.v_unit_warranty w ON w.unit_id = u.id WHERE u.id = $1`,
         [c.unit_id],
       )
     : [];
@@ -61,7 +61,7 @@ async function draftContext(conversationId: number): Promise<DraftContext | { er
       return { direction: m.direction, at: m.sent_at ?? m.created_at, text: m.direction === "in" ? stripQuoted(t) : t };
     }),
     unit: unit
-      ? { mgmtNo: unit.mgmt_no, skuName: unit.name, status: unit.status, shippedAt: unit.shipped_at, warrantyMonths: unit.warranty_months }
+      ? { mgmtNo: unit.mgmt_no, skuName: unit.name, status: unit.status, warrantyStart: unit.warranty_start, warrantyEnd: unit.warranty_end }
       : null,
     order: order ? { orderNo: order.external_order_no, isFba: order.is_fba, orderedAt: order.ordered_at, deliveredAt: order.delivered_at } : null,
   };

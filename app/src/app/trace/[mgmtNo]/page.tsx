@@ -120,11 +120,11 @@ function Summary({ trace }: { trace: UnitTrace }) {
                   {trace.warranty.start} 〜 {trace.warranty.end}
                 </span>
                 <span className="block text-xs text-stone-500">
-                  {trace.warranty.months}か月{trace.registration ? "（登録で延長）" : ""}
+                  {trace.warranty.months}か月{trace.warranty.extension ? ` ＋ 登録で${trace.warranty.extension}` : ""}（お客様への発送日から）
                 </span>
               </>
             ) : (
-              "出荷後に始まる"
+              trace.shipDestination === "fba" ? "Amazon からお客様への発送日が、まだ分からない" : "出荷後に始まる"
             )}
           </Field>
         </dl>

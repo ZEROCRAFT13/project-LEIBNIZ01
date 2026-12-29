@@ -327,13 +327,6 @@ function Row({ k, v }: { k: string; v: string }) {
   );
 }
 
-function warrantyEnd(shippedAt: Date | null, months: number): string {
-  if (!shippedAt) return "—";
-  const d = new Date(shippedAt);
-  d.setMonth(d.getMonth() + months);
-  return ymd(d);
-}
-
 function ContextPanel({ c }: { c: ConversationDetail }) {
   const matched = c.unit || c.order;
   return (
@@ -355,8 +348,8 @@ function ContextPanel({ c }: { c: ConversationDetail }) {
             <div className="font-mono text-xl font-medium">{c.unit.mgmtNo}</div>
             <div className="flex flex-col gap-1.5">
               <Row k="SKU" v={`${c.unit.skuCode}`} />
-              <Row k="出荷" v={ymd(c.unit.shippedAt)} />
-              <Row k="保証期限" v={warrantyEnd(c.unit.shippedAt, c.unit.warrantyMonths)} />
+              <Row k="お客様への発送" v={c.unit.warrantyStart ?? "まだ分からない"} />
+              <Row k="保証期限" v={c.unit.warrantyEnd ?? "—"} />
             </div>
             <Link href={`/trace/${c.unit.mgmtNo}`} className="inline-flex min-h-9 items-center justify-center rounded-md border border-[#cfcfc8] px-3.5 text-sm font-medium text-stone-900 no-underline">
               個体トレース

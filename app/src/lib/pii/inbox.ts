@@ -155,7 +155,7 @@ export type ConversationDetail = {
   messages: InboxMessage[];
   /** 書きかけの返信（下書き・送る途中）。送った返信は messages に入る */
   draft: { id: number; status: "draft" | "approved"; text: string; sendError: string | null; byAi: boolean } | null;
-  unit: { mgmtNo: string; skuCode: string; skuName: string; status: string; shippedAt: Date | null; warrantyMonths: number } | null;
+  unit: { mgmtNo: string; skuCode: string; skuName: string; status: string; warrantyStart: string | null; warrantyEnd: string | null } | null;
   order: { orderNo: string; isFba: boolean; orderedAt: Date; deliveredAt: Date | null; status: string; skus: string[] } | null;
   history: number;
 };
@@ -186,8 +186,8 @@ export async function getConversation(id: number): Promise<ConversationDetail | 
       [id],
     ),
     c.unit_id
-      ? query<{ mgmt_no: string; code: string; name: string; status: string; shipped_at: Date | null; warranty_months: number }>(
-          `SELECT u.mgmt_no, s.code, s.name, u.status, u.shipped_at, u.warranty_months FROM core.units u JOIN core.skus s ON s.id = u.sku_id WHERE u.id = $1`,
+      ? query<{ mgmt_no: string; code: string; name: string; status: string; warranty_start: string | null; warranty_end: string | null }>(
+          `SELECT u.mgmt_no, s.code, s.name, u.status, w.warranty_start, w.warranty_end FROM core.units u JOIN core.skus s ON s.id = u.sku_id JOIN core.v_unit_warranty w ON w.unit_id = u.id WHERE u.id = $1`,
           [c.unit_id],
         )
       : Promise.resolve([]),
@@ -248,7 +248,7 @@ export async function getConversation(id: number): Promise<ConversationDetail | 
           }
         : null;
     })(),
-    unit: u ? { mgmtNo: u.mgmt_no, skuCode: u.code, skuName: u.name, status: u.status, shippedAt: u.shipped_at, warrantyMonths: u.warranty_months } : null,
+    unit: u ? { mgmtNo: u.mgmt_no, skuCode: u.code, skuName: u.name, status: u.status, warrantyStart: u.warranty_start, warrantyEnd: u.warranty_end } : null,
     order: o
       ? { orderNo: o.external_order_no, isFba: o.is_fba, orderedAt: o.ordered_at, deliveredAt: o.delivered_at, status: o.status, skus: o.skus }
       : null,

@@ -136,7 +136,7 @@ VALUES
    '2026-09-10 10:00+09', 'fba', 12, 'GPUを初期不良で交換済み'),
   ('ZB-2609-0118', pg_temp.sku('ZB-G5070-R7'), 'in_repair',
    pg_temp.usr('sato@zerobit.example'), '2026-09-19 14:00+09', pg_temp.usr('owner@zerobit.example'), '2026-09-20 13:00+09',
-   '2026-09-21 10:00+09', 'fba', 24, NULL),
+   '2026-09-21 10:00+09', 'fba', 12, NULL),
   ('ZB-2609-0119', pg_temp.sku('ZB-G5070-R7'), 'at_fba',
    pg_temp.usr('sato@zerobit.example'), '2026-09-19 17:00+09', pg_temp.usr('owner@zerobit.example'), '2026-09-20 15:00+09',
    '2026-09-21 10:00+09', 'fba', 12, NULL),
@@ -285,6 +285,12 @@ FROM (VALUES ('250-7712045-0003390','ZB-2609-0118','product_registration','2026-
              ('250-1100223-0000077','ZB-2608-0077','support',             '2026-10-12 16:40+09'),
              ('250-5550101-0000102','ZB-2609-0102','support',             '2026-10-01 14:00+09')) AS v(order_no, mgmt_no, method, at)
 JOIN core.orders o ON o.external_order_no = v.order_no;
+
+-- Amazon がお客様へ発送した日（保証はここから数える）
+INSERT INTO core.fba_customer_shipments (order_no, seller_sku, shipped_at, qty) VALUES
+  ('250-1100223-0000077', 'ZB-G5060-R5-FBA', '2026-08-27 08:00+09', 1),
+  ('250-5550101-0000102', 'ZB-G5070-R7-FBA', '2026-09-12 20:00+09', 1),
+  ('250-7712045-0003390', 'ZB-G5070-R7-FBA', '2026-09-24 08:00+09', 1);
 
 INSERT INTO core.product_registrations (unit_id, customer_id, order_id, registered_at, verification)
 SELECT pg_temp.unit('ZB-2609-0118'), 1, o.id, '2026-09-25 10:00+09', 'verified'

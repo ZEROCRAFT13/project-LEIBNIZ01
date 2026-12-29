@@ -46,17 +46,9 @@ export type DraftContext = {
   channel: "amazon" | "gmail";
   subject: string;
   messages: { direction: "in" | "out"; at: Date; text: string }[];
-  unit: { mgmtNo: string; skuName: string; status: string; shippedAt: Date | null; warrantyMonths: number } | null;
+  unit: { mgmtNo: string; skuName: string; status: string; warrantyStart: string | null; warrantyEnd: string | null } | null;
   order: { orderNo: string; isFba: boolean; orderedAt: Date; deliveredAt: Date | null } | null;
 };
-
-/** 保証の期限（出荷日 ＋ 保証の月数）。プログラムで計算する */
-export function warrantyUntil(shippedAt: Date | null, months: number): string | null {
-  if (!shippedAt) return null;
-  const d = new Date(shippedAt);
-  d.setMonth(d.getMonth() + months);
-  return ymd(d);
-}
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…（以下略）` : s);
 
@@ -70,11 +62,11 @@ export function buildDraftInput(ctx: DraftContext, today: string): string {
     `件名：${clip(ctx.subject.replace(/\s+/g, " "), 200) || "（なし）"}`,
   ];
   if (ctx.unit) {
-    const until = warrantyUntil(ctx.unit.shippedAt, ctx.unit.warrantyMonths);
+    const { warrantyStart: start, warrantyEnd: until } = ctx.unit; // 計算は core.v_unit_warranty
     head.push(
       `店の記録・個体：管理番号 ${ctx.unit.mgmtNo}、機種 ${ctx.unit.skuName}、状態 ${unitStatusLabel[ctx.unit.status] ?? ctx.unit.status}` +
-        (ctx.unit.shippedAt ? `、出荷日 ${ymd(ctx.unit.shippedAt)}` : "") +
-        (until ? `、保証の期限 ${until}（${until >= today ? "保証期間内" : "保証期間外"}）` : ""),
+        (start ? `、お客様への発送日 ${start}` : "") +
+        (until ? `、保証の期限 ${until}（${until >= today ? "保証期間内" : "保証期間外"}）` : "、保証の期限は分からない"),
     );
   } else {
     head.push("店の記録・個体：見つかっていない（管理番号が分からない）");
