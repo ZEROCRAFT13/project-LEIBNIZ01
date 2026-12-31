@@ -47,7 +47,7 @@ export type DraftContext = {
   subject: string;
   messages: { direction: "in" | "out"; at: Date; text: string }[];
   unit: { mgmtNo: string; skuName: string; status: string; warrantyStart: string | null; warrantyEnd: string | null } | null;
-  order: { orderNo: string; isFba: boolean; orderedAt: Date | null; deliveredAt: Date | null } | null;
+  order: { orderNo: string; isFba: boolean; /** 直販の注文の、いまの段階（お客様のページに出ているもの） */ progress?: string; orderedAt: Date | null; deliveredAt: Date | null } | null;
 };
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…（以下略）` : s);
@@ -59,7 +59,9 @@ export function buildDraftInput(ctx: DraftContext, today: string): string {
     ctx.channel === "amazon"
       ? "チャネル：Amazon の購入者とのメッセージ（Amazon の決まりで、URL・メールアドレス・電話番号・ほかのサイトの案内は書けない）"
       : ctx.channel === "page"
-        ? "チャネル：製品のページ（お客様は、下の個体のページから書いている。管理番号は聞かなくてよい）"
+        ? ctx.unit === null
+          ? "チャネル：ご注文のページ（お客様は、下の注文のページから書いている。注文番号は聞かなくてよい）"
+          : "チャネル：製品のページ（お客様は、下の個体のページから書いている。管理番号は聞かなくてよい）"
         : "チャネル：メール",
     `件名：${clip(ctx.subject.replace(/\s+/g, " "), 200) || "（なし）"}`,
   ];
@@ -77,7 +79,8 @@ export function buildDraftInput(ctx: DraftContext, today: string): string {
     head.push(
       `店の記録・注文：注文番号 ${ctx.order.orderNo}、${ctx.order.isFba ? "Amazon から発送" : "店から発送"}` +
         (ctx.order.orderedAt ? `、注文日 ${ymd(ctx.order.orderedAt)}` : "") +
-        (ctx.order.deliveredAt ? `、配達日 ${ymd(ctx.order.deliveredAt)}` : ""),
+        (ctx.order.deliveredAt ? `、配達日 ${ymd(ctx.order.deliveredAt)}` : "") +
+        (ctx.order.progress ? `、いまの段階 ${ctx.order.progress}` : ""),
     );
   }
   const lines = ctx.messages.map((m) => `[${m.direction === "in" ? "お客様" : "店"} ${ymd(m.at)}]\n${clip(m.text.trim(), MSG_MAX_CHARS)}`);

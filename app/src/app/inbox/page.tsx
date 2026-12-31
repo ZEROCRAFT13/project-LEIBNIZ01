@@ -33,14 +33,14 @@ const TABS: { ch: InboxChannel; label: string }[] = [
   { ch: "line", label: "LINE" },
   { ch: "amazon", label: "Amazonメッセージ" },
   { ch: "gmail", label: "Gmail" },
-  { ch: "page", label: "製品ページ" },
+  { ch: "page", label: "製品・注文ページ" },
 ];
 
 const CH_INFO: Record<InboxChannel, { info: string; tag: string; tagClass: string }> = {
   line: { info: "LINE 公式アカウントをつなぐと、ここに届きます", tag: "LINE", tagClass: "bg-[#dff0e3] text-[#1b5129]" },
   amazon: { info: "Amazon の通知メールから取り込み · 受け取ってから24時間以内に返信", tag: "Amazon", tagClass: "bg-[#f3e9d6] text-[#5e4210]" },
   gmail: { info: "問い合わせ用のアドレスを集約 · 返信は受け取ったアドレスから", tag: "Gmail", tagClass: "bg-[#e6ecfc] text-[#1a44b8]" },
-  page: { info: "シールの QR のページから届いたお問い合わせ · 返信は同じページに出ます", tag: "製品ページ", tagClass: "bg-stone-200 text-stone-800" },
+  page: { info: "シールの QR のページと、ご注文のページから届いたお問い合わせ · 返信は同じページに出ます", tag: "ページ", tagClass: "bg-stone-200 text-stone-800" },
 };
 
 const ACTION_LABEL: Record<ConversationStatus, string> = {
@@ -342,7 +342,9 @@ function ContextPanel({ c, canErase }: { c: ConversationDetail; canErase: boolea
               ? `「${c.unit.mgmtNo}」の製品のページから、メールアドレスを確かめて送られています`
               : `本文の「${c.unit.mgmtNo}」で個体を照合しました`
             : c.order
-              ? `本文の注文番号で照合しました${c.order.isFba ? "。FBA の注文なので、個体（管理番号）はまだ分かりません" : ""}`
+              ? c.channel === "page"
+                ? "ご注文のページから、注文のメールアドレスを確かめて送られています"
+                : `本文の注文番号で照合しました${c.order.isFba ? "。FBA の注文なので、個体（管理番号）はまだ分かりません" : ""}`
               : "管理番号・注文番号が見つかりませんでした。お客様に本体背面の管理番号（ZB- から始まる番号）を聞いてください"}
         </p>
         {c.unit && (
@@ -366,7 +368,7 @@ function ContextPanel({ c, canErase }: { c: ConversationDetail; canErase: boolea
           <>
             <div className="flex items-center justify-between gap-2 border-t border-[#ededE8] pt-3 first:border-t-0 first:pt-0">
               <h2 className="text-[13px] font-medium text-stone-600">注文</h2>
-              <Tag>{c.order.isFba ? "FBA" : "自社出荷"}</Tag>
+              <Tag>{c.order.isFba ? "FBA" : c.order.direct ? "直販" : "自社出荷"}</Tag>
             </div>
             <div className="font-mono text-base font-medium">{c.order.orderNo}</div>
             <div className="flex flex-col gap-1.5">
@@ -374,8 +376,8 @@ function ContextPanel({ c, canErase }: { c: ConversationDetail; canErase: boolea
               <Row k="注文日" v={ymd(c.order.orderedAt)} />
               <Row k="配達" v={ymd(c.order.deliveredAt)} />
             </div>
-            <Link href={`/trace?q=${encodeURIComponent(c.order.orderNo)}`} className="inline-flex min-h-9 items-center justify-center rounded-md border border-[#cfcfc8] px-3.5 text-sm font-medium text-stone-900 no-underline">
-              注文から探す
+            <Link href={c.order.direct ? `/direct/${c.order.id}` : `/trace?q=${encodeURIComponent(c.order.orderNo)}`} className="inline-flex min-h-9 items-center justify-center rounded-md border border-[#cfcfc8] px-3.5 text-sm font-medium text-stone-900 no-underline">
+              {c.order.direct ? "注文の画面" : "注文から探す"}
             </Link>
           </>
         )}

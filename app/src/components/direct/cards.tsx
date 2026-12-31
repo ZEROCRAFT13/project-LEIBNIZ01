@@ -4,6 +4,8 @@ import { customerBrandName } from "@/lib/brand";
 import { ymdHm } from "@/lib/format";
 import { MAIL_TEXT_VERSION, orderMail, orderMailLabel, sampleMailData, type OrderMailKind } from "@/lib/order-mail-calc";
 import { listOrderMails, listOrderNotices } from "@/lib/order-notices";
+import { codeMail } from "@/lib/pii/customer-login-calc";
+import { noticeMail } from "@/lib/pii/page-inquiry-calc";
 
 // 直販の注文の画面のカード（呼ぶ側で requireManager を先に通す）
 
@@ -84,21 +86,23 @@ export async function MailCard({ orderId, kinds, blocker }: { orderId: number; k
 /** お客様へのメールの文面。代表が確かめて認めるまで、メールは送らない */
 export function MailTextCard({ approved, ceo }: { approved: boolean; ceo: boolean }) {
   const d = sampleMailData(customerBrandName());
+  const mails = [
+    ...(["confirmed", "shipped", "notice"] as const).map((k) => ({ name: orderMailLabel[k], ...orderMail(k, d) })),
+    { name: "お問い合わせの確認コード（お客様がページで頼んだとき、注文のアドレスに自動で送る）", ...codeMail(d.brand, "123456", "ご注文のページ") },
+    { name: "お問い合わせに返信したお知らせ", ...noticeMail(d.brand, d.url, "ご注文のページ") },
+  ];
   return (
     <Card title="お客様へのメールの文面" aside={approved ? "確かめ済み" : "代表がまだ確かめていません（メールは送りません）"}>
       <div className="flex flex-col gap-3 p-5 text-sm">
-        {(["confirmed", "shipped", "notice"] as const).map((k) => {
-          const m = orderMail(k, d);
-          return (
-            <details key={k}>
-              <summary className="cursor-pointer font-medium">{orderMailLabel[k]}</summary>
-              <div className="mt-2 rounded-md border border-stone-300 px-4 py-3 leading-6">
-                <p className="font-bold">{m.subject}</p>
-                <p className="mt-2 whitespace-pre-line break-words">{m.body}</p>
-              </div>
-            </details>
-          );
-        })}
+        {mails.map((m) => (
+          <details key={m.name}>
+            <summary className="cursor-pointer font-medium">{m.name}</summary>
+            <div className="mt-2 rounded-md border border-stone-300 px-4 py-3 leading-6">
+              <p className="font-bold">{m.subject}</p>
+              <p className="mt-2 whitespace-pre-line break-words">{m.body}</p>
+            </div>
+          </details>
+        ))}
         {!approved && ceo && <ApproveMailTextButton version={MAIL_TEXT_VERSION} />}
       </div>
     </Card>

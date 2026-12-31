@@ -10,7 +10,8 @@ import { piiKeys, piiQuery, piiReady, withPiiActor } from "@/lib/pii/db";
 
 // お客様の本人確認（仕様書 F4）。メールに届く6桁のコードで確かめ、お客様用のログインを作る。
 //   ・確認コードのメールは、CLAUDE.md ルール4の例外（代表が承認した定型文だけを自動で送る）
-//   ・頼めるのは、製品シリアルが合った個体のページからだけ（呼ぶ側で確かめて unitId を渡す）。回数にも上限がある
+//   ・頼めるのは、製品シリアルが合った個体のページと、鍵の合った注文のページ（F16。注文に登録されたアドレスにだけ送る）からだけ。
+//     呼ぶ側で確かめて、個体か注文の番号を渡す。回数にも上限がある
 //   ・アドレス・コード・鍵は、ログ・エラーの文・監査ログに出さない
 
 const SYSTEM = { kind: "system" } as const;
@@ -27,9 +28,10 @@ export async function customerLoginReady(config: GmailConfig | null): Promise<bo
 }
 
 /** 確認コードを作ってメールで送る */
-export async function requestCode(unitId: number, rawEmail: unknown, deps: MailDeps): Promise<Result> {
+export async function requestCode(from: number | { orderId: number }, rawEmail: unknown, deps: MailDeps): Promise<Result> {
   const email = parseCustomerEmail(rawEmail);
   if (!email) return { ok: false, message: "メールアドレスの形を確かめてください。" };
+  const [unitId, orderId] = typeof from === "number" ? [from, null] : [null, from.orderId];
   const failed = { ok: false as const, message: "確認コードを送れませんでした。時間をおいて、もう一度お試しください。" };
   if (!(await customerLoginReady(deps.config))) return failed;
 
@@ -43,10 +45,10 @@ export async function requestCode(unitId: number, rawEmail: unknown, deps: MailD
       await c.query<{ recent: boolean; email: number; unit: number; all: number }>(
         `SELECT coalesce(bool_or(email_hash = $1 AND created_at > now() - make_interval(secs => $3)), false) AS recent,
                 count(*) FILTER (WHERE email_hash = $1 AND created_at > now() - interval '1 hour') AS email,
-                count(*) FILTER (WHERE unit_id = $2) AS unit,
+                count(*) FILTER (WHERE unit_id = $2 OR order_id = $4) AS unit,
                 count(*) FILTER (WHERE created_at > now() - interval '1 hour') AS "all"
            FROM pii.customer_codes WHERE created_at > now() - interval '1 day'`,
-        [emailHash, unitId, SEND_LIMITS.waitSeconds],
+        [emailHash, unitId, SEND_LIMITS.waitSeconds, orderId],
       )
     ).rows;
     if (n.recent) return { limited: "確認コードは送ったばかりです。1分ほど待ってから、もう一度お試しください。" };
@@ -56,15 +58,15 @@ export async function requestCode(unitId: number, rawEmail: unknown, deps: MailD
     // 新しいコードを出したら、前のコードは使えなくする
     await c.query(`UPDATE pii.customer_codes SET expires_at = greatest(now(), created_at + interval '1 microsecond') WHERE email_hash = $1 AND used_at IS NULL AND expires_at > now()`, [emailHash]);
     const r = await c.query<{ id: number }>(
-      `INSERT INTO pii.customer_codes (email_hash, unit_id, code_hash, expires_at) VALUES ($1, $2, $3, now() + make_interval(mins => $4)) RETURNING id`,
-      [emailHash, unitId, codeHash(keys, emailHash, code), CODE_MINUTES],
+      `INSERT INTO pii.customer_codes (email_hash, unit_id, code_hash, expires_at, order_id) VALUES ($1, $2, $3, now() + make_interval(mins => $4), $5) RETURNING id`,
+      [emailHash, unitId, codeHash(keys, emailHash, code), CODE_MINUTES, orderId],
     );
     return { id: r.rows[0].id };
   });
   if (made.limited !== undefined) return { ok: false, message: made.limited };
 
   // 送れなかったコードも行は残す（送れない間に、何度も頼まれ続けないように回数に数える）
-  return (await mailToCustomer(SYSTEM, deps, email, codeMail(customerBrandName(), code))) ? { ok: true } : failed;
+  return (await mailToCustomer(SYSTEM, deps, email, codeMail(customerBrandName(), code, orderId === null ? "製品ページ" : "ご注文のページ"))) ? { ok: true } : failed;
 }
 
 /** 確認コードを確かめ、合えばお客様用のログインを作る。初めてのアドレスなら、お客様の記録も作る */

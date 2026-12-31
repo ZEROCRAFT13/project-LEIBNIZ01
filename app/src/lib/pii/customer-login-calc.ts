@@ -19,11 +19,11 @@ export function parseCode(raw: unknown): string | null {
 }
 
 /** 確認コードのメール（代表が承認した定型文。お客様が頼んだときだけ、本人のアドレスに自動で送る） */
-export function codeMail(brand: string, code: string): { subject: string; body: string } {
+export function codeMail(brand: string, code: string, page: "製品ページ" | "ご注文のページ" = "製品ページ"): { subject: string; body: string } {
   return {
     subject: `【${brand}】確認コード`,
     body: [
-      `${brand} の製品ページで使う確認コードです。`,
+      `${brand} の${page}で使う確認コードです。`,
       "",
       `確認コード：${code}`,
       "",

@@ -1,10 +1,14 @@
 // 保管期間の過ぎた個人情報を消す（テスト用 DB。お客様はすべて作ったダミー）
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getPool, query, withActor } from "@/lib/db";
+import { confirmDirectOrder, createDirectOrder } from "@/lib/direct";
+import { cancelFbmOrder } from "@/lib/fbm";
 import { eraseCustomer, eraseCustomerOf, eraseExpiredCustomers, expiredCustomers } from "@/lib/pii/customer-erase";
 import { findCustomer } from "@/lib/pii/customer-login";
 import { endPiiPool, piiQuery } from "@/lib/pii/db";
 import { getConversation, listInbox, setConversationStatus } from "@/lib/pii/inbox";
+import { getOrderContact, saveOrderEmail } from "@/lib/pii/order-contact";
+import { findOrder } from "@/lib/pii/order-page";
 import { postInquiry } from "@/lib/pii/page-inquiry";
 import { customerTokenForTest } from "@/lib/pii/test-login";
 
@@ -74,6 +78,26 @@ describe("個人情報の保管期間", () => {
     const [mail] = await query<{ id: number }>("SELECT id FROM core.conversations WHERE channel <> 'page' LIMIT 1");
     if (mail) expect(await eraseCustomerOf({ kind: "user", userId: owner }, mail.id)).toMatchObject({ ok: false });
     expect((await person("dummy.visitor@example.com")).id).not.toBe(p.id);
+  });
+
+  it("直販で注文しただけの人も、発送から12か月で消す。進んでいる注文があるあいだは残す", async () => {
+    const [sku] = await query<{ id: number }>("SELECT id FROM core.skus WHERE code = 'ZB-G5060-R5'");
+    const made = (await createDirectOrder(owner, { orderNo: "ER-1", orderedAt: new Date(), shipBy: null, skuId: sku.id, qty: 1, totalAmount: 1000, note: null })) as { id: number };
+    await saveOrderEmail(owner, made.id, "dummy.buyer@example.com");
+    await confirmDirectOrder(owner, made.id);
+    const { customerId, token } = (await getOrderContact(made.id))!;
+    const today = (await query<{ d: string }>(`SELECT (now() AT TIME ZONE 'Asia/Tokyo')::date::text AS d`))[0].d;
+    expect(await findOrder(token)).not.toBeNull();
+    expect(await expiredCustomers(day(today, 13))).not.toContain(customerId); // まだ進んでいる
+    const r = await postInquiry(customerId, { orderId: made.id }, "ダミーの相談");
+    await setConversationStatus({ kind: "user", userId: owner }, r.conversationId!, "closed");
+    expect(await eraseCustomerOf({ kind: "user", userId: owner }, r.conversationId!)).toMatchObject({ ok: false, message: expect.stringContaining("直販の注文が進んでいます") });
+    await cancelFbmOrder(owner, made.id, "テスト");
+    expect(await expiredCustomers(day(today, 11))).not.toContain(customerId);
+    expect(await expiredCustomers(day(today, 13))).toContain(customerId);
+    expect(await eraseCustomer({ kind: "system" }, customerId)).toBe(true);
+    expect(await findOrder(token)).toBeNull();
+    for (const t of ["order_contacts", "customer_profiles"]) expect(await count(t, customerId)).toBe(0);
   });
 
   it("保証の終わりが分からない登録のある人は、消さない", async () => {

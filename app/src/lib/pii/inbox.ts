@@ -156,7 +156,7 @@ export type ConversationDetail = {
   /** 書きかけの返信（下書き・送る途中）。送った返信は messages に入る */
   draft: { id: number; status: "draft" | "approved"; text: string; sendError: string | null; byAi: boolean } | null;
   unit: { mgmtNo: string; skuCode: string; skuName: string; status: string; warrantyStart: string | null; warrantyEnd: string | null } | null;
-  order: { orderNo: string; isFba: boolean; orderedAt: Date | null; deliveredAt: Date | null; status: string; skus: string[] } | null;
+  order: { id: number; /** 直販 */ direct: boolean; orderNo: string; isFba: boolean; orderedAt: Date | null; deliveredAt: Date | null; status: string; skus: string[] } | null;
   history: number;
 };
 
@@ -192,8 +192,8 @@ export async function getConversation(id: number): Promise<ConversationDetail | 
         )
       : Promise.resolve([]),
     c.order_id
-      ? query<{ external_order_no: string; is_fba: boolean; ordered_at: Date | null; delivered_at: Date | null; status: string; skus: string[] }>(
-          `SELECT o.external_order_no, o.is_fba, o.ordered_at, o.delivered_at, o.status,
+      ? query<{ id: number; channel: string; external_order_no: string; is_fba: boolean; ordered_at: Date | null; delivered_at: Date | null; status: string; skus: string[] }>(
+          `SELECT o.id, o.channel, o.external_order_no, o.is_fba, o.ordered_at, o.delivered_at, o.status,
                   coalesce(array_agg(DISTINCT s.code) FILTER (WHERE s.code IS NOT NULL), '{}') AS skus
              FROM core.orders o LEFT JOIN core.order_lines l ON l.order_id = o.id LEFT JOIN core.skus s ON s.id = l.sku_id
             WHERE o.id = $1 GROUP BY o.id`,
@@ -251,7 +251,7 @@ export async function getConversation(id: number): Promise<ConversationDetail | 
     })(),
     unit: u ? { mgmtNo: u.mgmt_no, skuCode: u.code, skuName: u.name, status: u.status, warrantyStart: u.warranty_start, warrantyEnd: u.warranty_end } : null,
     order: o
-      ? { orderNo: o.external_order_no, isFba: o.is_fba, orderedAt: o.ordered_at, deliveredAt: o.delivered_at, status: o.status, skus: o.skus }
+      ? { id: Number(o.id), direct: o.channel === "direct", orderNo: o.external_order_no, isFba: o.is_fba, orderedAt: o.ordered_at, deliveredAt: o.delivered_at, status: o.status, skus: o.skus }
       : null,
     history: hist?.n ?? 0,
   };
