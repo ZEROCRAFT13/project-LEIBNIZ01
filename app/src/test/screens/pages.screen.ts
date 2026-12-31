@@ -260,6 +260,24 @@ describe("お客様が、シールの QR から開くページ", () => {
           await apply(page);
         }),
       ).toEqual([]);
+      // お問い合わせ：お客様が書く → 受信箱で承認して送る → お知らせのメールのリンク（製品シリアルなし）から返信が見える
+      expect(
+        await phone(`/r/${gift}#k=${u.s}`, async (page) => {
+          await page.getByLabel("お問い合わせの内容").fill("ダミー：音が出ません。");
+          await page.getByRole("button", { name: "送る", exact: true }).click();
+          await page.getByText("お問い合わせを受けました").waitFor();
+          await page.getByRole("list", { name: "これまでのやり取り" }).getByText("ダミー：音が出ません。").waitFor();
+        }),
+      ).toEqual([]);
+      expect(
+        await screens.operate(screens.owner, "/inbox?ch=page", async (page) => {
+          await page.getByRole("textbox", { name: "返信" }).fill("ダミー：音量をご確認ください。");
+          await page.getByRole("button", { name: "承認して送る" }).click();
+          await page.getByRole("button", { name: "送る", exact: true }).click();
+          await page.getByText("返信済み").first().waitFor();
+        }),
+      ).toEqual([]);
+      expect(await phone(`/r/${gift}`, (page) => page.getByText("ダミー：音量をご確認ください。").waitFor())).toEqual([]);
       expect(
         await screens.operate(screens.owner, "/registrations", async (page) => {
           await page.getByText("dummy.gift@example.com").first().waitFor();

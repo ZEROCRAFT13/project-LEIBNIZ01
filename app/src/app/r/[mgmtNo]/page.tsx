@@ -21,7 +21,6 @@ export default function ProductPage({ params }: PageProps<"/r/[mgmtNo]">) {
       <Suspense fallback={<Loading />}>
         <Product params={params} />
       </Suspense>
-      <p className="text-sm leading-7 text-stone-600">製品についてのお問い合わせは、ご購入になった店舗の窓口へお願いいたします。</p>
     </main>
   );
 }
@@ -35,6 +34,9 @@ async function Product({ params }: { params: Promise<{ mgmtNo: string }> }) {
       <ProductDetailView mgmtNo={mgmtNo} oldLabel={open && oldLabel !== null} />
       <p className="text-sm leading-7 text-stone-600">
         {!open && "製品登録は準備中です。"}QR コードのシールは、製品登録やお問い合わせのときに使います。はがさずに、そのままお使いください。
+      </p>
+      <p className="text-sm leading-7 text-stone-600">
+        {open ? "お問い合わせは、このページからか、ご購入になった店舗の窓口へお願いいたします。" : "製品についてのお問い合わせは、ご購入になった店舗の窓口へお願いいたします。"}
       </p>
     </>
   );
