@@ -5,9 +5,9 @@
 import type { Locator, Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getPool, query, withActor } from "@/lib/db";
-import { createDirectOrder } from "@/lib/direct";
+import { confirmDirectOrder, createDirectOrder } from "@/lib/direct";
 import { todayJst } from "@/lib/format";
-import { customerTokenForTest } from "@/lib/pii/test-login";
+import { customerTokenForTest, orderTokenForTest } from "@/lib/pii/test-login";
 import { createDraftFromMail } from "@/lib/purchase-drafts";
 import { dosparaMail } from "@/test/mail-fixtures";
 import { startScreens, type Screens } from "./start";
@@ -164,6 +164,20 @@ describe("シールの印刷", () => {
         await style.evaluate((e) => (e as Element).remove());
       }
     });
+  });
+});
+
+describe("お客様が、注文確定メールのリンクから開くページ", () => {
+  const phone = (path: string, contains: string[]) => screens.open(screens.visitor, path, { width: 390, contains });
+  it("鍵が合えば進み具合が出て、合わなければ何も出ない（スマホの幅）", async () => {
+    const [o] = await query<{ id: number }>("SELECT id FROM core.users WHERE email = 'owner@zerobit.example'");
+    const made = (await createDirectOrder(o.id, {
+      orderNo: "LX-2001", orderedAt: new Date(), shipBy: null, skuId: (await query<{ id: number }>("SELECT id FROM core.skus WHERE code = 'ZB-G5060-R5'"))[0].id, qty: 2, totalAmount: 399600, note: null,
+    })) as { id: number };
+    await confirmDirectOrder(o.id, made.id);
+    const path = `/r/order#k=${await orderTokenForTest(o.id, made.id, "dummy.order@example.com")}`;
+    expect(await phone(path, ["LX-2001", "（2台目）", "パーツの引き当て完了", "いまここ", "最終検査・梱包中"])).toMatchObject({ headings: ["ご注文の進み具合"], overflow: 0, problems: [] });
+    expect(await phone("/r/order#k=x", ["このリンクでは、ご注文を開けませんでした"])).toMatchObject({ overflow: 0, problems: [] });
   });
 });
 
