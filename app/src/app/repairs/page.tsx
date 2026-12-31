@@ -11,7 +11,9 @@ import type { ReturnAddress } from "@/lib/pii/customer-address-calc";
 import { customerEmails } from "@/lib/pii/customer-login";
 import { repairSteps } from "@/lib/repair-calc";
 import { listRepairs, repairDefaults, type RepairRow } from "@/lib/repairs";
+import { repairParts, repairSwaps } from "@/lib/repair-parts";
 import { CreateForm, Steps, type StepDefaults } from "./form";
+import { Swaps } from "./swaps";
 
 export const metadata: Metadata = { title: "修理" };
 
@@ -31,6 +33,7 @@ export default function RepairsPage() {
 async function Repairs() {
   const viewer = await requireInbox("/repairs");
   const [open, closed, base, company] = await Promise.all([listRepairs("open"), listRepairs("closed"), repairDefaults(), getCompanyProfile()]);
+  const [parts, swaps] = await Promise.all([repairParts(open.filter((r) => r.status === "repairing").map((r) => r.id)), repairSwaps(open.map((r) => r.id))]);
   const customers = [...new Set(open.flatMap((r) => (r.customerId ? [r.customerId] : [])))];
   const [emails, addresses] = await Promise.all([customerEmails(customers), returnAddresses(customers)]);
   const address = [company?.postalCode && `〒${company.postalCode}`, company?.address, company?.name].filter(Boolean).join("\n");
@@ -58,6 +61,7 @@ async function Repairs() {
         <Card key={r.id} title={`${r.mgmtNo}　${r.symptom}`} aside={<Tag tone="amber">{label(repairStatusLabel, r.status)}</Tag>}>
           <div className="flex flex-col gap-4 px-5 py-4">
             <Facts r={r} email={r.customerId ? (emails.get(r.customerId) ?? null) : null} to={r.customerId ? (addresses.get(r.customerId) ?? null) : null} />
+            <Swaps id={r.id} parts={parts.filter((p) => p.ticketId === r.id)} swaps={swaps.filter((w) => w.ticketId === r.id)} repairing={r.status === "repairing"} />
             <Steps version={`${r.status}-${r.approved}-${r.paid}-${r.amount}`} id={r.id} steps={repairSteps(r)} diagnosing={r.status === "diagnosing"} canNotify={r.customerId !== null && emails.has(r.customerId)} defaults={defaults(r)} />
           </div>
         </Card>

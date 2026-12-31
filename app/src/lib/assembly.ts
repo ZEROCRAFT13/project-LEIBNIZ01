@@ -190,7 +190,7 @@ export type ScanResult =
   | { kind: "error"; message: string };
 
 /** 「この画面ではできない」ことを伝えるための失敗。トランザクションごと取り消す */
-class ScanRefused extends Error {}
+export class ScanRefused extends Error {}
 
 const statusText: Record<string, string> = {
   inspecting: "検品待ち",
@@ -264,7 +264,8 @@ async function lockUnit(client: PoolClient, mgmtNo: string): Promise<LockedUnit>
   return unit;
 }
 
-async function findPartItem(client: PoolClient, code: string): Promise<FoundItem> {
+/** 読んだバーコードの、在庫にある部品（修理の交換でも使う） */
+export async function findPartItem(client: PoolClient, code: string): Promise<FoundItem> {
   // 1. シリアルで探す
   const bySerial = await client.query<FoundItem & { status: string; mgmt_no: string | null }>(
     `SELECT p.id, p.part_model_id, pm.name, pm.model_no, pm.category, p.serial_no, p.status,

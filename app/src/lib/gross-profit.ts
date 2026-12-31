@@ -108,7 +108,7 @@ export async function getMonthProfit(month: string): Promise<MonthProfit | null>
   }
   const skuIds = [...acc.values()].flatMap((a) => (a.skuId === null ? [] : [a.skuId]));
 
-  // 3. 実際の原価：注文にひもづいた個体のうち、必須の枠がすべて埋まっているもの
+  // 3. 実際の原価：注文にひもづいた個体のうち、必須の枠がすべて埋まっているもの（修理で替えた部品は入れず、売ったときの部品で計算する）
   const orders = [...acc.values()].flatMap((a) => a.orders);
   const actual =
     orders.length === 0
@@ -118,14 +118,14 @@ export async function getMonthProfit(month: string): Promise<MonthProfit | null>
              FROM core.orders o
              JOIN core.order_units ou ON ou.order_id = o.id AND ou.unlinked_at IS NULL
              JOIN core.units u ON u.id = ou.unit_id
-             JOIN core.unit_parts up ON up.unit_id = u.id AND up.removed_at IS NULL
+             JOIN core.v_unit_sale_parts up ON up.unit_id = u.id
              JOIN core.part_items pi ON pi.id = up.part_item_id
             WHERE o.channel = 'amazon' AND o.external_order_no = ANY($1::text[])
               AND NOT EXISTS (
                 SELECT 1 FROM core.sku_slots s
                  WHERE s.sku_id = u.sku_id AND s.required AND NOT s.any_part
-                   AND (SELECT count(*) FROM core.unit_parts x
-                         WHERE x.unit_id = u.id AND x.removed_at IS NULL AND x.slot = s.slot) < s.qty)
+                   AND (SELECT count(*) FROM core.v_unit_sale_parts x
+                         WHERE x.unit_id = u.id AND x.slot = s.slot) < s.qty)
             GROUP BY u.sku_id, u.id
             ORDER BY u.id`,
           [orders],
