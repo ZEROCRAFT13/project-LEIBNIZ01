@@ -1,7 +1,7 @@
 import "server-only";
 import { isGtinLike, normalizeCode } from "@/lib/codes";
 import { query, withActor } from "@/lib/db";
-import { lastCosts } from "@/lib/inventory";
+import { lastCosts, listCloses } from "@/lib/inventory";
 import { MAX_UNIT_PRICE, OPEN_GOODS_STATUSES } from "@/lib/purchase-calc";
 import { boxFor, refusal } from "@/lib/purchasing";
 
@@ -77,6 +77,11 @@ function parseCount(raw: unknown): number | null {
   return /^\d{1,9}$/.test(t) ? Number(t) : null;
 }
 
+/** 「この月の末にはもうあった」と選べる月（締めた月の新しい3つ）。まだ締めていない月は、今入れれば締める額に入る */
+export async function heldMonths(): Promise<string[]> {
+  return (await listCloses(3)).map((c) => c.month);
+}
+
 /** 在庫に入れる。シリアルのある部品は1個ずつ、ない部品は数でまとめて */
 export async function addManualStock(actorId: number, raw: Record<string, unknown>): Promise<StockResult> {
   const text = (k: string) => (typeof raw[k] === "string" ? (raw[k] as string) : "");
@@ -90,6 +95,11 @@ export async function addManualStock(actorId: number, raw: Record<string, unknow
   const note = text("note").trim();
   if (note.length > 200) return no("メモは200文字までです。");
   if (m.open.length > 0 && raw.separate !== "on") return no("まだ在庫に入れていない仕入れがあります。届いた分ならその仕入れから入荷し、別の部品なら「別の部品です」に印を付けてください。");
+
+  // まちがって前の月の額からもれないように、選べる月があるときは必ず選ばせる
+  const months = await heldMonths();
+  const held = text("held");
+  if (months.length > 0 && held !== "none" && !months.includes(held)) return no("前の月の末に、もうあった部品かを選んでください。");
 
   const serial = m.serialRequired ? normalizeCode(text("serial")) : null;
   if (serial !== null) {
@@ -108,9 +118,9 @@ export async function addManualStock(actorId: number, raw: Record<string, unknow
   try {
     await withActor({ kind: "user", userId: actorId }, async (c) => {
       const e = await c.query<{ id: number }>(
-        `INSERT INTO core.manual_stock_entries (part_model_id, qty, unit_cost, cost_source, reason, note, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-        [m.id, qty, cost, cost === m.lastCost ? "last_purchase" : "manual", reason as Reason, note || null, actorId],
+        `INSERT INTO core.manual_stock_entries (part_model_id, qty, unit_cost, cost_source, reason, note, created_by, held_from_month)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+        [m.id, qty, cost, cost === m.lastCost ? "last_purchase" : "manual", reason as Reason, note || null, actorId, months.includes(held) ? held : null],
       );
       await c.query(
         `INSERT INTO core.part_items (part_model_id, manual_entry_id, serial_no, cost_excl_tax, box_kept, box_location)
@@ -145,13 +155,14 @@ export type ManualEntry = {
   createdAt: Date;
   createdBy: string;
   cancelled: boolean;
+  heldFrom: string | null;
 };
 
 export async function listManualStock(limit = 100): Promise<ManualEntry[]> {
   return query<ManualEntry>(
     `SELECT e.id, m.name, m.model_no AS "modelNo", e.qty, e.unit_cost AS "unitCost", e.cost_source AS "costSource", e.reason, e.note,
             (SELECT i.serial_no FROM core.part_items i WHERE i.manual_entry_id = e.id AND i.serial_no IS NOT NULL LIMIT 1) AS "serialNo",
-            e.created_at AS "createdAt", u.display_name AS "createdBy", e.cancelled_at IS NOT NULL AS cancelled
+            e.created_at AS "createdAt", u.display_name AS "createdBy", e.cancelled_at IS NOT NULL AS cancelled, e.held_from_month AS "heldFrom"
        FROM core.manual_stock_entries e JOIN core.part_models m ON m.id = e.part_model_id JOIN core.users u ON u.id = e.created_by
       ORDER BY e.id DESC LIMIT $1`,
     [limit],

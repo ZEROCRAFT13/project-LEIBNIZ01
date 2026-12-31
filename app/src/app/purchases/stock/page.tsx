@@ -5,7 +5,7 @@ import { CancelStock, StockForm } from "@/components/purchases/manual-stock";
 import { Card, Loading, Tag } from "@/components/ui";
 import { requirePurchaser } from "@/lib/auth/session";
 import { yen, ymd, ymdHm } from "@/lib/format";
-import { getStockModel, listManualStock, lookupModel, REASONS } from "@/lib/manual-stock";
+import { getStockModel, heldMonths, listManualStock, lookupModel, REASONS } from "@/lib/manual-stock";
 
 export const metadata: Metadata = { title: "仕入れの記録なしで在庫に入れる" };
 
@@ -30,7 +30,7 @@ async function ManualStock({ searchParams }: { searchParams: Search }) {
   const sp = await searchParams;
   const one = (k: string) => (typeof sp[k] === "string" ? sp[k] : "");
   const found = await lookupModel(one("q"));
-  const [model, entries] = await Promise.all([getStockModel(found.modelId ?? Number(one("model"))), listManualStock()]);
+  const [model, entries, months] = await Promise.all([getStockModel(found.modelId ?? Number(one("model"))), listManualStock(), heldMonths()]);
   const jan = found.jan ?? one("jan");
 
   return (
@@ -101,6 +101,7 @@ async function ManualStock({ searchParams }: { searchParams: Search }) {
               lastCost={model.lastCost}
               hasOpen={model.open.length > 0}
               reasons={Object.entries(REASONS)}
+              months={months}
             />
           </div>
         </Card>
@@ -121,6 +122,7 @@ async function ManualStock({ searchParams }: { searchParams: Search }) {
                 </span>
                 <span className="text-stone-600">
                   {REASONS[e.reason]}・{e.createdBy}
+                  {e.heldFrom && `・${e.heldFrom.slice(0, 7)} の末にあった`}
                   {e.note && `・${e.note}`}
                 </span>
                 <span className="ml-auto">{e.cancelled ? <Tag>取り消し</Tag> : <CancelStock id={e.id} />}</span>

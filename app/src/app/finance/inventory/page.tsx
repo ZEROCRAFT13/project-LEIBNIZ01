@@ -5,7 +5,7 @@ import { CloseMonthForm } from "@/components/inventory/close-month";
 import { Card, Loading } from "@/components/ui";
 import { requireFinance } from "@/lib/auth/session";
 import { todayJst, yen, ymdHm } from "@/lib/format";
-import { getValuation, listCloses } from "@/lib/inventory";
+import { getValuation, lateStock, listCloses } from "@/lib/inventory";
 import { INVENTORY_CATEGORIES, inventoryCategoryLabel, previousMonth } from "@/lib/inventory-calc";
 
 export const metadata: Metadata = { title: "在庫の評価" };
@@ -29,7 +29,7 @@ export default function InventoryPage() {
 async function Inventory() {
   await requireFinance("/finance/inventory");
   const today = todayJst();
-  const [v, closes] = await Promise.all([getValuation(), listCloses()]);
+  const [v, closes, late] = await Promise.all([getValuation(), listCloses(), lateStock()]);
   const prev = previousMonth(today);
   const prevClosed = closes.some((c) => c.month === prev);
 
@@ -110,6 +110,22 @@ async function Inventory() {
               </tbody>
             </table>
           )}
+          {closes.map((c) => {
+            const l = late.find((x) => x.month === c.month);
+            return (
+              l && (
+                <div key={c.month} className="rounded-md bg-amber-100 px-4 py-3 text-sm text-amber-950">
+                  <p className="font-bold">{c.month.slice(0, 7)} の末にあって、締めたあとで在庫に入れた部品：{l.count}個</p>
+                  <p>
+                    社内：締めた額 {yen(c.values.total.actual)} ＋ あとから {yen(l.actual)} ＝ {yen(c.values.total.actual + l.actual)}
+                  </p>
+                  <p>
+                    最終仕入原価法：締めた額 {yen(c.values.total.lastCost)} ＋ あとから {yen(l.lastCost)} ＝ {yen(c.values.total.lastCost + l.lastCost)}
+                  </p>
+                </div>
+              )
+            );
+          })}
           <p className="text-sm text-stone-600">締めた月の数字は、あとから原価が確定しても変えません（差は翌月に出ます）。</p>
         </div>
       </Card>
