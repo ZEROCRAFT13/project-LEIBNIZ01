@@ -140,7 +140,8 @@ export type UnitTrace = {
   }[];
   repairs: {
     symptom: string;
-    coverage: string;
+    /** 受付を認めるまでは null */
+    coverage: string | null;
     status: string;
     receivedAt: Date;
     returnedAt: Date | null;
@@ -284,7 +285,7 @@ export async function getUnitTrace(rawMgmtNo: string): Promise<UnitTrace | null>
     ),
     query<{
       symptom: string;
-      coverage: string;
+      coverage: string | null;
       status: string;
       received_at: Date;
       returned_at: Date | null;
