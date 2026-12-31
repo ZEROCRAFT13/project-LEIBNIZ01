@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { daysLeft, groupParts, parseProductSerial, serialFromHash, warrantyView } from "./product-page-calc";
+import { daysLeft, groupParts, groupPartsWithSerials, parseProductSerial, serialFromHash, warrantyView } from "./product-page-calc";
 
 describe("お客様のページの計算", () => {
   it("製品シリアルは、区切り・小文字・全角を許し、使わない文字と長さちがいは止める", () => {
@@ -24,5 +24,10 @@ describe("お客様のページの計算", () => {
       { ...m, qty: 2 },
       { ...m, category: "ssd", modelNo: "S", qty: 1 },
     ]);
+  });
+  it("検査成績書の部品：同じ部品のシリアルを並べ、シリアルのない部品と OS（プロダクトキーのことがある）は空", () => {
+    const p = { category: "memory", maker: "M", name: "DDR5", modelNo: "D5" };
+    const rows = [{ ...p, serial: "M1" }, { ...p, category: "case", serial: null }, { ...p, serial: "M2" }, { ...p, category: "os", serial: "KEY" }];
+    expect(groupPartsWithSerials(rows).map((x) => [x.category, x.qty, x.serials])).toEqual([["memory", 2, ["M1", "M2"]], ["case", 1, []], ["os", 1, []]]);
   });
 });

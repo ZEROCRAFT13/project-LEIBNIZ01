@@ -3,13 +3,12 @@ import { reportChecks, reportScores, type ReportRow } from "@/lib/benchmark-calc
 import { normalizeSearch } from "@/lib/codes";
 import { query } from "@/lib/db";
 import type { Benchmark } from "@/lib/inspection-calc";
-import { unitPartList } from "@/lib/product-page";
-import type { PagePart } from "@/lib/product-page-calc";
+import { groupPartsWithSerials, type PagePart, type PartWithSerials } from "@/lib/product-page-calc";
 
 // 検査成績書（仕様書 F13）。お客様の箱に入れる紙に載せるものだけを、ここで選んで返す。
-//   ・検品した人・部品のシリアル・製品シリアル・仕入れ・上限を超えて合格にした理由・メモは、返さない（SELECT にも書かない）
+//   ・検品した人・製品シリアル・OS のシリアル（プロダクトキーのことがある）・仕入れ・上限を超えて合格にした理由・メモは、返さない（SELECT にも書かない）
 
-export type InspectionReport = { mgmtNo: string; name: string; inspectedAt: Date; checks: ReportRow[]; scores: ReportRow[]; parts: PagePart[] };
+export type InspectionReport = { mgmtNo: string; name: string; inspectedAt: Date; checks: ReportRow[]; scores: ReportRow[]; parts: PartWithSerials[] };
 
 /** 今の回で②に合格した個体の成績書。まだ合格していなければ null */
 export async function getInspectionReport(rawMgmtNo: string): Promise<InspectionReport | null> {
@@ -40,7 +39,18 @@ export async function getInspectionReport(rawMgmtNo: string): Promise<Inspection
       `SELECT metric, tool_version AS "toolVersion", conditions FROM core.benchmark_results WHERE run_id = $1 AND value IS NOT NULL`,
       [r.runId],
     ),
-    unitPartList(r.unitId),
+    // ログインなしの QR のページ（lib/product-page）には、シリアルを出さない。そちらの問い合わせとは分けておく
+    query<Omit<PagePart, "qty"> & { serial: string | null }>(
+      `SELECT pm.category, pm.maker, pm.name, pm.model_no AS "modelNo", CASE WHEN pm.category <> 'os' THEN p.serial_no END AS serial
+         FROM core.unit_parts up
+         JOIN core.units u ON u.id = up.unit_id
+         JOIN core.part_items p ON p.id = up.part_item_id
+         JOIN core.part_models pm ON pm.id = p.part_model_id
+         LEFT JOIN core.sku_slots ss ON ss.sku_id = u.sku_id AND ss.slot = up.slot
+        WHERE up.unit_id = $1 AND up.removed_at IS NULL
+        ORDER BY ss.sort_order NULLS LAST, up.installed_at, up.id`,
+      [r.unitId],
+    ),
   ]);
-  return { mgmtNo: r.mgmtNo, name: r.name, inspectedAt: r.inspectedAt, checks: reportChecks(r), scores: reportScores(r.benchmarks, results), parts };
+  return { mgmtNo: r.mgmtNo, name: r.name, inspectedAt: r.inspectedAt, checks: reportChecks(r), scores: reportScores(r.benchmarks, results), parts: groupPartsWithSerials(parts) };
 }
