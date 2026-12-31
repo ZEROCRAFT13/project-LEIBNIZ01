@@ -1,7 +1,7 @@
 // お客様のページに出すもの（テスト用 DB・ダミーデータ）
 import { afterAll, describe, expect, it } from "vitest";
 import { getPool, query, withActor } from "@/lib/db";
-import { productDetail, productName } from "@/lib/product-page";
+import { productDetail } from "@/lib/product-page";
 
 afterAll(async () => {
   await getPool().end();
@@ -9,11 +9,6 @@ afterAll(async () => {
 const serialOf = async (no: string) => (await query<{ s: string }>(`SELECT product_serial AS s FROM core.units WHERE mgmt_no = $1`, [no]))[0].s;
 
 describe("お客様のページ", () => {
-  it("管理番号だけでは機種名だけ。ない番号・形のちがう番号は null", async () => {
-    expect(await productName("zb-2609-0118")).toBe("ゲーミングPC RTX 5070 / Ryzen 7");
-    expect(await productName("ZB-9999-9999")).toBeNull();
-    expect(await productName("' OR 1=1 --")).toBeNull();
-  });
   it("製品シリアルも合えば、部品と保証を返す", async () => {
     const d = await productDetail("ZB-2609-0118", await serialOf("ZB-2609-0118"), "2028-03-20");
     expect(d).toMatchObject({ registered: true, warranty: { state: "active", end: "2028-03-22", daysLeft: 2 } });

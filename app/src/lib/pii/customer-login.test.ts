@@ -44,7 +44,7 @@ describe("お客様の本人確認", () => {
     expect(await requestCode(units[0], "Dummy.A@example.com", deps("012345"))).toEqual({ ok: true });
     expect(sent).toHaveLength(1);
     expect(sent[0]).toContain("From: support@zerobit.example\r\nTo: dummy.a@example.com\r\n");
-    expect(Buffer.from(sent[0].split("\r\n\r\n")[1], "base64").toString("utf8")).toContain("確認コード：012345");
+    expect(Buffer.from(sent[0].split("\r\n\r\n")[1], "base64").toString("utf8")).toMatch(/^Zero-Craft の製品ページ[^]*確認コード：012345/);
     const a = await verifyCode("dummy.a@example.com", "012345", true);
     if (!a.ok) throw new Error(a.message);
     expect(await findCustomer(a.token)).toEqual({ customerId: a.customerId });

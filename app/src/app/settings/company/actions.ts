@@ -11,7 +11,7 @@ export type CompanyState = { ok: boolean; message: string; at: number } | null;
 export async function saveCompanyAction(_prev: CompanyState, formData: FormData): Promise<CompanyState> {
   const viewer = await requireFinance("/settings/company");
   const input: Record<string, unknown> = {};
-  for (const k of ["name", "postalCode", "address", "phone", "email", "invoiceRegNo", "bankAccount", "paymentTermsDays"]) input[k] = formData.get(k);
+  for (const k of ["name", "representative", "postalCode", "address", "phone", "email", "invoiceRegNo", "bankAccount", "paymentTermsDays"]) input[k] = formData.get(k);
   const r = await saveCompanyProfile(viewer.user.id, input);
   if (r.ok) refresh();
   return { ...r, at: Date.now() };

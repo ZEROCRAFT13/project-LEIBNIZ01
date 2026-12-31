@@ -54,6 +54,7 @@ export function ProductDetailView({ mgmtNo, oldLabel }: { mgmtNo: string; oldLab
   if (detail) {
     return (
       <>
+        <p className="break-words text-xl font-bold">{detail.name}</p>
         {detail.registration && <RegisterCard mode="order" mgmtNo={mgmtNo} serial={shown} view={detail.registration} me={detail.me} reload={() => look(shown)} />}
         <Detail d={detail} />
         {detail.open && detail.registered && !detail.me?.mine && (
@@ -78,7 +79,7 @@ export function ProductDetailView({ mgmtNo, oldLabel }: { mgmtNo: string; oldLab
       >
         <label className="flex flex-col gap-1.5">
           <span className="font-bold">製品シリアル</span>
-          <span className="text-sm leading-6 text-stone-600">本体のシールの「S/N」の横にある12文字です。入れると、搭載パーツと保証の期限が見られます。</span>
+          <span className="text-sm leading-6 text-stone-600">本体のシールの「S/N」の横にある12文字です。入れると、機種名・搭載パーツと保証の期限が見られます。</span>
           <input
             value={serial}
             onChange={(e) => setSerial(e.target.value)}

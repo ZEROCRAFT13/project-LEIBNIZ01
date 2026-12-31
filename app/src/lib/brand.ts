@@ -11,6 +11,16 @@ export function brandName(env: Record<string, string | undefined> = process.env)
   return t && t.length <= 30 ? t : DEFAULT_NAME;
 }
 
+// お客様に見せる名前。社内の名前（ZB_BRAND_NAME）とちがうブランドだけ書く。改名するときは右側だけを直す
+// （個人情報の取り扱いの文面にも、この名前が入る）
+const CUSTOMER_NAMES: Record<string, string> = { "ZERO-BIT": "Zero-Craft", "LUX GAMING": "LUXARC" };
+
+/** お客様に見せる名前（QR のページ・確認コードのメール・シールの印字） */
+export function customerBrandName(env: Record<string, string | undefined> = process.env): string {
+  const name = brandName(env);
+  return CUSTOMER_NAMES[name] ?? name;
+}
+
 /** 英数字だけの名前（Amazon への User-Agent など、日本語を使えないところ） */
 export function brandAscii(env: Record<string, string | undefined> = process.env): string {
   const t = brandName(env).replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");

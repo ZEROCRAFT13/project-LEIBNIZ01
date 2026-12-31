@@ -6,6 +6,7 @@ describe("自社の情報", () => {
   it("形をそろえる（郵便番号のハイフン・全角・登録番号）。空の項目は載せない", () => {
     const r = parseCompanyProfile({
       name: " テスト商会 ",
+      representative: "代表　テスト 太郎",
       postalCode: "１０００００１",
       address: "テスト県テスト市1-2-3",
       phone: "03ー0000ー0000",
@@ -18,6 +19,7 @@ describe("自社の情報", () => {
       ok: true,
       value: {
         name: "テスト商会",
+        representative: "代表 テスト 太郎",
         postalCode: "100-0001",
         address: "テスト県テスト市1-2-3",
         phone: "03-0000-0000",

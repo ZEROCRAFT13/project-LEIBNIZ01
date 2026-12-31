@@ -19,6 +19,7 @@ export function CompanyForm({ profile }: { profile: CompanyProfile | null }) {
   return (
     <form action={action} className="flex flex-col gap-4">
       {field("name", "会社（屋号）の名前", undefined, { required: true, maxLength: 100 })}
+      {field("representative", "代表者（肩書と氏名）", "お客様が見る「個人情報の取り扱いについて」に、運営会社として載せるときだけ入れます（Zero-Craft では載せません）。例：代表取締役 ○○ ○○", { maxLength: 100 })}
       <div className="grid gap-4 sm:grid-cols-[10rem_1fr]">
         {field("postalCode", "郵便番号", "例：100-0001", { inputMode: "numeric" })}
         {field("address", "住所", undefined, { maxLength: 200 })}

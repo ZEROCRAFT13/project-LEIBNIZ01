@@ -6,7 +6,7 @@ import { Loading } from "@/components/ui";
 import { requireAssembler } from "@/lib/auth/session";
 import { LABEL_LENGTH_MM, LABEL_SETS, TAPES, formatProductSerial, isPlaceholderUrl, labelUrl, parseLabelRequest, qrSizeMm } from "@/lib/label-calc";
 import { getLabelUnits, qrModules, qrSvg } from "@/lib/label-print";
-import { brandName } from "@/lib/brand";
+import { customerBrandName } from "@/lib/brand";
 
 export const metadata: Metadata = { title: "シールを印刷" };
 
@@ -134,7 +134,7 @@ async function Labels({ searchParams }: { searchParams: PageProps<"/labels/print
                 </span>
               )}
               <span style={{ fontSize: "2.4mm", lineHeight: 1.1 }}>
-                {brandName()}・{l.skuCode}
+                {customerBrandName()}・{l.skuCode}
                 {!l.serial && "・箱用"}
               </span>
             </div>
