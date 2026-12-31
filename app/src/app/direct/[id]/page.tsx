@@ -71,6 +71,11 @@ async function Order({ params }: { params: PageProps<"/direct/[id]">["params"] }
           ) : (
             <EmailForm key={contact?.email ?? ""} orderId={o.id} email={contact?.email ?? null} />
           )}
+          {contact && o.confirmedAt && (
+            <a href={`/r/order#k=${contact.token}`} target="_blank" rel="noreferrer" className="mt-3 inline-block text-sm text-blue-800 underline">
+              お客様に見えるページを開く
+            </a>
+          )}
         </div>
       </Card>
 
