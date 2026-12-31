@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { adsConfigFromEnv } from "@/lib/amazon-ads/calc";
 import { budgetCapStatus, setBudgetCap } from "@/lib/amazon-ads/cap";
-import { changeCampaign, listCampaigns } from "@/lib/amazon-ads/campaigns";
+import { changeCampaign, listCampaignListings, listCampaigns } from "@/lib/amazon-ads/campaigns";
 import { saveAdsConnection } from "@/lib/amazon-ads/connection";
 import { listOpenProposals, listRecentDecisions } from "@/lib/amazon-ads/proposals";
 import { getPool, query } from "@/lib/db";
@@ -53,6 +53,23 @@ beforeAll(async () => {
 afterAll(async () => {
   await setBudgetCap(owner, 1_000_000);
   await getPool().end();
+});
+
+describe("キャンペーンで広告している出品", () => {
+  it("広告の写しから。セラー SKU が合う出品だけ。ひもづいていない ASIN は出品なし。アーカイブは除く", async () => {
+    await getPool().query(`INSERT INTO core.ad_groups (ad_group_id, campaign_id, ad_product, name, state) VALUES ('91000019', $1, 'sp', 'テスト', 'ENABLED') ON CONFLICT DO NOTHING`, [SP]);
+    await getPool().query(
+      `INSERT INTO core.ad_ads (ad_id, ad_group_id, campaign_id, ad_product, state, asins, seller_skus) VALUES
+         ('91000011', '91000019', $1, 'sp', 'ENABLED', '{B0ZBDUMMY1}', '{ZB-G5060-R5-FBA}'), ('91000012', '91000019', $1, 'sp', 'PAUSED', '{B0NOTLINKD}', '{NOT-LINKED}'),
+         ('91000013', '91000019', $1, 'sp', 'ARCHIVED', '{B0ARCHIVED}', '{OLD}')`,
+      [SP],
+    );
+    const got = (await listCampaignListings()).get(SP);
+    expect(got).toEqual([
+      { listingId: expect.any(Number), asin: "B0ZBDUMMY1", skuCode: "ZB-G5060-R5", skuName: expect.any(String) },
+      { listingId: null, asin: "B0NOTLINKD", skuCode: null, skuName: null },
+    ]);
+  });
 });
 
 describe("キャンペーンを画面で直す", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addPicks, filterListings, groupListings, seriesMark, type PickListing } from "@/lib/amazon-ads/listing-picks-calc";
+import { addPicks, filterListings, groupListings, seriesMark, unknownAsins, type PickListing } from "@/lib/amazon-ads/listing-picks-calc";
 
 const l = (id: number, skuCode: string, o: Partial<PickListing> = {}): PickListing => ({
   id, skuCode, skuName: `名前${id}`, sellerSku: `${skuCode}-S`, asin: `B0TEST000${id}`, fulfillment: "fbm", kind: "pc", role: "normal", seriesName: null, ...o,
@@ -46,6 +46,11 @@ describe("filterListings", () => {
     expect(run({ text: "ｍｅｉ　32gb" })).toEqual([2]);
     expect(run({ text: "ravenix" })).toEqual([4]);
     expect(run({ text: "ない言葉" })).toEqual([]);
+  });
+  it("貼り付けた ASIN は、どれかに合うものを出す。ほかの言葉とは両方", () => {
+    expect(run({ text: "B0TEST0001\nB0TEST0004,b0test0009" })).toEqual([1, 4]);
+    expect(run({ text: "B0TEST0001 B0TEST0004 ravenix" })).toEqual([4]);
+    expect(unknownAsins(list, "B0TEST0001、B0TEST0009")).toEqual(["B0TEST0009"]);
   });
   it("選んだものを上にする", () => expect(run({ sort: "picked", picks: ["5"] })[0]).toBe(5));
   it("もとの並びは変えない", () => {

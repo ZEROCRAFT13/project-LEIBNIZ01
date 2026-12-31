@@ -22,7 +22,7 @@ export function CampaignEditor({ c }: { c: { campaignId: string; name: string; s
   };
   return (
     <details className="text-sm">
-      <summary className="cursor-pointer text-blue-800">変える</summary>
+      <summary className="cursor-pointer whitespace-nowrap text-blue-800">変える</summary>
       <div className="mt-2 flex w-[24rem] max-w-full flex-col gap-2 rounded-md border border-stone-300 bg-stone-50 px-3 py-2">
         <form
           onSubmit={(e) => {

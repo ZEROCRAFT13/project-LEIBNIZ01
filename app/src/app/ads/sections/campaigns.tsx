@@ -1,6 +1,7 @@
 import { Tag } from "@/components/ui";
 import { AD_PRODUCT_LABEL } from "@/lib/amazon-ads/calc";
-import type { CampaignRow } from "@/lib/amazon-ads/campaigns";
+import type { CampaignListing, CampaignRow } from "@/lib/amazon-ads/campaigns";
+import { CampaignAsins } from "../campaign-asins";
 import { CampaignEditor, ReadUsageButton } from "../campaigns";
 import { yen } from "./yen";
 
@@ -11,7 +12,7 @@ const STATE_TAG: Record<string, { label: string; tone: "blue" | "gray" | "red" |
 const TARGETING_LABEL: Record<string, string> = { auto: "オート", manual: "マニュアル" };
 
 /** キャンペーンの一覧（アーカイブしたものは出さない）。名前・1日の予算・停止・再開・削除を代表が直せる */
-export function CampaignsSection({ campaigns }: { campaigns: CampaignRow[] }) {
+export function CampaignsSection({ campaigns, listings }: { campaigns: CampaignRow[]; listings: Map<string, CampaignListing[]> }) {
   const enabled = campaigns.filter((c) => c.state === "ENABLED").length;
   const live = campaigns.filter((c) => c.state === "ENABLED");
   const spentToday = live.reduce((a, c) => a + (c.todaySpend ?? 0), 0);
@@ -43,7 +44,7 @@ export function CampaignsSection({ campaigns }: { campaigns: CampaignRow[] }) {
       </div>
       <p className="text-xs leading-5 text-stone-600">
         今日の使った額は、Amazon の「予算の使い具合（%）」× 1日の予算で出した目安です（毎時と「今の使い具合を読む」で読みます。日本時間の0時からの分）。確定の広告費は、翌日以降の実績の読み込みでわかります。
-        キャンペーンは Amazon の広告の写し（毎日の読み込みで更新）。「変える」で名前・1日の予算・一時停止・再開・削除ができます。押すとすぐ Amazon に反映し、「最近決まった案」に残ります。予算を上げる・再開するときは、広告の1日の上限を超えません。
+        キャンペーンは Amazon の広告の写し（毎日の読み込みで更新）。名前を押すと、広告している ASIN の一覧が開きます。「変える」で名前・1日の予算・一時停止・再開・削除ができます。押すとすぐ Amazon に反映し、「最近決まった案」に残ります。予算を上げる・再開するときは、広告の1日の上限を超えません。
       </p>
       {campaigns.length === 0 ? (
         <p className="text-sm text-stone-600">キャンペーンはまだありません。</p>
@@ -75,7 +76,7 @@ export function CampaignsSection({ campaigns }: { campaigns: CampaignRow[] }) {
                         {AD_PRODUCT_LABEL[c.adProduct]}
                         {c.adProduct === "sp" && c.targeting && TARGETING_LABEL[c.targeting] ? ` ${TARGETING_LABEL[c.targeting]}` : ""}
                       </span>
-                      {c.name}
+                      <CampaignAsins name={c.name} listings={listings.get(c.campaignId) ?? []} />
                       {c.paced && <span className="ml-2 rounded bg-blue-100 px-1.5 text-xs text-blue-900">時間帯の自動運用</span>}
                     </td>
                     <td className="py-2 pr-3 text-right font-mono whitespace-nowrap">{yen(c.dailyBudget)}</td>

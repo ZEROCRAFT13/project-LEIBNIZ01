@@ -103,6 +103,27 @@ it("新しい広告で、シリーズの出品をまとめて選ぶと、絞り�
   expect(await query("SELECT k.code FROM core.ad_sku_roles r JOIN core.skus k ON k.id = r.sku_id WHERE r.role = 'main' AND k.code LIKE 'LX-%' ORDER BY k.code")).toEqual([{ code: "LX-MEIR5F-5060" }, { code: "LX-MEIR7X-5070" }]);
 });
 
+it("キャンペーンの ASIN の一覧から、同じ出品を選んだ新しい広告を開ける。ASIN を貼っても選べる", async () => {
+  await query(`INSERT INTO core.ad_campaigns (campaign_id, ad_product, name, state, daily_budget, targeting, synced_at) VALUES ('90000902', 'sp', '画面テスト ASIN', 'ENABLED', 100, 'auto', now())`);
+  await query(`INSERT INTO core.ad_groups (ad_group_id, campaign_id, ad_product, name, state) VALUES ('90000912', '90000902', 'sp', 'テスト', 'ENABLED')`);
+  await query(`INSERT INTO core.ad_ads (ad_id, ad_group_id, campaign_id, ad_product, state, asins, seller_skus) VALUES ('90000922', '90000912', '90000902', 'sp', 'ENABLED', '{B0ZBDUMMY1}', '{ZB-G5060-R5-FBA}')`);
+
+  const problems = await screens.operate(screens.owner, "/ads", async (page) => {
+    await page.getByText("画面テスト ASIN").first().click();
+    const row = page.getByRole("row").filter({ hasText: "画面テスト ASIN" });
+    await row.getByText("B0ZBDUMMY1").waitFor();
+    await row.getByRole("link", { name: "この出品で新しい広告を作る" }).click();
+    await page.getByText("1件を選択中").waitFor();
+    await page.getByRole("button", { name: "選択をすべて外す" }).click();
+    await page.getByLabel("出品を探す").fill("B0ZBDUMMY1 B0NOTFOUND");
+    await page.getByText("広告できる出品にない ASIN：B0NOTFOUND").waitFor();
+    await page.getByRole("button", { name: "出ている1件をすべて選ぶ" }).click();
+    await page.getByText("1件を選択中").waitFor();
+  });
+
+  expect(problems).toEqual([]);
+});
+
 it("組立担当がスマホで部品を読むと、個体に取り付く", async () => {
   const problems = await screens.operate(
     screens.assembler,

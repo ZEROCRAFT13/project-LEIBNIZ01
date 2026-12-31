@@ -187,3 +187,26 @@ export async function changeCampaign(
     return { ok: true, message: done };
   });
 }
+
+/** キャンペーンで広告している出品。listingId・機種は、機種にひもづいていなければ null */
+export type CampaignListing = { listingId: number | null; asin: string; skuCode: string | null; skuName: string | null };
+
+/** キャンペーンごとの、広告している出品（止めた広告も含む。アーカイブは除く）。広告の写しがまだないものは、作ったときの下書きから */
+export async function listCampaignListings(): Promise<Map<string, CampaignListing[]>> {
+  const rows = await query<CampaignListing & { campaignId: string }>(
+    `SELECT DISTINCT x.campaign_id AS "campaignId", x.listing_id::int AS "listingId", x.asin, k.code AS "skuCode", k.name AS "skuName"
+       FROM (SELECT a.campaign_id, u.asin, l.id AS listing_id, l.sku_id
+               FROM core.ad_ads a CROSS JOIN LATERAL unnest(a.asins) AS u(asin)
+               LEFT JOIN core.amazon_listings l ON l.asin = u.asin AND l.active AND (cardinality(a.seller_skus) = 0 OR l.seller_sku = ANY(a.seller_skus))
+              WHERE a.state <> 'ARCHIVED'
+             UNION
+             SELECT d.campaign_id, l.asin, l.id, l.sku_id FROM core.ad_campaign_drafts d
+               JOIN core.ad_draft_listings dl ON dl.draft_id = d.id JOIN core.amazon_listings l ON l.id = dl.listing_id
+              WHERE d.campaign_id IS NOT NULL AND l.active AND NOT EXISTS (SELECT 1 FROM core.ad_ads a WHERE a.campaign_id = d.campaign_id)) x
+       LEFT JOIN core.skus k ON k.id = x.sku_id
+      ORDER BY 1, 4 NULLS LAST, 3, 2`,
+  );
+  const out = new Map<string, CampaignListing[]>();
+  for (const { campaignId, ...l } of rows) out.set(campaignId, [...(out.get(campaignId) ?? []), l]);
+  return out;
+}
