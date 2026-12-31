@@ -5,20 +5,29 @@ import { query, type Actor } from "@/lib/db";
 import { isPlaceholderUrl, labelUrl } from "@/lib/label-calc";
 import { decryptPii, encryptPii } from "@/lib/pii/crypto";
 import { mailToCustomer, type MailDeps } from "@/lib/pii/customer-mail";
-import { INQUIRY_LIMITS, INQUIRY_SUBJECT, noticeMail, parseInquiry } from "@/lib/pii/page-inquiry-calc";
+import { orderPageUrl } from "@/lib/order-page-calc";
+import { INQUIRY_LIMITS, INQUIRY_SUBJECT, noticeMail, ORDER_INQUIRY_SUBJECT, parseInquiry } from "@/lib/pii/page-inquiry-calc";
 import { piiKeys, piiQuery, withPiiActor } from "@/lib/pii/db";
+import { getOrderContact } from "@/lib/pii/order-contact";
 
 // 製品のページ（QR）からのお問い合わせ（仕様書 F2・F4）。受信箱の「製品ページ」に入り、返信は同じページに出る。
 //   ・customerId は本人確認の済んだログインから、unitId は製品シリアルの合った個体から、呼ぶ側で決めて渡す
+//   ・注文の進み具合のページ（F16）からも同じ窓口で受ける。個体の代わりに { orderId } を渡す（unit_id が空の会話になる）
 //   ・お客様に見せるのは、その人が書いたものと、人が承認して送った返信だけ（下書き・ほかの人の会話は出さない）
 //   ・返信を送るのは人だけ（ルール4）。送ったときに、返信があることだけを知らせるメールも送る（本文は入れない）
 
 const SYSTEM = { kind: "system" } as const;
 type R = { ok: boolean; message: string };
+/** 個体の番号か、注文 */
+export type InquiryAbout = number | { orderId: number };
+const refs = (about: InquiryAbout): [unitId: number | null, orderId: number | null] => (typeof about === "number" ? [about, null] : [null, about.orderId]);
+/** $1 お客様・$2 個体・$3 注文 の会話 */
+const MINE = `channel = 'page' AND customer_id = $1 AND CASE WHEN $2::bigint IS NULL THEN unit_id IS NULL AND order_id = $3 ELSE unit_id = $2 END`;
 
-export async function postInquiry(customerId: number, unitId: number, raw: unknown): Promise<R & { conversationId?: number }> {
+export async function postInquiry(customerId: number, about: InquiryAbout, raw: unknown): Promise<R & { conversationId?: number }> {
   const text = parseInquiry(raw);
   if (!text) return { ok: false, message: `お問い合わせの内容を、${INQUIRY_LIMITS.chars.toLocaleString("ja-JP")}文字までで書いてください。` };
+  const [unitId, orderId] = refs(about);
   const keys = piiKeys();
   return withPiiActor(SYSTEM, async (c) => {
     await c.query(`SELECT pg_advisory_xact_lock(hashtext('page-inquiry:' || $1))`, [customerId]); // 続けて送られても上限を超えない・会話を2つ作らない
@@ -30,20 +39,20 @@ export async function postInquiry(customerId: number, unitId: number, raw: unkno
       )
     ).rows;
     if (n.n >= INQUIRY_LIMITS.perDay) return { ok: false, message: "今日はこれ以上送れません。明日、もう一度お試しください。" };
-    let [cv] = (await c.query<{ id: number }>(`SELECT id FROM core.conversations WHERE channel = 'page' AND customer_id = $1 AND unit_id = $2 FOR UPDATE`, [customerId, unitId])).rows;
+    let [cv] = (await c.query<{ id: number }>(`SELECT id FROM core.conversations WHERE ${MINE} FOR UPDATE`, [customerId, unitId, orderId])).rows;
     if (!cv) {
       [cv] = (
         await c.query<{ id: number }>(
           `INSERT INTO core.conversations (channel, external_thread_id, customer_id, unit_id, order_id)
-           VALUES ('page', 'page:' || $2::bigint || ':' || $1::bigint, $1, $2,
-                   (SELECT order_id FROM core.product_registrations WHERE unit_id = $2 AND customer_id = $1 AND verification IN ('verified', 'not_required'))) RETURNING id`,
-          [customerId, unitId],
+           VALUES ('page', CASE WHEN $2::bigint IS NULL THEN 'order:' || $3::bigint ELSE 'page:' || $2::bigint END || ':' || $1::bigint, $1, $2,
+                   coalesce($3::bigint, (SELECT order_id FROM core.product_registrations WHERE unit_id = $2 AND customer_id = $1 AND verification IN ('verified', 'not_required')))) RETURNING id`,
+          [customerId, unitId, orderId],
         )
       ).rows;
       await c.query(
         `INSERT INTO pii.conversation_headers (conversation_id, subject_enc, counterpart_enc, counterpart_hash)
          SELECT $1, $2, email_enc, email_hash FROM pii.customer_profiles WHERE customer_id = $3`,
-        [cv.id, encryptPii(keys, INQUIRY_SUBJECT), customerId],
+        [cv.id, encryptPii(keys, unitId === null ? ORDER_INQUIRY_SUBJECT : INQUIRY_SUBJECT), customerId],
       );
     }
     const [m] = (await c.query<{ id: number }>(`INSERT INTO core.messages (conversation_id, direction, author_kind, status) VALUES ($1, 'in', 'customer', 'received') RETURNING id`, [cv.id])).rows;
@@ -56,14 +65,13 @@ export async function postInquiry(customerId: number, unitId: number, raw: unkno
 
 export type InquiryMessage = { id: number; mine: boolean; at: string; text: string };
 
-/** この人の、この個体についてのやり取り（古い順に、新しい100件まで） */
-export async function myInquiry(customerId: number, unitId: number): Promise<InquiryMessage[]> {
+/** この人の、この個体（注文）についてのやり取り（古い順に、新しい100件まで） */
+export async function myInquiry(customerId: number, about: InquiryAbout): Promise<InquiryMessage[]> {
   const rows = await query<{ id: number; direction: "in" | "out"; at: Date }>(
     `SELECT * FROM (
-       SELECT m.id, m.direction, coalesce(m.sent_at, m.created_at) AS at FROM core.messages m JOIN core.conversations cv ON cv.id = m.conversation_id
-        WHERE cv.channel = 'page' AND cv.customer_id = $1 AND cv.unit_id = $2 AND m.status IN ('received', 'sent')
+       SELECT m.id, m.direction, coalesce(m.sent_at, m.created_at) AS at FROM core.messages m WHERE m.conversation_id IN (SELECT id FROM core.conversations WHERE ${MINE}) AND m.status IN ('received', 'sent')
         ORDER BY at DESC, m.id DESC LIMIT 100) x ORDER BY at, id`,
-    [customerId, unitId],
+    [customerId, ...refs(about)],
   );
   if (rows.length === 0) return [];
   const keys = piiKeys();
@@ -88,8 +96,8 @@ export async function sendPageReply(actor: Actor, conversationId: number, deps: 
   if (actor.kind !== "user") return { ok: false, message: "送るのは人だけです。" };
   const done = await withPiiActor(actor, async (c) => {
     const [cv] = (
-      await c.query<{ mgmt_no: string; email: Buffer | null }>(
-        `SELECT u.mgmt_no, p.email_enc AS email FROM core.conversations cv JOIN core.units u ON u.id = cv.unit_id
+      await c.query<{ mgmt_no: string | null; orderId: number | null; email: Buffer | null }>(
+        `SELECT u.mgmt_no, cv.order_id AS "orderId", p.email_enc AS email FROM core.conversations cv LEFT JOIN core.units u ON u.id = cv.unit_id
            LEFT JOIN pii.customer_profiles p ON p.customer_id = cv.customer_id WHERE cv.id = $1 AND cv.channel = 'page' FOR UPDATE OF cv`,
         [conversationId],
       )
@@ -106,6 +114,14 @@ export async function sendPageReply(actor: Actor, conversationId: number, deps: 
   });
   if (!done) return { ok: false, message: "送る返信の下書きがありません。画面を読み直してください。" };
   const to = decryptPii(piiKeys(), done.email);
-  const mailed = to !== null && !isPlaceholderUrl(publicUrl) && (await mailToCustomer(actor, deps, to, noticeMail(customerBrandName(), labelUrl(publicUrl, done.mgmt_no))));
+  const contact = done.mgmt_no === null && done.orderId !== null ? await getOrderContact(done.orderId) : null;
+  const mail = isPlaceholderUrl(publicUrl)
+    ? null
+    : done.mgmt_no !== null
+      ? noticeMail(customerBrandName(), labelUrl(publicUrl, done.mgmt_no))
+      : contact && contact.email === to // 注文のアドレスを別の方に直していたら、鍵の入ったリンクを前の方に送らない
+        ? noticeMail(customerBrandName(), orderPageUrl(publicUrl!, contact.token), "ご注文のページ")
+        : null;
+  const mailed = to !== null && mail !== null && (await mailToCustomer(actor, deps, to, mail));
   return { ok: true, message: mailed ? "お客様のページに出し、メールでお知らせしました。" : "お客様のページに出しました。お知らせのメールは送れませんでした（返信は、お客様がページを開くと見られます）。" };
 }

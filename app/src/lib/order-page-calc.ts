@@ -15,6 +15,12 @@ export type OrderView = {
   units: { name: string; stage: Stage; trackingNo: string | null }[];
 };
 
+/** 注文のページのお問い合わせ。準備ができていなければ null */
+export type OrderInquiry = { signedIn: boolean; /** 確認コードの送り先（伏せたもの） */ sendTo: string } | null;
+
+/** メールアドレスを、本人には分かる形に伏せる（例 ta****@example.com） */
+export const maskEmail = (email: string) => email.replace(/^(.{1,2})[^@]*@/, "$1****@");
+
 /** 段階ごとの、お客様への説明 */
 export const stageNote: Record<Stage, string> = {
   confirmed: "ご注文を確かめました。これから、組み立てに使うパーツを確保します。",

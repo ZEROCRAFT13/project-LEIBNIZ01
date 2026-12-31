@@ -15,7 +15,7 @@ export function InquiryCard({ mgmtNo, serial, signedIn, reload }: { mgmtNo: stri
     <Card title="お問い合わせ">
       <div className="flex flex-col gap-4 px-5 py-4 leading-7">
         {signedIn ? (
-          <Thread mgmtNo={mgmtNo} serial={serial} />
+          <Thread load={() => inquiryAction(mgmtNo, serial)} send={(text) => postInquiryAction(mgmtNo, serial, text)} hint="故障のときは、いつから・どんな様子かを書いてください。" />
         ) : (
           <>
             <p>この製品の使い方・故障・個人情報の取り扱いについてのお問い合わせを、ここからお送りいただけます。返信も、このページに出ます。</p>
@@ -33,14 +33,17 @@ export function InquiryCard({ mgmtNo, serial, signedIn, reload }: { mgmtNo: stri
   );
 }
 
-function Thread({ mgmtNo, serial }: { mgmtNo: string; serial: string | null }) {
+type Sent = { ok: true } | { ok: false; message: string };
+
+/** これまでのやり取りと、書く欄（注文の進み具合のページでも使う） */
+export function Thread({ load: read, send: post, hint }: { load: () => Promise<InquiryMessage[] | null>; send: (text: string) => Promise<Sent>; hint: string }) {
   const [messages, setMessages] = useState<InquiryMessage[] | null>(null);
   const [text, setText] = useState("");
   const [note, setNote] = useState<{ ok: boolean; message: string } | null>(null);
   const [pending, start] = useTransition();
 
   const load = async () => {
-    const r = await inquiryAction(mgmtNo, serial);
+    const r = await read();
     if (r) setMessages(r);
   };
   useEffect(() => {
@@ -52,7 +55,7 @@ function Thread({ mgmtNo, serial }: { mgmtNo: string; serial: string | null }) {
   const send = () =>
     start(async () => {
       try {
-        const r = await postInquiryAction(mgmtNo, serial, text);
+        const r = await post(text);
         setNote(r.ok ? { ok: true, message: "お問い合わせを受けました。返信は、このページに出ます。メールでもお知らせします。" } : r);
         if (!r.ok) return;
         setText("");
@@ -85,7 +88,7 @@ function Thread({ mgmtNo, serial }: { mgmtNo: string; serial: string | null }) {
       >
         <label className="flex flex-col gap-1.5">
           <span className="font-bold">お問い合わせの内容</span>
-          <span className="text-sm leading-6 text-stone-600">故障のときは、いつから・どんな様子かを書いてください。</span>
+          <span className="text-sm leading-6 text-stone-600">{hint}</span>
           <textarea value={text} onChange={(e) => setText(e.target.value)} required rows={5} maxLength={2000} className={`${input} py-2 text-base leading-7`} />
         </label>
         <button type="submit" disabled={pending} className={primary}>

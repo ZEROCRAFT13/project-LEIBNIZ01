@@ -3,6 +3,7 @@ import { normalizeReplyBody } from "@/lib/pii/reply-calc";
 
 export const INQUIRY_LIMITS = { chars: 2000, perDay: 20 } as const;
 export const INQUIRY_SUBJECT = "製品のページからのお問い合わせ";
+export const ORDER_INQUIRY_SUBJECT = "ご注文のページからのお問い合わせ";
 
 /** お客様の書いた文。空・長すぎ・制御文字だけなら null */
 export function parseInquiry(raw: unknown): string | null {
@@ -11,12 +12,12 @@ export function parseInquiry(raw: unknown): string | null {
 }
 
 /** 返信があることだけを知らせるメール（本文は入れない。人が「承認して送る」を押したときだけ送る） */
-export function noticeMail(brand: string, url: string): { subject: string; body: string } {
+export function noticeMail(brand: string, url: string, page: "製品のページ" | "ご注文のページ" = "製品のページ"): { subject: string; body: string } {
   return {
     subject: `【${brand}】お問い合わせに返信しました`,
     body: [
       "お問い合わせいただき、ありがとうございます。",
-      `${brand} の製品のページに、返信を書きました。次のページを開いて、ご確認ください。`,
+      `${brand} の${page}に、返信を書きました。次のページを開いて、ご確認ください。`,
       "",
       url,
       "",

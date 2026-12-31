@@ -6,6 +6,7 @@ import { piiReady, withPiiActor } from "@/lib/pii/db";
 
 // 製品登録とお問い合わせで預かった個人情報を消す（仕様書 F4・8章。お客様に見せる「個人情報の取り扱いについて」4 の約束）。
 //   ・消すもの：メールアドレス、修理の返送先（名前・住所・電話）、ログイン、製品のページのお問い合わせの本文・件名・相手。元には戻せない
+//     直販の注文のアドレスと、進み具合のページの鍵も消す（F16。リンクは開けなくなる。注文そのものは残す）
 //   ・残すもの：お客様番号・登録・保証（どなたのものか分からない）。Gmail・Amazon の会話は、ここでは消さない
 //   ・自動で消すのは、保証の終わり・最後の利用の遅いほうから、設定の月数が過ぎた人だけ。対応の途中の人と、保証の終わりが分からない人は残す
 
@@ -28,12 +29,14 @@ export async function expiredCustomers(today: string): Promise<number[]> {
              WHERE r.customer_id = p.customer_id AND r.verification <> 'failed') reg
           CROSS JOIN LATERAL (
             SELECT greatest(cu.created_at, p.privacy_agreed_at,
+                     (SELECT max(greatest(o.ordered_at, o.shipped_at, oc.updated_at)) FROM pii.order_contacts oc JOIN core.orders o ON o.id = oc.order_id WHERE oc.customer_id = p.customer_id),
                      (SELECT max(s.created_at) FROM pii.customer_sessions s WHERE s.customer_id = p.customer_id),
                      (SELECT max(greatest(t.received_at, t.returned_at)) FROM core.repair_tickets t WHERE t.customer_id = p.customer_id),
                      (SELECT max(q.created_at) FROM core.registration_requests q WHERE q.customer_id = p.customer_id),
                      (SELECT max(greatest(cv.last_inbound_at, cv.last_outbound_at)) FROM core.conversations cv WHERE cv.customer_id = p.customer_id)) AS at) used
-          WHERE p.privacy_agreed_at IS NOT NULL AND cu.erased_at IS NULL AND NOT reg.unknown
+          WHERE (p.privacy_agreed_at IS NOT NULL OR EXISTS (SELECT 1 FROM pii.order_contacts oc WHERE oc.customer_id = p.customer_id)) AND cu.erased_at IS NULL AND NOT reg.unknown
             AND greatest(reg.until, (used.at AT TIME ZONE 'Asia/Tokyo')::date) + make_interval(months => $2) < $1::date
+            AND NOT EXISTS (SELECT 1 FROM pii.order_contacts oc JOIN core.orders o ON o.id = oc.order_id WHERE oc.customer_id = p.customer_id AND o.status = 'open')
             AND NOT EXISTS (SELECT 1 FROM core.registration_requests q WHERE q.customer_id = p.customer_id AND q.status = 'open')
             AND NOT EXISTS (SELECT 1 FROM core.conversations cv WHERE cv.customer_id = p.customer_id AND cv.status = 'needs_reply')
             AND NOT EXISTS (SELECT 1 FROM core.repair_tickets t WHERE t.customer_id = p.customer_id AND t.status NOT IN ('returned', 'cancelled'))
@@ -52,6 +55,7 @@ async function erase(c: PoolClient, customerId: number): Promise<boolean> {
   await c.query(`DELETE FROM pii.message_bodies WHERE message_id IN (SELECT id FROM core.messages WHERE conversation_id IN (${page}))`, [customerId]);
   await c.query(`DELETE FROM pii.conversation_headers WHERE conversation_id IN (${page})`, [customerId]);
   await c.query(`UPDATE core.conversations SET status = 'closed', reply_due_at = NULL WHERE channel = 'page' AND customer_id = $1 AND status IN ('needs_reply', 'waiting_customer')`, [customerId]);
+  await c.query(`DELETE FROM pii.order_contacts WHERE customer_id = $1`, [customerId]);
   await c.query(`DELETE FROM pii.customer_sessions WHERE customer_id = $1`, [customerId]);
   await c.query(`DELETE FROM pii.customer_codes WHERE email_hash = (SELECT email_hash FROM pii.customer_profiles WHERE customer_id = $1)`, [customerId]);
   await c.query(`DELETE FROM pii.customer_profiles WHERE customer_id = $1`, [customerId]);
@@ -70,6 +74,8 @@ export async function eraseCustomerOf(actor: Actor, conversationId: number): Pro
   if (!cv) return { ok: false, message: "会話が見つかりません。" };
   const [open] = await query(`SELECT 1 FROM core.repair_tickets WHERE customer_id = $1 AND status NOT IN ('returned', 'cancelled')`, [cv.id]);
   if (open) return { ok: false, message: "このお客様の修理が進んでいます。返送か取り消しが終わってから消してください。" };
+  const live = await withPiiActor(actor, (c) => c.query(`SELECT 1 FROM pii.order_contacts oc JOIN core.orders o ON o.id = oc.order_id WHERE oc.customer_id = $1 AND o.status = 'open'`, [cv.id]));
+  if (live.rowCount) return { ok: false, message: "このお客様の直販の注文が進んでいます。発送か取り消しが終わってから消してください。" };
   return (await eraseCustomer(actor, Number(cv.id))) ? { ok: true, message: "消しました。" } : { ok: false, message: "もう消してあります。" };
 }
 

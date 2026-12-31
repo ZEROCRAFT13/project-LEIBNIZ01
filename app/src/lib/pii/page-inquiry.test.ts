@@ -4,7 +4,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getPool, query } from "@/lib/db";
 import { gmailConfigFromEnv } from "@/lib/gmail/client";
 import { saveGmailConnection } from "@/lib/gmail/connection";
-import { findCustomer } from "@/lib/pii/customer-login";
+import { confirmDirectOrder, createDirectOrder } from "@/lib/direct";
+import { findCustomer, requestCode, verifyCode } from "@/lib/pii/customer-login";
+import { getOrderContact, saveOrderEmail } from "@/lib/pii/order-contact";
 import { endPiiPool, piiQuery } from "@/lib/pii/db";
 import { getConversation, inboxCounts, listInbox, setConversationStatus } from "@/lib/pii/inbox";
 import { inquiryUnitId, myInquiry, postInquiry } from "@/lib/pii/page-inquiry";
@@ -102,5 +104,43 @@ describe("製品のページからのお問い合わせ", () => {
   it("1日に送れる数に上限がある", async () => {
     for (let i = 0; i < INQUIRY_LIMITS.perDay; i++) await postInquiry(me, unit, `テスト ${i}`);
     expect(await postInquiry(me, unit, "上限のあと")).toMatchObject({ ok: false, message: expect.stringContaining("今日は") });
+  });
+});
+
+describe("注文の進み具合のページからのお問い合わせ", () => {
+  it("注文のアドレスを確かめた方だけが書け、返信は注文のページのリンクで知らせる。製品のページの会話とは混ざらない", async () => {
+    const [sku] = await query<{ id: number }>("SELECT id FROM core.skus WHERE code = 'ZB-G5060-R5'");
+    const order = ((await createDirectOrder(staff.userId, { orderNo: "IQ-1", orderedAt: new Date(), shipBy: null, skuId: sku.id, qty: 1, totalAmount: 1000, note: null })) as { id: number }).id;
+    await confirmDirectOrder(staff.userId, order);
+    await saveOrderEmail(staff.userId, order, "dummy.buyer@example.com");
+    const contact = (await getOrderContact(order))!;
+    // 確認コードは注文の番号で数える
+    expect(await requestCode({ orderId: order }, contact.email, { ...deps(), code: "654321" })).toEqual({ ok: true });
+    expect(Buffer.from(sent.at(-1)!.split("\r\n\r\n")[1], "base64").toString("utf8")).toContain("ご注文のページで使う確認コードです");
+    const login = await verifyCode(contact.email, "654321", true);
+    expect(login).toMatchObject({ ok: true, customerId: contact.customerId });
+
+    const r = await postInquiry(contact.customerId, { orderId: order }, "いつ届きますか。");
+    expect((await postInquiry(contact.customerId, { orderId: order }, "追加です。")).conversationId).toBe(r.conversationId);
+    const about = { orderId: order };
+    expect(await getConversation(r.conversationId!)).toMatchObject({ channel: "page", unit: null, order: { id: order, direct: true, orderNo: "IQ-1" } });
+    expect((await listInbox({ channel: "page", mailbox: null, spam: false })).find((x) => x.id === r.conversationId)).toMatchObject({ orderNo: "IQ-1", mgmtNo: null });
+    expect(await myInquiry(me, about)).toEqual([]);
+    expect(await myInquiry(contact.customerId, unit)).toEqual([]);
+
+    await saveReplyDraft(staff, r.conversationId!, "来週の予定です。");
+    expect((await myInquiry(contact.customerId, about)).map((m) => m.mine)).toEqual([true, true]);
+    expect(await sendReply(staff, r.conversationId!, deps())).toEqual({ ok: true, message: "お客様のページに出し、メールでお知らせしました。" });
+    expect((await myInquiry(contact.customerId, about)).at(-1)).toMatchObject({ mine: false, text: "来週の予定です。" });
+    const body = Buffer.from(sent.at(-1)!.split("\r\n\r\n")[1], "base64").toString("utf8");
+    expect(body).toContain(`https://app.dummy.test/r/order#k=${contact.token}`);
+    expect(body).not.toContain("来週の予定");
+
+    // 注文のアドレスを別の方に直したら、前の方の会話への返信に、新しいリンクを付けて送らない
+    await saveOrderEmail(staff.userId, order, "dummy.fixed@example.com");
+    const n = sent.length;
+    await saveReplyDraft(staff, r.conversationId!, "もう1つ。");
+    expect(await sendReply(staff, r.conversationId!, deps())).toMatchObject({ ok: true, message: expect.stringContaining("メールは送れませんでした") });
+    expect(sent).toHaveLength(n);
   });
 });

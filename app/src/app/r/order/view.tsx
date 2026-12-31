@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { Card, Loading } from "@/components/ui";
 import { ymd, ymdHm } from "@/lib/format";
 import { carrierLabel } from "@/lib/labels";
 import { stageNote, trackingPage, type OrderView } from "@/lib/order-page-calc";
 import { stageLabel, STAGES, type Stage } from "@/lib/progress-calc";
-import { orderAction } from "./actions";
+import { orderAction, type OrderPage } from "./actions";
+import { OrderInquiryCard } from "./inquiry";
 
 const subscribe = (f: () => void) => {
   window.addEventListener("hashchange", f);
@@ -20,13 +21,18 @@ export function OrderPageView() {
 }
 
 function Order({ token }: { token: string }) {
-  const [view, setView] = useState<OrderView | "missing" | "failed" | null>(null);
+  const [view, setView] = useState<OrderPage | "missing" | "failed" | null>(null);
+  const load = useCallback(
+    () =>
+      orderAction(token).then(
+        (v) => setView(v ?? "missing"),
+        () => setView("failed"),
+      ),
+    [token],
+  );
   useEffect(() => {
-    orderAction(token).then(
-      (v) => setView(v ?? "missing"),
-      () => setView("failed"),
-    );
-  }, [token]);
+    load();
+  }, [load]);
   if (view === null) return <Loading />;
   if (view === "failed") return <p role="alert">読み込めませんでした。通信を確かめて、ページを開き直してください。</p>;
   if (view === "missing")
@@ -67,6 +73,7 @@ function Order({ token }: { token: string }) {
           </Card>
         ))
       )}
+      {view.inquiry && <OrderInquiryCard token={token} inquiry={view.inquiry} reload={load} />}
     </>
   );
 }

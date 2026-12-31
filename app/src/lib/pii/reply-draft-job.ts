@@ -1,9 +1,11 @@
 import "server-only";
 import type { JobKind } from "@/lib/ai/jobs";
+import { orderProgress } from "@/lib/allocations";
 import { query } from "@/lib/db";
 import { todayJst } from "@/lib/format";
 import { decryptPii, encryptPii } from "@/lib/pii/crypto";
 import { piiKeys, piiQuery, withPiiActor } from "@/lib/pii/db";
+import { stageLabel } from "@/lib/progress-calc";
 import { stripQuoted } from "@/lib/pii/inbox-calc";
 import { buildDraftInput, parseDraftOutput, REPLY_DRAFT_FORMAT, REPLY_DRAFT_PROMPT, type DraftContext } from "@/lib/pii/reply-draft-calc";
 
@@ -42,11 +44,12 @@ async function draftContext(conversationId: number): Promise<DraftContext | { er
       )
     : [];
   const [order] = c.order_id
-    ? await query<{ external_order_no: string; is_fba: boolean; ordered_at: Date | null; delivered_at: Date | null }>(
-        `SELECT external_order_no, is_fba, ordered_at, delivered_at FROM core.orders WHERE id = $1`,
+    ? await query<{ channel: string; external_order_no: string; is_fba: boolean; ordered_at: Date | null; delivered_at: Date | null }>(
+        `SELECT channel, external_order_no, is_fba, ordered_at, delivered_at FROM core.orders WHERE id = $1`,
         [c.order_id],
       )
     : [];
+  const progress = c.order_id && order?.channel === "direct" ? (await orderProgress(c.order_id)).map((u) => stageLabel[u.stage]).join("・") : undefined;
   const keys = piiKeys();
   const [[h], bodies] = await Promise.all([
     piiQuery<{ subject_enc: Buffer | null }>(`SELECT subject_enc FROM pii.conversation_headers WHERE conversation_id = $1`, [conversationId]),
@@ -63,7 +66,7 @@ async function draftContext(conversationId: number): Promise<DraftContext | { er
     unit: unit
       ? { mgmtNo: unit.mgmt_no, skuName: unit.name, status: unit.status, warrantyStart: unit.warranty_start, warrantyEnd: unit.warranty_end }
       : null,
-    order: order ? { orderNo: order.external_order_no, isFba: order.is_fba, orderedAt: order.ordered_at, deliveredAt: order.delivered_at } : null,
+    order: order ? { orderNo: order.external_order_no, isFba: order.is_fba, orderedAt: order.ordered_at, deliveredAt: order.delivered_at, progress } : null,
   };
 }
 
