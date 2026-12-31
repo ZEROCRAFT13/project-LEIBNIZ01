@@ -48,6 +48,17 @@ export async function unitDetail(id: number, today: string = todayJst()): Promis
     [id, today],
   );
   if (!u) return null;
+  return {
+    name: u.name,
+    parts: await unitPartList(u.id),
+    warranty: warrantyView(u.end, u.via_fba, today),
+    registered: u.registered,
+    registration: u.open && !u.registered ? { state: u.registration ?? "none", needsOrderNo: u.via_fba, extension: extensionLabel(u.extension) } : null,
+  };
+}
+
+/** 付いている部品の種類と型番（同じものは1行に。シリアルは返さない） */
+export async function unitPartList(unitId: number): Promise<PagePart[]> {
   const parts = await query<Omit<PagePart, "qty">>(
     `SELECT pm.category, pm.maker, pm.name, pm.model_no AS "modelNo"
        FROM core.unit_parts up
@@ -57,13 +68,7 @@ export async function unitDetail(id: number, today: string = todayJst()): Promis
        LEFT JOIN core.sku_slots ss ON ss.sku_id = u.sku_id AND ss.slot = up.slot
       WHERE up.unit_id = $1 AND up.removed_at IS NULL
       ORDER BY ss.sort_order NULLS LAST, up.installed_at, up.id`,
-    [u.id],
+    [unitId],
   );
-  return {
-    name: u.name,
-    parts: groupParts(parts),
-    warranty: warrantyView(u.end, u.via_fba, today),
-    registered: u.registered,
-    registration: u.open && !u.registered ? { state: u.registration ?? "none", needsOrderNo: u.via_fba, extension: extensionLabel(u.extension) } : null,
-  };
+  return groupParts(parts);
 }

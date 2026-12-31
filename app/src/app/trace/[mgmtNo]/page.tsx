@@ -54,7 +54,7 @@ async function UnitTraceView({ params }: { params: PageProps<"/trace/[mgmtNo]">[
       <PartsTable parts={trace.parts} totals={trace.totals} />
       {trace.removedParts.length > 0 && <RemovedParts parts={trace.removedParts} />}
       <div className="grid gap-5 lg:grid-cols-2">
-        <Inspections items={trace.inspections} />
+        <Inspections items={trace.inspections} mgmtNo={trace.mgmtNo} />
         <Repairs items={trace.repairs} />
       </div>
     </>
@@ -291,9 +291,19 @@ function RemovedParts({ parts }: { parts: TracePart[] }) {
   );
 }
 
-function Inspections({ items }: { items: UnitTrace["inspections"] }) {
+function Inspections({ items, mgmtNo }: { items: UnitTrace["inspections"]; mgmtNo: string }) {
+  const reportable = items.some((i) => i.stage === "software" && i.result === "pass");
   return (
-    <Card title="検品の記録">
+    <Card
+      title="検品の記録"
+      aside={
+        reportable && (
+          <Link href={`/inspection/${mgmtNo}/report`} className="text-blue-800 underline">
+            検査成績書
+          </Link>
+        )
+      }
+    >
       {items.length === 0 ? (
         <p className="px-5 py-4 text-sm text-stone-600">まだ検品していません。</p>
       ) : (
