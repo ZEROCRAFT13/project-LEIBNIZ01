@@ -1,7 +1,7 @@
 // 保管期間の過ぎた個人情報を消す（テスト用 DB。お客様はすべて作ったダミー）
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getPool, query, withActor } from "@/lib/db";
-import { eraseCustomer, eraseExpiredCustomers, expiredCustomers } from "@/lib/pii/customer-erase";
+import { eraseCustomer, eraseCustomerOf, eraseExpiredCustomers, expiredCustomers } from "@/lib/pii/customer-erase";
 import { findCustomer } from "@/lib/pii/customer-login";
 import { endPiiPool, piiQuery } from "@/lib/pii/db";
 import { getConversation, listInbox, setConversationStatus } from "@/lib/pii/inbox";
@@ -67,8 +67,12 @@ describe("個人情報の保管期間", () => {
       expect(await expiredCustomers(day(today, 600))).toEqual([]);
     }
     await withActor({ kind: "system" }, (c) => c.query(`UPDATE core.settings SET value = '12' WHERE key = 'customer_retention_months'`));
-    // 同じアドレスでまた来たら、新しいお客様として始まる
-    await eraseCustomer({ kind: "system" }, p.id);
+    // 頼まれて消す。同じアドレスでまた来たら、新しいお客様として始まる
+    const r = await postInquiry(p.id, unit, "消してください。");
+    expect(await eraseCustomerOf({ kind: "user", userId: owner }, r.conversationId!)).toMatchObject({ ok: true });
+    expect(await eraseCustomerOf({ kind: "user", userId: owner }, r.conversationId!)).toMatchObject({ ok: false });
+    const [mail] = await query<{ id: number }>("SELECT id FROM core.conversations WHERE channel <> 'page' LIMIT 1");
+    if (mail) expect(await eraseCustomerOf({ kind: "user", userId: owner }, mail.id)).toMatchObject({ ok: false });
     expect((await person("dummy.visitor@example.com")).id).not.toBe(p.id);
   });
 
