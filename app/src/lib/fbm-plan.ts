@@ -53,10 +53,12 @@ export async function getFbmPlanRows(): Promise<FbmPlanRow[]> {
               WHERE u.sku_id = k.id AND u.status = 'ready'
                 AND NOT EXISTS (SELECT 1 FROM core.fba_shipment_units su JOIN core.fba_shipments s ON s.id = su.shipment_id
                                  WHERE su.unit_id = u.id AND s.status <> 'cancelled')
-                AND NOT EXISTS (SELECT 1 FROM core.order_units ou WHERE ou.unit_id = u.id AND ou.unlinked_at IS NULL))::int AS ready,
+                AND NOT EXISTS (SELECT 1 FROM core.order_units ou WHERE ou.unit_id = u.id AND ou.unlinked_at IS NULL)
+                AND NOT EXISTS (SELECT 1 FROM core.order_allocations al WHERE al.unit_id = u.id AND al.released_at IS NULL))::int AS ready,
             (SELECT count(*) FROM core.units u
               WHERE u.sku_id = k.id AND u.status IN ('planned', 'assembling', 'inspecting')
-                AND NOT EXISTS (SELECT 1 FROM core.order_units ou WHERE ou.unit_id = u.id AND ou.unlinked_at IS NULL))::int AS pipeline,
+                AND NOT EXISTS (SELECT 1 FROM core.order_units ou WHERE ou.unit_id = u.id AND ou.unlinked_at IS NULL)
+                AND NOT EXISTS (SELECT 1 FROM core.order_allocations al WHERE al.unit_id = u.id AND al.released_at IS NULL))::int AS pipeline,
             (SELECT x.fulfillable FROM core.fba_inventory_snapshots x WHERE x.sku_id = k.id ORDER BY x.captured_at DESC LIMIT 1) AS "fbaFulfillable",
             a.payload ->> 'quantity' AS "lastQty", a.finished_at AS "lastSentAt"
        FROM core.skus k
@@ -72,9 +74,11 @@ export async function getFbmPlanRows(): Promise<FbmPlanRow[]> {
   if (rows.length === 0) return [];
   const slots = await query<{ skuId: number; required: boolean; anyPart: boolean; qty: number; inStock: number }>(
     `SELECT s.sku_id AS "skuId", s.required, s.any_part AS "anyPart", s.qty,
-            (SELECT count(*) FROM core.part_items pi
+            greatest(0, (SELECT count(*) FROM core.part_items pi
               WHERE pi.status = 'in_stock' AND pi.asset_class = 'parts_inventory'
-                AND pi.part_model_id IN (SELECT o.part_model_id FROM core.sku_slot_options o WHERE o.slot_id = s.id))::int AS "inStock"
+                AND pi.part_model_id IN (SELECT o.part_model_id FROM core.sku_slot_options o WHERE o.slot_id = s.id))
+              - (SELECT coalesce(sum(h.qty), 0) FROM core.v_part_holds h
+                  WHERE h.part_model_id IN (SELECT o.part_model_id FROM core.sku_slot_options o WHERE o.slot_id = s.id)))::int AS "inStock"
        FROM core.sku_slots s WHERE s.sku_id = ANY($1)`,
     [rows.map((r) => r.skuId)],
   );

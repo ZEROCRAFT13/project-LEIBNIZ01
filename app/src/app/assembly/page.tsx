@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { UnitJump } from "@/components/assembly/unit-jump";
-import { Card, Loading } from "@/components/ui";
+import { Card, Loading, Tag } from "@/components/ui";
 import { listInProgress, listSkus } from "@/lib/assembly";
 import { canInspect, requireAssembler } from "@/lib/auth/session";
 import { startUnitAction } from "./actions";
@@ -63,6 +63,7 @@ async function AssemblyHome() {
                 >
                   <span className="font-mono text-lg font-medium">{u.mgmtNo}</span>
                   <span className="font-mono text-sm text-stone-600">{u.skuCode}</span>
+                  {u.forOrder && <Tag tone="amber">注文の分</Tag>}
                   {u.kind === "parts" && <span className="rounded bg-green-100 px-1.5 text-xs text-green-900">梱包</span>}
                   <span className="ml-auto text-sm text-stone-700">
                     {u.filled} / {u.total} 点{u.assembledBy ? `・${u.assembledBy}` : ""}

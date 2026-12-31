@@ -2,6 +2,7 @@ import "server-only";
 import type { PoolClient } from "pg";
 import { notifyOnce } from "@/lib/amazon/order-sync";
 import { query, withActor } from "@/lib/db";
+import { orRefusal } from "@/lib/db-refusal";
 import { completeTask, findOpenTask } from "@/lib/tasks";
 import { isDate } from "@/lib/purchase-calc";
 import { findStockItemByCode, isProvisionalCost } from "@/lib/stock-lookup";
@@ -100,7 +101,7 @@ export async function issueInternalPart(
   const dest = parseDestination(input);
   if (!dest.ok) return dest;
   const categoryId = Number(input.categoryId);
-  return withActor({ kind: "user", userId: actorId }, async (c) => {
+  return orRefusal(withActor({ kind: "user", userId: actorId }, async (c) => {
     const cat = await c.query(`SELECT 1 FROM core.expense_categories WHERE id = $1 AND active`, [categoryId]);
     if (cat.rowCount !== 1) return { ok: false, message: "経費の区分を選んでください。" };
     if (dest.assetId !== null && !(await activeAsset(c, dest.assetId))) return { ok: false, message: "その機器はありません（引退した機器には付けられません）。" };
@@ -116,7 +117,7 @@ export async function issueInternalPart(
       [found.item.id, issuedOn, cost.rows[0].cost, purpose, categoryId, dest.assetId, dest.location, actorId],
     );
     return { ok: true, message: `${found.item.name} を自社用に払い出しました（原価 ${cost.rows[0].cost.toLocaleString("ja-JP")}円）。` };
-  });
+  }));
 }
 
 // ---------- 仕入れの明細の「自社用」の印（入荷と同時に払い出す） ----------
@@ -179,6 +180,16 @@ export async function issueReceivedIfInternal(c: PoolClient, actorId: number, li
   if (await isProvisionalCost(c, itemIds[0])) {
     return "自社用ですが、輸入の原価がまだ確定していないので在庫に置きました。原価を確定してから自社用の画面で払い出してください。";
   }
+  // 注文のために確保した数まで減ってしまうときは、入荷を止めずに在庫に置く
+  const [free] = (
+    await c.query<{ short: boolean }>(
+      `SELECT (SELECT count(*) FROM core.part_items x WHERE x.part_model_id = p.part_model_id AND x.status = 'in_stock' AND x.asset_class = 'parts_inventory')
+              - (SELECT coalesce(sum(h.qty), 0) FROM core.v_part_holds h WHERE h.part_model_id = p.part_model_id) < $2 AS short
+         FROM core.part_items p WHERE p.id = $1`,
+      [itemIds[0], itemIds.length],
+    )
+  ).rows;
+  if (free?.short) return "自社用ですが、注文のために確保した部品が足りないので在庫に置きました。";
   for (const id of itemIds) {
     await c.query(
       `INSERT INTO core.internal_parts (part_item_id, issued_on, cost, purpose, expense_category_id, asset_id, location, created_by)
