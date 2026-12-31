@@ -191,6 +191,7 @@ app.自社ドメイン.   A   （本番の IP）
    | `GMAIL_ADDRESS` | 仕入れの注文確認メールが届く**受信箱のアカウント**（手順15。例：`info@自社ドメイン`） |
    | `GMAIL_TO` | 仕入れに使っている別名のアドレス（任意。例：`support@自社ドメイン`）。決めると、このあて先のメールだけを読む。**ふつうは入れない**：Gmail の画面の検索は別名も補って探すが、Gmail API は補わないので、別名あてのメールが漏れることがある。空なら受信箱の全部を読む |
    | `GMAIL_INBOX_TO` | 受信箱で読む問い合わせ用のアドレス（手順19。空白で区切る。**本番だけ**。検証には入れないか、ダミーしか届かない試し用の別名だけ） |
+   | `LINE_ENABLED` | `true`（手順24。LINE の鍵を `setup.sh` で入れてから） |
 
    どれも秘密の値ではありません（鍵は Google Cloud の中だけにあります）。チャットに貼ってもらえれば、こちらで入れることもできます。
 5. はじめの1回は、HTTPS の証明書ができる前に反映が終わることがあります。そのときは Variables に `ZB_SMOKE_TEST` = `off` を入れておき、証明書ができたら消します。
@@ -432,6 +433,31 @@ ZERO-BIT から freee の明細を読み、仕訳を登録するための接続�
 
 > 検証には広告 API がないので、セールの見張りは動きません（「試しに送る」は動きます）。
 
+## 手順24　受信箱に LINE をつなぐ
+
+LINE 公式アカウントの1対1のトークを受信箱で受け、「承認して送る」で返します（仕様書 F2）。アカウントはブランドごとに別です。
+
+**1つのアカウントの知らせの送り先（Webhook URL）は1つだけ**なので、お客様に案内する前に検証につないで自分のスマホで試し、よければ同じアカウントを本番につなぎ替えます。お客様に案内したあとは、検証につながない（CLAUDE.md ルール1）。
+
+1. **LINE の設定**：[LINE Official Account Manager](https://manager.line.biz/) で、アカウントを開く →「設定」→「Messaging API」→「Messaging API を利用する」。プロバイダーはブランドごとに新しく作る（あとから変えられない）
+2. **鍵を控える**：[LINE Developers](https://developers.line.biz/console/) でそのチャネルを開き、「チャネル基本設定」の**チャネルシークレット**と、「Messaging API 設定」のいちばん下の**チャネルアクセストークン（長期）**（「発行」を押すと出る）。チャットには貼らない
+3. **鍵を入れる**：Cloud Shell で新しい `setup.sh` を動かし直す（「`setup.sh` を動かし直すとき」の手順。新しい版なら `grep -c line-channel-secret setup.sh` が 1 以上）。「LINE のチャネルシークレット」と「チャネルアクセストークン」を聞かれたら貼る
+4. GitHub のその環境（`staging`・`production`・`brand2-staging`・`brand2-production`）の Variables に `LINE_ENABLED` = `true` を足して、反映し直す
+5. **知らせの送り先**：LINE Developers の「Messaging API 設定」→「Webhook URL」に `https://その環境のドメイン/api/line/webhook` を入れて「更新」→「検証」で「成功」と出たら、「Webhook の利用」と「Webhook の再送」をオンにする
+
+   | 環境 | Webhook URL |
+   | --- | --- |
+   | ZERO-BIT 検証 | `https://stg.zerocraft.studio/api/line/webhook` |
+   | ZERO-BIT 本番 | `https://app.zerocraft.studio/api/line/webhook` |
+   | ブランド2 検証 | `https://stg.luxgaming.co.jp/api/line/webhook` |
+   | ブランド2 本番 | `https://app.luxgaming.co.jp/api/line/webhook` |
+
+6. **応答の設定**：LINE Official Account Manager の「設定」→「応答設定」で、「チャット」をオン（写真や動画を見るため）、「応答メッセージ」をオフ（二重に返さないため）
+7. **試す**：自分のスマホで友だち追加して文を送る。受信箱の「LINE」に出たら、返信を書いて「承認して送る」。トークに届けば完了
+8. 自動の案内を使うなら、「設定 → 受信箱」の「LINE の自動の案内」に文を入れて、「この文を承認して保存」を押す（空のあいだは何も返さない）
+
+鍵を替えるときは、LINE Developers で発行し直し、`gcloud secrets versions add line-channel-token --data-file=-`（シークレットは `line-channel-secret`）で入れて、反映し直す。
+
 ## 別の会社のブランドの環境（ブランド2）
 
 同じコードを、別の会社のブランドの環境にも反映できます。データ・鍵・つなぎ先はすべて別で、共有するのはコード・事務所のローカルLLMサーバー・手順だけです。
@@ -444,7 +470,7 @@ ZERO-BIT から freee の明細を読み、仕訳を登録するための接続�
 4. **反映**：Actions →「反映」→「Run workflow」→ `brand2-staging`、確かめてから `brand2-production`。名前が `production` で終わる行き先は本番として扱う（反映の前のバックアップ・SP-API・広告・Claude の鍵）
 5. **自動の反映**：ブランド2の検証ができたら、**リポジトリの** Variables に `BRAND2_AUTO_DEPLOY` = `true` を足す。main に入ると、`staging` と `brand2-staging` の両方に自動で反映する（本番はどちらも手で）
 6. **最初の代表**：手順9のコマンドに `--project=ブランド2のプロジェクトID` を付けて、ブランド2の代表のアドレスで動かす
-7. **つなぎ先**：手順13〜22をブランド2の URL・アカウントで行う。Variables はすべて `brand2-*` の Environment に入れる。worker は事務所のサーバーに `/etc/zerobit-worker/brand2-production.env` を作り、`sudo systemctl enable --now zerobit-worker@brand2-production`（モデルは ZERO-BIT と同じものに固定する）
+7. **つなぎ先**：手順13〜22・24をブランド2の URL・アカウントで行う。Variables はすべて `brand2-*` の Environment に入れる。worker は事務所のサーバーに `/etc/zerobit-worker/brand2-production.env` を作り、`sudo systemctl enable --now zerobit-worker@brand2-production`（モデルは ZERO-BIT と同じものに固定する）
 
 Variables を足したあとは、もう一度反映します（画面の題はコンテナを作るときに決まるため）。
 
