@@ -198,7 +198,12 @@ export function mergeAutoResults(raw: InspectionRaw, results: MetricValue[]): In
 // 検査成績書（お客様に渡す紙。仕様書 F13）
 // ---------------------------------------------------------------------
 
-export type ReportRow = { label: string; value: string; note: string | null };
+export type ReportRow = { label: string; value: string; note: string | null; baseline?: string };
+
+/** 同じ CPU を自動検査で測った、ほかの個体の中央値と台数 */
+export type Baseline = { metric: string; median: number; units: number };
+/** 基準に使うのは、これだけの台数がたまってから（少ないと、1台のぶれで基準が動く） */
+export const MIN_BASELINE_UNITS = 5;
 
 /** 「メモリテストでエラーなし」のような項目に OK を付けたか（項目の言葉は設定で変わるので、含む文字で探す） */
 const okItem = (checklist: Record<string, boolean | "na">, word: string) => Object.entries(checklist).some(([k, v]) => v === true && k.includes(word));
@@ -219,14 +224,16 @@ export function reportChecks(r: {
   return rows;
 }
 
-/** 点数・速度の行。自動で測った項目には、単位と測った条件を付ける */
-export function reportScores(benchmarks: Benchmark[], results: { metric: string; toolVersion: string | null; conditions: string | null }[]): ReportRow[] {
+/** 点数・速度の行。自動で測った項目には、単位と測った条件、台数がたまっていれば基準を付ける */
+export function reportScores(benchmarks: Benchmark[], results: { metric: string; toolVersion: string | null; conditions: string | null }[], baselines: Baseline[] = []): ReportRow[] {
   return benchmarks.map(({ name, score }) => {
     const auto = results.find((r) => METRICS[r.metric as Metric]?.label === name);
+    const base = baselines.find((b) => b.metric === auto?.metric && b.units >= MIN_BASELINE_UNITS);
     return {
       label: name,
       value: auto ? metricText(auto.metric as Metric, score) : score.toLocaleString("ja-JP"),
       note: auto ? [auto.toolVersion, auto.conditions].filter(Boolean).join("・") || null : null,
+      ...(base && { baseline: metricText(base.metric as Metric, base.median) }),
     };
   });
 }

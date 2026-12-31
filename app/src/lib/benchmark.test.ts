@@ -179,6 +179,48 @@ it("検査成績書は②に合格してから。検品した人・メモ・上�
   expect(await getInspectionReport(unit)).toBeNull();
 });
 
+describe("検査成績書の CPU の基準", () => {
+  /** ②に合格した個体を1台作る（DB の決まりを通して入れる） */
+  let seq = 0;
+  const inspected = async (multi: number, { cpu = "TEST CPU 9700X", version = "Cinebench 2026", result = "pass" } = {}) => {
+    const no = `ZB-2612-${String(8000 + ++seq)}`;
+    const h = (p: string) => tokenSha256(`${p}${seq}`);
+    const [{ id }] = await query<{ id: number }>(
+      `INSERT INTO core.units (mgmt_no, sku_id, status, assembled_by, assembled_at) SELECT $1, min(id), 'inspecting', $2, now() - interval '1 day' FROM core.skus RETURNING id`,
+      [no, sato],
+    );
+    await query(`INSERT INTO core.inspection_photos (unit_id, stage, kind, storage_uri, sha256, mime_type, size_bytes, taken_by) VALUES ($1, 'assembled', 'wiring', 'local:x.jpg', $2, 'image/jpeg', 1, $3)`, [id, h("photo"), takahashi]);
+    await query(`INSERT INTO core.inspections (unit_id, inspector_id, stage, result) VALUES ($1, $2, 'assembled', 'pass')`, [id, takahashi]);
+    const [run] = await query<{ id: number }>(
+      `INSERT INTO core.benchmark_runs (unit_id, started_by, code_sha256, code_expires_at, token_sha256, token_expires_at, claimed_at, app_version)
+       VALUES ($1, $2, $3, now() + interval '15 min', $4, now() + interval '1 hour', now(), '1.0.0') RETURNING id`,
+      [id, takahashi, h("code"), h("token")],
+    );
+    await query(`INSERT INTO core.benchmark_results (run_id, metric, value, tool_version) VALUES ($1, 'cinebench_multi', $2, $3)`, [run.id, multi, version]);
+    await query(`UPDATE core.benchmark_runs SET finished_at = clock_timestamp(), parts = jsonb_build_object('cpu', $2::text) WHERE id = $1`, [run.id, cpu]);
+    await query(
+      `INSERT INTO core.inspections (unit_id, inspector_id, stage, result, stress_test_minutes, max_cpu_temp_c, benchmarks, benchmark_run_id, note, next_action)
+       VALUES ($1, $2, 'software', $3, 60, 70, jsonb_build_array(jsonb_build_object('name', 'Cinebench マルチ', 'score', $4::numeric)), $5, CASE WHEN $3 = 'fail' THEN 'x' END, CASE WHEN $3 = 'fail' THEN 'retry' END)`,
+      [id, takahashi, result, multi, run.id],
+    );
+    return no;
+  };
+  it("同じ CPU・同じ版で合格した、前の5台から中央値を出す。自分とあとの個体は入れない", async () => {
+    await inspected(9999, { cpu: "TEST CPU 9600X" });
+    await inspected(9999, { version: "Cinebench 2024" });
+    await inspected(9999, { result: "fail" });
+    for (const v of [4000, 4600, 4700]) await inspected(v);
+    const fourth = await inspected(4800);
+    await inspected(5000);
+    expect((await getInspectionReport(fourth))!.baselineUnits).toBeNull(); // 前に3台だけ
+    const sixth = await inspected(4100);
+    const report = await getInspectionReport(sixth);
+    expect(report).toMatchObject({ baselineUnits: 5, scores: [{ value: "4,100 点", baseline: "4,700 点" }] });
+    await inspected(1);
+    expect(await getInspectionReport(sixth)).toEqual(report); // 刷り直しても同じ
+  });
+});
+
 it("コードのまちがいが続いたら、正しいかを見ずに止める", async () => {
   await query("INSERT INTO core.benchmark_code_failures (at) SELECT now() FROM generate_series(1, $1::int)", [MAX_CODE_FAILURES]);
   expect((await claim(post({ code: "ABCD2345", version: "1.0.0" }))).status).toBe(429);
