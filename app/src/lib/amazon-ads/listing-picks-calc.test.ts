@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { addPicks, filterListings, groupListings, seriesMark, type PickListing } from "@/lib/amazon-ads/listing-picks-calc";
 
 const l = (id: number, skuCode: string, o: Partial<PickListing> = {}): PickListing => ({
-  id, skuCode, skuName: `名前${id}`, sellerSku: `${skuCode}-S`, asin: `B0TEST000${id}`, fulfillment: "fbm", kind: "pc", seriesName: null, ...o,
+  id, skuCode, skuName: `名前${id}`, sellerSku: `${skuCode}-S`, asin: `B0TEST000${id}`, fulfillment: "fbm", kind: "pc", role: "normal", seriesName: null, ...o,
 });
 
 describe("seriesMark", () => {

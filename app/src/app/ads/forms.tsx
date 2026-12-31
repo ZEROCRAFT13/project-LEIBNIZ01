@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
-import { approveAction, capAction, createDraftAction, discardDraftAction, ratioAction, regenerateAction, rejectAction, seriesPolicyAction, skuRoleAction, registerSaleAction, saleDecisionAction, subcapAction, type AdsActionState } from "./actions";
+import { campaignMainAction, approveAction, capAction, createDraftAction, discardDraftAction, ratioAction, regenerateAction, rejectAction, seriesPolicyAction, skuRoleAction, registerSaleAction, saleDecisionAction, subcapAction, type AdsActionState } from "./actions";
 
 function Message({ state }: { state: AdsActionState }) {
   if (!state) return null;
@@ -189,6 +189,23 @@ export function SkuRoleForm({ skuId, role, note }: { skuId: number; role: string
       <input name="note" defaultValue={note} maxLength={200} placeholder="メモ" aria-label="メモ" className="w-40 rounded-md border border-[#cfcfc8] px-2 py-1" />
       <button type="submit" disabled={pending} className={btnCls}>
         保存
+      </button>
+      <Message state={s} />
+    </form>
+  );
+}
+
+/** 名前に「主力」が入ったキャンペーンの機種を、まとめて「主力」にする */
+export function CampaignMainForm({ campaignId, name, count }: { campaignId: string; name: string; count: number }) {
+  const [s, act, pending] = useActionState(campaignMainAction, null);
+  return (
+    <form action={act} className="flex flex-wrap items-center gap-2 text-sm">
+      <input type="hidden" name="campaignId" value={campaignId} />
+      <span>
+        「{name}」で広告している「ふつう」の機種：{count}件
+      </span>
+      <button type="submit" disabled={pending} className={btnCls}>
+        まとめて「主力」にする
       </button>
       <Message state={s} />
     </form>

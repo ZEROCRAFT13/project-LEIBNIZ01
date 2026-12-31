@@ -4,6 +4,7 @@ import { startTransition, useActionState, useState } from "react";
 import { planAction, recommendAction, saveDraftAction, sbAssetsAction } from "../actions";
 import { LOOKBACKS, MATCH_LABEL, SB_LIMITS, SD_TARGET_LABEL, SP_TARGETING_NAME, assetValue, type MatchType, type SdTargetKind, type SpTargeting } from "@/lib/amazon-ads/create-calc";
 import type { PickListing } from "@/lib/amazon-ads/listing-picks-calc";
+import { hasMainWord } from "@/lib/amazon-ads/policy-calc";
 import { splitBudgetBy } from "@/lib/amazon-ads/plan-calc";
 
 const PLAN_KINDS: { kind: SpTargeting; label: string; weight: number }[] = [
@@ -12,6 +13,7 @@ const PLAN_KINDS: { kind: SpTargeting; label: string; weight: number }[] = [
   { kind: "product", label: "商品ターゲティング", weight: 20 },
 ];
 import { ExtraGroupsFields } from "./extra-groups";
+import { MainRoleField } from "./main-role-field";
 import { ListingPicker } from "./listing-picker";
 import { ProductTargetsSection } from "./product-targets";
 
@@ -66,6 +68,9 @@ export function NewCampaignForm({
     : isSd
       ? `${sku} SD ${kind === "T00020" ? "商品" : "オーディエンス"} ${month}`
       : `${sku} SP${SP_TARGETING_NAME[targeting]} ${month}`;
+  // 名前に「主力」と入れたら、選んだ機種の役割も「主力」にする（チェックは自分でも変えられる）
+  const [mainPick, setMainPick] = useState<boolean | null>(null);
+  const markMain = mainPick ?? hasMainWord(name ?? "");
   const [keywords, setKeywords] = useState(initial?.keywords ?? "");
   const [rec, recAction, recPending] = useActionState(recommendAction, null);
   const [plan, planRun, planPending] = useActionState(planAction, null);
@@ -138,6 +143,8 @@ export function NewCampaignForm({
         <ListingPicker listings={listings} picks={picks} onChange={setPicks} />
       )}
 
+      <MainRoleField listings={listings.filter((l) => chosen.includes(String(l.id)))} checked={markMain} onChange={setMainPick} />
+
       {(kind === "auto" || kind === "manual" || kind === "product") && (
         <section className="flex flex-col gap-3 rounded-lg border border-[#c9d6f5] bg-[#f3f6fd] px-4 py-3 text-sm">
           <fieldset className="flex flex-col gap-1.5">
@@ -180,6 +187,7 @@ export function NewCampaignForm({
                 const fd = new FormData();
                 for (const id of chosen) fd.append("listingId", id);
                 fd.set("totalBudget", planTotal);
+                if (markMain) fd.set("markMain", "1");
                 for (const p of PLAN_KINDS) {
                   if (!planKinds[p.kind].on) continue;
                   fd.append("planKind", p.kind);

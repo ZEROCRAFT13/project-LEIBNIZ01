@@ -52,6 +52,7 @@ import {
 import { budgetCapStatus, capCheck, subcapCheck, subcapStatus } from "@/lib/amazon-ads/cap";
 import type { ExtraGroup } from "@/lib/amazon-ads/create-calc";
 import type { PickListing } from "@/lib/amazon-ads/listing-picks-calc";
+import { mainGroupListings, type SkuRole } from "@/lib/amazon-ads/policy-calc";
 import { query, withActor, type Actor } from "@/lib/db";
 import { todayJst } from "@/lib/format";
 
@@ -63,6 +64,7 @@ import { todayJst } from "@/lib/format";
 export async function listAdListings(): Promise<PickListing[]> {
   return query<PickListing>(
     `SELECT l.id::int AS id, s.code AS "skuCode", s.name AS "skuName", l.seller_sku AS "sellerSku", l.asin, l.fulfillment, s.kind,
+            coalesce((SELECT a.role FROM core.ad_sku_roles a WHERE a.sku_id = s.id), 'normal') AS role,
             (SELECT r.name FROM core.listing_children c JOIN core.listing_series r ON r.id = c.series_id
               WHERE c.sku_id = s.id OR c.sku = l.seller_sku OR c.asin = l.asin
               ORDER BY (c.sku_id = s.id) DESC NULLS LAST, (c.sku = l.seller_sku) DESC, c.id LIMIT 1) AS "seriesName"
@@ -185,7 +187,7 @@ export type DraftRow = {
   name: string;
   skuCode: string;
   /** 広告する出品（並び順）。複数のこともある */
-  listings: { skuCode: string; sellerSku: string; asin: string; adId: string | null }[];
+  listings: { listingId: number; skuCode: string; sellerSku: string; asin: string; adId: string | null; role: SkuRole }[];
   sellerSku: string;
   asin: string;
   dailyBudget: number;
@@ -215,7 +217,7 @@ export type DraftRow = {
 };
 
 const DRAFT_SELECT = `SELECT d.id::int AS id, d.ad_product AS "adProduct", d.targeting, d.name, s.code AS "skuCode", l.seller_sku AS "sellerSku", l.asin,
-        coalesce((SELECT json_agg(json_build_object('skuCode', s2.code, 'sellerSku', l2.seller_sku, 'asin', l2.asin, 'adId', x.ad_id) ORDER BY x.position)
+        coalesce((SELECT json_agg(json_build_object('listingId', l2.id, 'role', coalesce((SELECT a.role FROM core.ad_sku_roles a WHERE a.sku_id = s2.id), 'normal'), 'skuCode', s2.code, 'sellerSku', l2.seller_sku, 'asin', l2.asin, 'adId', x.ad_id) ORDER BY x.position)
                     FROM core.ad_draft_listings x JOIN core.amazon_listings l2 ON l2.id = x.listing_id JOIN core.skus s2 ON s2.id = l2.sku_id
                    WHERE x.draft_id = d.id), '[]'::json) AS listings,
         d.daily_budget AS "dailyBudget", d.default_bid AS "defaultBid", d.keywords, d.keywords_done AS "keywordsDone",
@@ -367,15 +369,14 @@ export async function createFromDraft(userId: number, id: number, config: AdsCon
   {
     // 広告は出品（SKU）ごと。作れていないものだけ作る
     let todo = listings.length > 0 ? listings.filter((l) => !l.adId) : d.ad_id ? [] : [{ listingId: 0, sellerSku: d.seller_sku, active: true, adId: null }];
-    // 広告グループを分けた下書きでは、役割が「スペック指名だけ」の機種を主力（最初の広告グループ）に入れない
+    // 広告グループを分けた下書きでは、主力（最初の広告グループ）に入れる出品を役割で決める（やり直しでも変わらないように、作れたものも含めて決める）
     if (d.extra_groups.length > 0 && todo.length > 0) {
-      const spec = new Set(
-        (await query<{ id: number }>(
-          `SELECT l.id::int AS id FROM core.amazon_listings l JOIN core.ad_sku_roles r ON r.sku_id = l.sku_id WHERE r.role = 'spec_only' AND l.id = ANY($1::bigint[])`,
-          [todo.map((l) => l.listingId)],
-        )).map((r) => r.id),
+      const roles = await query<{ listingId: number; role: SkuRole }>(
+        `SELECT l.id::int AS "listingId", coalesce(r.role, 'normal') AS role FROM core.amazon_listings l LEFT JOIN core.ad_sku_roles r ON r.sku_id = l.sku_id WHERE l.id = ANY($1::bigint[])`,
+        [listings.map((l) => l.listingId)],
       );
-      todo = todo.filter((l) => !spec.has(l.listingId));
+      const main = new Set(mainGroupListings(roles, d.extra_groups).map((r) => r.listingId));
+      if (listings.length > 0) todo = todo.filter((l) => main.has(l.listingId));
     }
     if (todo.length > 0) {
       const r = await step(() => createV1(call, "ads", createAdBody(adGroupId!, todo.map((l) => l.sellerSku)), f));
