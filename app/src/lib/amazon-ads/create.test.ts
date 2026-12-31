@@ -2,8 +2,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { adsConfigFromEnv } from "@/lib/amazon-ads/calc";
 import { saveAdsConnection } from "@/lib/amazon-ads/connection";
-import { saveSpDrafts, createFromDraft, discardDraft, listDrafts, saveDraft } from "@/lib/amazon-ads/create";
-import { getPool, query } from "@/lib/db";
+import { saveSpDrafts, createFromDraft, discardDraft, listAdListings, listDrafts, saveDraft } from "@/lib/amazon-ads/create";
+import { getPool, query, withActor } from "@/lib/db";
 
 const config = adsConfigFromEnv({ ADS_CLIENT_ID: "amzn1.application-oa2-client.test", ADS_CLIENT_SECRET: "cs", ADS_TOKEN_KEY: Buffer.alloc(32, 7).toString("base64") })!;
 const calls: { path: string; body: { [k: string]: { [k: string]: unknown }[] } }[] = [];
@@ -69,6 +69,23 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await getPool().end();
+});
+
+describe("広告できる出品の一覧", () => {
+  it("出品台帳のシリーズが付く（ASIN で合うもの）。台帳にない出品は null", async () => {
+    const find = async () => (await listAdListings()).find((l) => l.id === listing)!;
+    expect(await find()).toMatchObject({ sellerSku: "ZB-G5060-R5-FBA", kind: "pc", seriesName: null });
+    const before = (await listAdListings()).length;
+    await withActor({ kind: "user", userId: owner }, async (c) => {
+      const { asin } = await find();
+      const r = await c.query<{ id: number }>("INSERT INTO core.listing_series (key, name) VALUES ('pick-test', 'テスト シリーズ') RETURNING id");
+      // 同じ ASIN の構成が2つあっても、出品は1行のまま
+      for (const k of ["a", "b"]) await c.query("INSERT INTO core.listing_children (series_id, key, asin) VALUES ($1, $2, $3)", [r.rows[0].id, k, asin]);
+    });
+    expect((await find()).seriesName).toBe("テスト シリーズ");
+    expect(await listAdListings()).toHaveLength(before);
+    await withActor({ kind: "user", userId: owner }, (c) => c.query("DELETE FROM core.listing_series WHERE key = 'pick-test'"));
+  });
 });
 
 describe("新しい広告の作成", () => {

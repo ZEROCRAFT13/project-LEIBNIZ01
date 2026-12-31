@@ -71,6 +71,35 @@ it("広告の変更案を見送ると、案が画面から消え、予算は変�
   ).toEqual([{ status: "rejected", decidedBy: owner, appliedAt: null, budget: 1000 }]);
 });
 
+it("新しい広告で、シリーズの出品をまとめて選ぶと、絞り込みを変えても選んだ出品だけが下書きに入る", async () => {
+  const [base] = await query<{ id: number }>("SELECT sku_id::int AS id FROM core.amazon_listings WHERE seller_sku = 'ZB-G5060-R5-FBA'");
+  if (!base) throw new Error("ダミーデータの出品がない");
+  for (const [i, code] of ["LX-MEIR5F-5060", "LX-MEIR7X-5070", "LX-RAVR7X-5080"].entries()) {
+    const [k] = await query<{ id: number }>("INSERT INTO core.skus (code, name, active, kind, amazon_fulfillment) VALUES ($1, $1, true, 'pc', 'fba') RETURNING id", [code]);
+    await query("INSERT INTO core.amazon_listings (sku_id, fulfillment, seller_sku, asin) VALUES ($1, 'fba', $2, $3)", [k.id, code, `B0PICKTST${i}`]);
+  }
+
+  const problems = await screens.operate(screens.owner, "/ads/new", async (page) => {
+    await page.getByText("0件を選択中").waitFor();
+    await page.getByRole("button", { name: "MEI（2）" }).click();
+    await page.getByRole("button", { name: "出ている2件をすべて選ぶ" }).click();
+    await page.getByRole("button", { name: "RAV（1）" }).click();
+    await page.getByText("2件を選択中").waitFor();
+    await page.getByLabel("キャンペーン名").fill("画面テスト まとめて選ぶ");
+    await page.getByLabel("1日の予算（円）", { exact: true }).fill("100");
+    await page.getByRole("button", { name: "下書きを保存（まだ作りません）" }).click();
+    await page.waitForURL((u) => u.pathname === "/ads");
+  });
+
+  expect(problems).toEqual([]);
+  expect(
+    await query(
+      `SELECT l.seller_sku AS sku FROM core.ad_campaign_drafts d JOIN core.ad_draft_listings x ON x.draft_id = d.id JOIN core.amazon_listings l ON l.id = x.listing_id
+        WHERE d.name = '画面テスト まとめて選ぶ' ORDER BY x.position`,
+    ),
+  ).toEqual([{ sku: "LX-MEIR5F-5060" }, { sku: "LX-MEIR7X-5070" }]);
+});
+
 it("組立担当がスマホで部品を読むと、個体に取り付く", async () => {
   const problems = await screens.operate(
     screens.assembler,

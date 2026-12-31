@@ -3,6 +3,7 @@
 import { startTransition, useActionState, useState } from "react";
 import { planAction, recommendAction, saveDraftAction, sbAssetsAction } from "../actions";
 import { LOOKBACKS, MATCH_LABEL, SB_LIMITS, SD_TARGET_LABEL, SP_TARGETING_NAME, assetValue, type MatchType, type SdTargetKind, type SpTargeting } from "@/lib/amazon-ads/create-calc";
+import type { PickListing } from "@/lib/amazon-ads/listing-picks-calc";
 import { splitBudgetBy } from "@/lib/amazon-ads/plan-calc";
 
 const PLAN_KINDS: { kind: SpTargeting; label: string; weight: number }[] = [
@@ -11,9 +12,8 @@ const PLAN_KINDS: { kind: SpTargeting; label: string; weight: number }[] = [
   { kind: "product", label: "商品ターゲティング", weight: 20 },
 ];
 import { ExtraGroupsFields } from "./extra-groups";
+import { ListingPicker } from "./listing-picker";
 import { ProductTargetsSection } from "./product-targets";
-
-type Listing = { id: number; skuCode: string; skuName: string; sellerSku: string; asin: string; fulfillment: string };
 
 type Kind = "auto" | "manual" | "product" | "T00020" | "T00030" | "sb_video" | "sb_brand_video" | "sb_collection_manual" | "sb_collection_auto" | "sb_spotlight";
 const SB_NAME: Partial<Record<Kind, string>> = {
@@ -34,7 +34,7 @@ export function NewCampaignForm({
   initial,
   sale,
 }: {
-  listings: Listing[];
+  listings: PickListing[];
   month: string;
   capRoom: number | null;
   /** 「マニュアルを作る」案から来たとき：マニュアル・出品・キーワードを入れておく */
@@ -55,7 +55,8 @@ export function NewCampaignForm({
   const usesKeywords = kind === "manual" || isSb;
   const [sb, sbAction, sbPending] = useActionState(sbAssetsAction, null);
   const [listingId, setListingId] = useState<string>(initial?.listingIds[0] ?? (listings[0] ? String(listings[0].id) : ""));
-  const [picks, setPicks] = useState<string[]>(initial?.listingIds.length ? initial.listingIds : listings[0] ? [String(listings[0].id)] : []);
+  // 初めは何も選ばない（シリーズをまとめて選んだときに、関係ない出品が混ざらないように）
+  const [picks, setPicks] = useState<string[]>(initial?.listingIds ?? []);
   const chosen = isSb ? [listingId] : picks;
   const firstSku = listings.find((l) => String(l.id) === chosen[0])?.skuCode ?? "";
   const sku = chosen.length > 1 ? `${firstSku} 他${chosen.length - 1}` : firstSku;
@@ -134,32 +135,7 @@ export function NewCampaignForm({
           </select>
         </label>
       ) : (
-        <fieldset className="flex flex-col gap-1.5 text-sm">
-          <legend className="mb-1 font-bold">広告する機種（出品）・複数選べます</legend>
-          <ul className="flex max-h-64 flex-col gap-1 overflow-y-auto rounded-md border border-[#cfcfc8] bg-white px-3 py-2">
-            {listings.map((l) => (
-              <li key={l.id}>
-                <label className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    name="listingId"
-                    value={l.id}
-                    checked={picks.includes(String(l.id))}
-                    onChange={(e) => setPicks((cur) => (e.target.checked ? [...cur, String(l.id)] : cur.filter((x) => x !== String(l.id))))}
-                  />
-                  <span className="font-mono text-xs">{l.skuCode}</span>
-                  <span className="text-xs text-stone-600">
-                    {l.fulfillment.toUpperCase()}・{l.sellerSku}・{l.asin}
-                  </span>
-                  <span className="truncate">{l.skuName}</span>
-                </label>
-              </li>
-            ))}
-          </ul>
-          <span className="text-xs text-stone-600">
-            親 ASIN には広告を出せないので、バリエーション（子）の出品を選びます。選んだ出品はすべて同じキャンペーン・広告グループに入ります。
-          </span>
-        </fieldset>
+        <ListingPicker listings={listings} picks={picks} onChange={setPicks} />
       )}
 
       {(kind === "auto" || kind === "manual" || kind === "product") && (
@@ -232,7 +208,7 @@ export function NewCampaignForm({
 
       <label className="flex flex-col gap-1.5 text-sm">
         <span className="font-bold">キャンペーン名</span>
-        <input name="name" value={name ?? autoName} onChange={(e) => setName(e.target.value)} maxLength={128} className={input} />
+        <input name="name" value={name ?? autoName.trim()} onChange={(e) => setName(e.target.value)} maxLength={128} className={input} />
       </label>
 
       <div className="flex flex-wrap gap-5">
