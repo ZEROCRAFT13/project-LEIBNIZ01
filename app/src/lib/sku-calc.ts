@@ -1,5 +1,6 @@
 // 機種（SKU）と構成表の枠の入力を確かめる。DBを使わないので、そのままテストできる。
 
+import { isSellerSku } from "@/lib/amazon/seller-sku";
 import { PART_CATEGORIES, type PartCategory } from "@/lib/master-calc";
 
 /** 新しい機種を「ひな形」から作るときの枠（ゲーミングPCのふつうの構成） */
@@ -103,9 +104,13 @@ export type FbmPlanInput = { policy: "stock" | "to_order"; stockTarget: number; 
 export type AmazonInput = { fulfillment: AmazonFulfillment | null; fba: ListingInput; fbm: ListingInput; fbmPlan?: FbmPlanInput };
 export const DEFAULT_FBM_PLAN: FbmPlanInput = { policy: "stock", stockTarget: 1, maxToOrder: 2 };
 
-/** セラー SKU は半角にして前後の空白を取る（大文字・小文字はそのまま。Amazon に登録した通りに書く） */
+/**
+ * セラー SKU は前後の空白を取り、全角で打った英数字は半角にする（大文字・小文字はそのまま。Amazon に登録した通りに書く）。
+ * 日本語が入る SKU は、全角の文字も Amazon に登録した通りのことがあるので、変えない
+ */
 export function normalizeSellerSku(raw: string): string {
-  return raw.normalize("NFKC").trim();
+  const half = raw.normalize("NFKC").trim();
+  return /^[ -~]*$/.test(half) ? half : raw.trim();
 }
 
 export function normalizeAsin(raw: string): string {
@@ -128,8 +133,8 @@ export function parseAmazonInput(raw: Record<string, unknown>): Parsed<AmazonInp
     const sellerSku = normalizeSellerSku(typeof raw[`${kind}SellerSku`] === "string" ? (raw[`${kind}SellerSku`] as string) : "");
     const asin = normalizeAsin(typeof raw[`${kind}Asin`] === "string" ? (raw[`${kind}Asin`] as string) : "");
     if (sellerSku === "" && asin === "") return null;
-    if (!/^[!-~]{1,40}$/.test(sellerSku)) {
-      errors.push(`${name}のセラー SKU は、半角の英数字と記号（空白なし）で40文字までにしてください。`);
+    if (!isSellerSku(sellerSku)) {
+      errors.push(`${name}のセラー SKU は、40文字までで入れてください（改行は使えません）。`);
     }
     if (!/^[A-Z0-9]{10}$/.test(asin)) errors.push(`${name}の ASIN は、英数字10文字で入れてください（例 B0XXXXXXXX）。`);
     return { sellerSku, asin };

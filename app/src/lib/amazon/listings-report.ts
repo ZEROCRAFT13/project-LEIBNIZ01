@@ -49,7 +49,7 @@ async function checkAndImport(api: ReportsApi, p: { id: number; report_id: strin
     if (now.getTime() - p.requested_at.getTime() > STALE_HOURS * 3_600_000) return fail("2時間たってもできませんでした");
     return { status: "waiting", message: "Amazon がレポートを作っています。少し待ってください。" };
   }
-  const rows = parseListingsReport(decodeReport(await api.downloadReport(r.documentId)));
+  const { rows, skipped } = parseListingsReport(decodeReport(await api.downloadReport(r.documentId)));
   await withActor(SYSTEM, async (c) => {
     for (const x of rows) {
       await c.query(
@@ -66,7 +66,9 @@ async function checkAndImport(api: ReportsApi, p: { id: number; report_id: strin
     }
     await c.query(`UPDATE core.amazon_report_requests SET status = 'done', finished_at = $2, rows_read = $3 WHERE id = $1`, [p.id, now, rows.length]);
   });
-  return { status: "imported", rows: rows.length, message: `出品を ${rows.length} 件読み込みました。` };
+  const bad = skipped.slice(0, 5).map((x) => x.asin ?? (x.sellerSku.slice(0, 40) || "SKU なし"));
+  const note = skipped.length > 0 ? `セラー SKU の形が合わず読めなかった出品が ${skipped.length} 件あります（${bad.join("、")}${skipped.length > bad.length ? " ほか" : ""}）。` : "";
+  return { status: "imported", rows: rows.length, message: `出品を ${rows.length} 件読み込みました。${note}` };
 }
 
 /** 画面の「今すぐ読み込む」：頼んで、できるまで少し待つ（10秒おきに6回まで） */

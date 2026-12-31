@@ -2,6 +2,8 @@
 //   ・タブ区切り。使うのは注文番号・セラー SKU・発送した時刻・数だけ。配送先（市区町村・郵便番号）と金額の欄は読まない
 //   ・月ごと（日本時間）に頼む。今月は6時間おき、終わった月は、締まったあとに1回取れたら終わり
 
+import { isSellerSku } from "@/lib/amazon/seller-sku";
+
 export type FbaShipment = { orderNo: string; sellerSku: string; shippedAt: Date; qty: number };
 
 const COLUMNS = ["shipment-date", "sku", "quantity", "amazon-order-id"] as const;
@@ -24,7 +26,7 @@ export function parseShipmentReport(text: string): { rows: FbaShipment[]; skippe
     const sellerSku = c[sku] ?? "";
     const shippedAt = new Date(WITH_OFFSET.test(c[date] ?? "") ? c[date] : NaN);
     const qty = Number(c[quantity] || NaN);
-    if (!/^\d{3}-\d{7}-\d{7}$/.test(orderNo) || !/^[!-~]{1,40}$/.test(sellerSku) || Number.isNaN(shippedAt.getTime()) || !Number.isInteger(qty) || qty <= 0) {
+    if (!/^\d{3}-\d{7}-\d{7}$/.test(orderNo) || !isSellerSku(sellerSku) || Number.isNaN(shippedAt.getTime()) || !Number.isInteger(qty) || qty <= 0) {
       skipped += 1;
       continue;
     }

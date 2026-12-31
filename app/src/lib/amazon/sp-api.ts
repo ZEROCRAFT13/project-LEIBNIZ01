@@ -1,6 +1,7 @@
 import "server-only";
 import { parseCatalogSearch, type CatalogItem } from "@/lib/amazon/catalog-calc";
 import { JP_MARKETPLACE_ID, type ApiOrder } from "@/lib/amazon/orders-map";
+import { isSellerSku } from "@/lib/amazon/seller-sku";
 import { brandAscii } from "@/lib/brand";
 
 // SP-API への接続（Login with Amazon でアクセストークンを取り、日本＝極東の窓口に問い合わせる）。
@@ -173,7 +174,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** 出品の URL（セラー ID とセラー SKU は形を確かめてから入れる） */
 function listingPath(sellerId: string, sellerSku: string): string {
   if (!/^[A-Z0-9]{8,20}$/.test(sellerId)) throw new SpApiError("出品者 ID（SP_API_SELLER_ID）の形がちがいます。", null, null);
-  if (!/^[!-~]{1,40}$/.test(sellerSku)) throw new SpApiError("セラー SKU の形がちがいます。", null, null);
+  if (!isSellerSku(sellerSku)) throw new SpApiError("セラー SKU の形がちがいます。", null, null);
   return `/listings/2021-08-01/items/${sellerId}/${encodeURIComponent(sellerSku)}`;
 }
 
