@@ -100,7 +100,7 @@ export function stockProposal(i: StockInput): { kind: "pause" | "resume"; reason
   return null;
 }
 
-export type ProposalKind = "budget" | "pause" | "resume" | "bid" | "keyword_add" | "keyword_negative" | "rename" | "archive";
+export type ProposalKind = "budget" | "pause" | "resume" | "bid" | "keyword_add" | "keyword_negative" | "product_add" | "product_negative" | "rename" | "archive";
 export const PROPOSAL_KIND_LABEL: Record<ProposalKind, string> = {
   budget: "1日の予算",
   pause: "停止",
@@ -108,6 +108,8 @@ export const PROPOSAL_KIND_LABEL: Record<ProposalKind, string> = {
   bid: "入札",
   keyword_add: "キーワードの追加",
   keyword_negative: "キーワードの除外",
+  product_add: "狙う商品の追加",
+  product_negative: "商品の除外",
   rename: "名前",
   archive: "削除",
 };
@@ -264,6 +266,20 @@ export function createKeywordBody(product: "sp" | "sb", adGroupId: string, keywo
   return { targets: [t] };
 }
 
+/** 商品（ASIN）を狙う・除外するターゲットを作る中身（SP。その商品だけ）。除外には入札を付けない */
+export function createProductBody(adGroupId: string, asin: string, negative: boolean, bid: number | null): unknown {
+  const t: Record<string, unknown> = {
+    adGroupId,
+    adProduct: V1_AD_PRODUCT.sp,
+    negative,
+    state: "ENABLED",
+    targetType: "PRODUCT",
+    targetDetails: { productTarget: { matchType: "PRODUCT_EXACT", product: { productId: asin }, productIdType: "ASIN" } },
+  };
+  if (!negative && bid !== null) t.bid = { bid };
+  return { targets: [t] };
+}
+
 /** 作ったターゲットの ID（v1 の 207 の success から） */
 export function createdTargetId(body: unknown): string | null {
   const s = (body as { success?: { target?: { targetId?: unknown } }[] } | null)?.success?.[0]?.target?.targetId;
@@ -291,5 +307,7 @@ export function proposalChangeText(p: {
   if (p.kind === "bid") return `入札 ${y(p.currentValue)} → ${y(p.proposedValue)}（${p.targetText ?? p.adGroupName ?? "ターゲット"}${p.targetMatch ? ` ${p.targetMatch}` : ""}）`;
   if (p.kind === "keyword_add") return `キーワード「${p.keyword}」を完全一致で追加（入札 ${y(p.proposedValue)}${p.adGroupName ? `・${p.adGroupName}` : ""}）`;
   if (p.kind === "keyword_negative") return `検索語句「${p.keyword}」を完全一致で除外${p.adGroupName ? `（${p.adGroupName}）` : ""}`;
+  if (p.kind === "product_add") return `商品 ${p.keyword} を狙う先に追加（入札 ${y(p.proposedValue)}）`;
+  if (p.kind === "product_negative") return `商品 ${p.keyword} のページを除外${p.adGroupName ? `（${p.adGroupName}）` : ""}`;
   return PROPOSAL_KIND_LABEL[p.kind];
 }

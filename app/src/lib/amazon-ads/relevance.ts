@@ -6,6 +6,7 @@ import { isComponentOnlyTerm, partModelTokens } from "@/lib/amazon-ads/judge-cal
 import { seriesKeysOfSkus } from "@/lib/amazon-ads/policy";
 import { RELEVANCE, autoReady, isProtectedTerm, parseRelevance, termNorm, weeklyRelevanceRate, type RateWeek } from "@/lib/amazon-ads/relevance-calc";
 import { weekStart } from "@/lib/amazon-ads/policy-calc";
+import { rivalBrandWords } from "@/lib/amazon-ads/focus-proposals";
 import { brandName } from "@/lib/brand";
 import { query, withActor } from "@/lib/db";
 import { todayJst } from "@/lib/format";
@@ -65,7 +66,8 @@ export async function classifyTermsIfDue(now: Date = new Date(), opts: { force?:
   }
   const seen = new Set(done.map((d) => `${d.series_key}\u0000${d.term_norm}`));
   const tokens = partModelTokens(parts.flatMap((p) => [p.name, p.model_no]));
-  const protect = [brandName(), ...seriesNames.values()];
+  // 「当てる相手」に登録したブランド名の検索は、狙いどおりなので仕分けに出さない
+  const protect = [brandName(), ...seriesNames.values(), ...(await rivalBrandWords())];
   const terms = await query<{ campaign_id: string; search_term: string; clicks: number }>(
     `SELECT campaign_id, search_term, sum(clicks)::int AS clicks FROM core.ad_search_term_daily
       WHERE metric_date >= $1::date - 90 GROUP BY campaign_id, search_term HAVING sum(clicks) >= $2 AND sum(orders) = 0

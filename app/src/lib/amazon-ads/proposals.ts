@@ -11,6 +11,7 @@ import {
   campaignUpdateBody,
   createdTargetId,
   createKeywordBody,
+  createProductBody,
   harvestProposal,
   negativeProposal,
   normKeyword,
@@ -22,6 +23,8 @@ import {
   type ProposalKind,
 } from "@/lib/amazon-ads/proposal-calc";
 import { cpcCap, isComponentOnlyTerm, partModelTokens, requiredClicks, windowByClicks, type DayRow } from "@/lib/amazon-ads/judge-calc";
+import { campaignPurposes, focusCandidates, rivalBrandWords } from "@/lib/amazon-ads/focus-proposals";
+import { isProtectedTerm } from "@/lib/amazon-ads/relevance-calc";
 import { brandName } from "@/lib/brand";
 import { getSeriesPolicies, seriesKeysOfSkus } from "@/lib/amazon-ads/policy";
 import { unrelatedTerms } from "@/lib/amazon-ads/relevance";
@@ -219,9 +222,15 @@ export async function generateProposals(actor: Actor = SYSTEM, now: Date = new D
       cands.push({ kind: "budget", adProduct: c.ad_product, campaignId: c.campaign_id, currentValue: c.daily_budget, proposedValue: b.proposed, reason: b.reason, basis: { ...b.basis, ratioPct: ratio } });
   }
 
-  const bids = await bidCandidates(camp, today, saleDays);
+  // 自社商品への広告は、広告がなくても買った人の分まで成果に見えやすいので、上げる案（入札・予算）を出さない
+  const purposes = await campaignPurposes();
+  const raisesOwn = (x: Candidate) => purposes.get(x.campaignId) === "own" && (x.kind === "bid" || x.kind === "budget") && (x.proposedValue ?? 0) > (x.currentValue ?? 0);
+  const bids = (await bidCandidates(camp, today, saleDays)).filter((b) => !raisesOwn(b));
+  cands.splice(0, cands.length, ...cands.filter((x) => !raisesOwn(x)));
   const noManual = new Map<string, ManualNeeded>();
   cands.push(...bids, ...(await keywordCandidates(camp, today, saleDays, noManual)));
+  for (const x of await focusCandidates((id) => camp.get(id)?.active ?? false))
+    if (!cands.some((y) => y.kind === x.kind && y.adGroupId === x.adGroupId && normKeyword(y.keyword ?? "") === normKeyword(x.keyword))) cands.push(x);
   // 予算を下げる案：キャンペーンの実績が N に届き、同じキャンペーンに入札を下げる案がないときだけ（先に入札、予算は最後）
   const lowering = new Set(bids.filter((b) => (b.proposedValue ?? 0) < (b.currentValue ?? 0)).map((b) => b.campaignId));
   for (const c of campaigns) {
@@ -398,7 +407,7 @@ async function keywordCandidates(camp: CampInfo, today: string, saleDays: Set<st
     (await query<{ name: string; model_no: string }>(`SELECT name, model_no FROM core.part_models WHERE active AND category IN ('cpu', 'gpu')`)).flatMap((m) => [m.name, m.model_no]),
   );
   const protect = [brandName()];
-  const unrelated = await unrelatedTerms();
+  const [unrelated, rivalWords, purposes] = await Promise.all([unrelatedTerms(), rivalBrandWords(), campaignPurposes()]);
   if (terms.length === 0) return [];
   // 今あるキーワード（完全一致の追加先・除外）と、マニュアルの SP の広告グループ（オートから足す先）
   const existing = await query<{ campaign_id: string; ad_group_id: string | null; expression: string; negative: boolean; match_type: string | null }>(
@@ -414,12 +423,13 @@ async function keywordCandidates(camp: CampInfo, today: string, saleDays: Set<st
       WHERE g.ad_product = 'sp' AND g.state = 'ENABLED' AND upper(c.state) = 'ENABLED' AND c.targeting = 'manual'
       ORDER BY g.ad_group_id`,
   );
-  // 商品・カテゴリを狙う広告グループ（商品ターゲティング）には、キーワードを足せない
+  // 商品・カテゴリを狙う広告グループ（商品ターゲティング）には、キーワードを足せない。
+  // 自社商品・想定敵の広告は狙う検索を決めてあるので、ほかの広告で売れた語句を足す先にしない
   const productGroups = new Set(
     (await query<{ id: string }>(`SELECT DISTINCT ad_group_id AS id FROM core.ad_targets WHERE ad_product = 'sp' AND ad_group_id IS NOT NULL AND NOT negative AND target_type IN ('product', 'category') AND state <> 'ARCHIVED'
        AND ad_group_id NOT IN (SELECT ad_group_id FROM core.ad_targets WHERE ad_group_id IS NOT NULL AND NOT negative AND target_type = 'keyword' AND state <> 'ARCHIVED')`)).map((r) => r.id),
   );
-  const keywordGroups = manualGroups.filter((m) => !productGroups.has(m.ad_group_id));
+  const keywordGroups = manualGroups.filter((m) => !productGroups.has(m.ad_group_id) && !purposes.has(m.campaign_id));
   const out: Candidate[] = [];
   for (const t of terms) {
     const c = camp.get(t.campaign_id);
@@ -429,7 +439,7 @@ async function keywordCandidates(camp: CampInfo, today: string, saleDays: Set<st
     const input = { term: t.search_term, ...w, need: c.need, targetPct: c.target, cap: c.cap };
     const negated = has.has(`neg:${t.ad_group_id}:${normKeyword(t.search_term)}:`) || hasCampNeg.has(`${t.campaign_id}:${normKeyword(t.search_term)}`);
     const component = c.group === "pc" && w.orders === 0 && isComponentOnlyTerm(t.search_term, modelTokens, protect);
-    const why = c.group === "pc" && w.orders === 0 && c.seriesKey ? unrelated.get(`${c.seriesKey}\u0000${termNorm(t.search_term)}`) : undefined;
+    const why = c.group === "pc" && w.orders === 0 && c.seriesKey && !isProtectedTerm(t.search_term, rivalWords) ? unrelated.get(`${c.seriesKey}\u0000${termNorm(t.search_term)}`) : undefined;
     const neg = component ? componentNegativeProposal(t.search_term, w.clicks) : why !== undefined ? relevanceNegativeProposal(t.search_term, w.clicks, why) : negativeProposal(input);
     if (neg && t.ad_group_id && !negated) {
       out.push({ kind: "keyword_negative", adProduct: t.ad_product, campaignId: t.campaign_id, adGroupId: t.ad_group_id, keyword: t.search_term.slice(0, 200), matchType: "EXACT", currentValue: null, proposedValue: null, reason: neg.reason, basis: neg.basis });
@@ -562,6 +572,7 @@ export async function approveProposal(
     daily_budget: number | null;
     target_state: string | null;
     target_bid: number | null;
+    has_product: boolean;
     group_keywords: { e: string; neg: boolean; m: string | null }[] | null;
     origin: string;
     pacing_base: number | null;
@@ -569,6 +580,8 @@ export async function approveProposal(
   }>(
     `SELECT p.origin, p.kind, p.ad_product, p.campaign_id, p.ad_group_id, p.target_id, p.keyword, p.current_value, p.proposed_value, p.status, p.basis,
             upper(c.state) AS state, c.daily_budget::int AS daily_budget, t.state AS target_state, t.bid AS target_bid,
+            EXISTS (SELECT 1 FROM core.ad_targets k WHERE k.target_type = 'product' AND k.state <> 'ARCHIVED' AND k.ad_group_id = p.ad_group_id
+                      AND k.negative = (p.kind = 'product_negative') AND upper(k.expression) = p.keyword) AS has_product,
             (SELECT json_agg(json_build_object('e', k.expression, 'neg', k.negative, 'm', k.match_type)) FROM core.ad_targets k
               WHERE k.target_type = 'keyword' AND k.state <> 'ARCHIVED' AND (k.ad_group_id = p.ad_group_id OR (k.negative AND k.campaign_id = p.campaign_id AND k.level = 'campaign'))) AS group_keywords,
             (SELECT b.base_bid FROM core.ad_pacing_bases b JOIN core.ad_pacing_rules r ON r.id = b.rule_id
@@ -590,7 +603,9 @@ export async function approveProposal(
     // 時間帯の自動運用中のターゲットは、自動運用の基本の入札と比べる（入札そのものは毎時変わるため）
     (p.kind === "bid" && (p.target_state !== "ENABLED" || (p.pacing_base ?? p.target_bid) !== p.current_value)) ||
     (p.kind === "keyword_add" && (p.state !== "ENABLED" || groupKw.some((k) => !k.neg && k.m === "EXACT" && normKeyword(k.e) === kw))) ||
-    (p.kind === "keyword_negative" && groupKw.some((k) => k.neg && normKeyword(k.e) === kw));
+    (p.kind === "keyword_negative" && groupKw.some((k) => k.neg && normKeyword(k.e) === kw)) ||
+    (p.kind === "product_add" && (p.state !== "ENABLED" || p.has_product)) ||
+    (p.kind === "product_negative" && p.has_product);
   if (stale) {
     await withActor(actor, (c) =>
       c.query(`UPDATE core.ad_change_proposals SET status = 'expired', error = '広告の設定が案を作ったときから変わっていた' WHERE id = $1 AND status = 'proposed'`, [id]),
@@ -608,6 +623,8 @@ export async function approveProposal(
     const sub = subcapCheck(await subcapStatus(), grp, delta);
     if (!sub.ok) return sub;
   }
+  const isProduct = p.kind === "product_add" || p.kind === "product_negative";
+  if (isProduct && (p.ad_product !== "sp" || !p.ad_group_id || !p.keyword)) return { ok: false, message: "この案は反映できません（広告グループか商品がありません）。" };
   if ((p.kind === "keyword_add" || p.kind === "keyword_negative") && (p.ad_product === "sd" || !p.ad_group_id || !p.keyword))
     return { ok: false, message: "この案は反映できません（広告グループかキーワードがありません）。" };
 
@@ -624,9 +641,10 @@ export async function approveProposal(
     if (p.kind === "bid") body = await updateTargets(call, p.ad_product, targetBidBody(p.ad_product, p.target_id!, p.proposed_value!), f);
     else if (p.kind === "keyword_add" || p.kind === "keyword_negative")
       body = await createTargets(call, createKeywordBody(p.ad_product as "sp" | "sb", p.ad_group_id!, p.keyword!, p.kind === "keyword_negative", p.proposed_value), f);
+    else if (isProduct) body = await createTargets(call, createProductBody(p.ad_group_id!, p.keyword!, p.kind === "product_negative", p.proposed_value), f);
     else body = await updateCampaign(call, p.ad_product, campaignUpdateBody(p.ad_product, p.campaign_id, campaignChange), f);
     result = updateResult(p.ad_product, body);
-    if (result.ok && (p.kind === "keyword_add" || p.kind === "keyword_negative")) newTargetId = createdTargetId(body);
+    if (result.ok && (isProduct || p.kind === "keyword_add" || p.kind === "keyword_negative")) newTargetId = createdTargetId(body);
     // 昇格の対：追加が成功したら、オートの広告グループで同じ語句を完全一致の除外にする（失敗しても追加はそのまま。結果を伝える）
     const pairGroup = typeof p.basis?.pairAdGroupId === "string" ? p.basis.pairAdGroupId : null;
     const pairCampaign = typeof p.basis?.pairCampaignId === "string" ? p.basis.pairCampaignId : null;
@@ -668,8 +686,9 @@ export async function approveProposal(
     else if (newTargetId)
       await c.query(
         `INSERT INTO core.ad_targets (target_id, campaign_id, ad_group_id, ad_product, level, target_type, negative, match_type, expression, state, bid)
-         VALUES ($1, $2, $3, $4, 'ad_group', 'keyword', $5, 'EXACT', $6, 'ENABLED', $7) ON CONFLICT (target_id) DO NOTHING`,
-        [newTargetId, p.campaign_id, p.ad_group_id, p.ad_product, p.kind === "keyword_negative", p.keyword, p.kind === "keyword_add" ? p.proposed_value : null],
+         VALUES ($1, $2, $3, $4, 'ad_group', $8, $5, $9, $6, 'ENABLED', $7) ON CONFLICT (target_id) DO NOTHING`,
+        [newTargetId, p.campaign_id, p.ad_group_id, p.ad_product, p.kind === "keyword_negative" || p.kind === "product_negative", p.keyword, p.kind === "keyword_add" || p.kind === "product_add" ? p.proposed_value : null,
+         isProduct ? "product" : "keyword", isProduct ? "PRODUCT_EXACT" : "EXACT"],
       );
     if (pair?.ok) {
       await c.query(
