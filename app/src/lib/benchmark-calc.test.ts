@@ -119,4 +119,9 @@ describe("検査成績書の行", () => {
       reportScores([{ name: "SSD 連続読み込み", score: 7012 }, { name: "3DMark", score: 22000 }], [{ metric: "ssd_seq_read", toolVersion: "DiskSpd 2.2", conditions: "1MiB Q8T1" }]),
     ).toEqual([{ label: "SSD 連続読み込み", value: "7,012 MB/s", note: "DiskSpd 2.2・1MiB Q8T1" }, { label: "3DMark", value: "22,000", note: null }]);
   });
+  it("基準は、台数がたまった項目にだけ付ける", () => {
+    const row = (units: number) => reportScores([{ name: "Cinebench マルチ", score: 4650 }], [{ metric: "cinebench_multi", toolVersion: null, conditions: null }], [{ metric: "cinebench_multi", median: 4700, units }])[0];
+    expect(row(5).baseline).toBe("4,700 点");
+    expect(row(4).baseline).toBeUndefined();
+  });
 });

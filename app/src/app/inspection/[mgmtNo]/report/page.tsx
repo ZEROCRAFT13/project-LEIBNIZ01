@@ -70,6 +70,12 @@ async function Report({ params }: { params: PageProps<"/inspection/[mgmtNo]/repo
           <Rows title="検査の結果" rows={report.checks} />
           <Rows title="性能の測定" rows={report.scores} />
 
+          {report.baselineUnits !== null && (
+            <p className="mt-1 text-[8.5pt] text-stone-700">
+              基準は、当社の出荷前検査で同じ CPU のパソコン{report.baselineUnits}台を測った中央値です。1台ごとの点数は、室温や個体差で基準の上にも下にもなります。
+            </p>
+          )}
+
           {report.parts.length > 0 && (
             <section className="mt-3">
               <h2 className="mb-0.5 font-bold">部品の構成とシリアル番号</h2>
@@ -113,7 +119,10 @@ function Rows({ title, rows }: { title: string; rows: ReportRow[] }) {
                 {r.label}
                 {r.note && <span className="ml-2 text-[8pt] text-stone-700">{r.note}</span>}
               </td>
-              <td className="w-[40mm] py-0.5 text-right font-bold">{r.value}</td>
+              <td className="w-[62mm] py-0.5 text-right font-bold">
+                {r.value}
+                {r.baseline && <span className="ml-2 text-[8.5pt] font-normal">（基準 {r.baseline}）</span>}
+              </td>
             </tr>
           ))}
         </tbody>
