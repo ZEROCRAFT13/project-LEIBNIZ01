@@ -2,13 +2,14 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getPool, query, withActor } from "@/lib/db";
 import { repairParts, repairSwaps, swapPart, undoSwap } from "@/lib/repair-parts";
+import { sendRma } from "@/lib/rma";
 import { createRepair, stepRepair } from "@/lib/repairs";
 
 const NO = "ZB-2609-0102";
 let staff: { kind: "user"; userId: number };
 let unit = 0;
 let ticket = 0;
-let old: { up: number; model: number; item: number; cost: number };
+let old: { up: number; model: number; item: number; cost: number; serial: string };
 const itemStatus = async (serial: string) => (await query<{ s: string }>(`SELECT status AS s FROM core.part_items WHERE serial_no = $1`, [serial]))[0].s;
 const oldStatus = async () => (await query<{ s: string }>(`SELECT status AS s FROM core.part_items WHERE id = $1`, [old.item]))[0].s;
 /** 粗利の計算が使う、売ったときの原価 */
@@ -22,7 +23,7 @@ beforeAll(async () => {
   staff = { kind: "user", userId: (await query<{ id: number }>("SELECT id FROM core.users WHERE email = 'owner@zerobit.example'"))[0].id };
   unit = (await query<{ id: number }>("SELECT id FROM core.units WHERE mgmt_no = $1", [NO]))[0].id;
   [old] = await query<typeof old>(
-    `SELECT up.id AS up, p.part_model_id AS model, p.id AS item, (p.cost_excl_tax + p.alloc_cost)::float8 AS cost FROM core.unit_parts up JOIN core.part_items p ON p.id = up.part_item_id
+    `SELECT up.id AS up, p.part_model_id AS model, p.id AS item, p.serial_no AS serial, (p.cost_excl_tax + p.alloc_cost)::float8 AS cost FROM core.unit_parts up JOIN core.part_items p ON p.id = up.part_item_id
       WHERE up.unit_id = $1 AND up.removed_at IS NULL AND p.serial_no IS NOT NULL ORDER BY up.id LIMIT 1`,
     [unit],
   );
@@ -80,5 +81,11 @@ describe("修理で交換した部品", () => {
     expect([await itemStatus("DUMMY-SWAP-1"), await oldStatus()]).toEqual(["in_stock", "installed"]);
     expect(await repairSwaps([ticket])).toEqual([]);
     expect([await saleCost(), await nowCost()]).toEqual([before, before]);
+    // 外した部品をもうメーカーに送っていれば、取り消せない
+    const [now] = (await repairParts([ticket])).filter((p) => p.serialNo === old.serial);
+    expect((await swap({ unitPartId: now.unitPartId })).ok).toBe(true);
+    const [s] = await query<{ id: number }>("SELECT id FROM core.suppliers LIMIT 1");
+    expect((await sendRma(staff, old.item, { supplierId: s.id, rmaNo: "", reason: "ダミーの故障" })).ok).toBe(true);
+    expect((await undoSwap(staff, ticket, (await repairSwaps([ticket]))[0].installedId)).message).toContain("もうメーカー保証に送って");
   });
 });

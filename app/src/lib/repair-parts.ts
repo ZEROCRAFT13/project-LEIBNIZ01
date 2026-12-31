@@ -110,6 +110,9 @@ export async function undoSwap(actor: User, ticketId: number, installedId: numbe
       )
     ).rows;
     if (!s || !["in_rma", "scrapped"].includes(s.itemStatus)) throw new ScanRefused("この交換は取り消せません。画面を読み直してください。");
+    if ((await c.query(`SELECT 1 FROM core.rma_cases r JOIN core.repair_swaps x ON x.id = $2 WHERE r.part_item_id = $1 AND r.sent_at >= x.created_at`, [s.itemId, s.id])).rowCount) {
+      throw new ScanRefused("外した部品は、もうメーカー保証に送ってあるので、取り消せません。");
+    }
     await c.query(`UPDATE core.unit_parts SET removed_at = now(), removed_by = $2, remove_reason = '修理中の交換の取り消し', removed_in_repair = $3 WHERE id = $1`, [installedId, actor.userId, ticketId]);
     const [back] = (
       await c.query<{ id: number }>(
