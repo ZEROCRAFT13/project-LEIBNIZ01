@@ -1,8 +1,8 @@
 import { requiredClicks } from "@/lib/amazon-ads/judge-calc";
-import type { SeriesPolicy, SkuRoleRow } from "@/lib/amazon-ads/policy";
+import type { SeriesPolicy, MainCampaign, SkuRoleRow } from "@/lib/amazon-ads/policy";
 import { suggestRatio, type Viability } from "@/lib/amazon-ads/policy-calc";
 import type { SeriesView } from "@/lib/amazon-ads/series";
-import { SeriesPolicyForm, SkuRoleForm } from "../forms";
+import { SeriesPolicyForm, CampaignMainForm, SkuRoleForm } from "../forms";
 
 /** シリーズ（親 ASIN）ごとの広告費・全体の売上・TACoS（追加設計書 5章）。機種ではなくシリーズで良し悪しを見る */
 export function SeriesSection({ s30, s90, policies, ratio, sellable }: { s30: SeriesView; s90: SeriesView; policies: Map<string, SeriesPolicy>; ratio: number; sellable: Map<string, number> }) {
@@ -84,12 +84,16 @@ export function SeriesSection({ s30, s90, policies, ratio, sellable }: { s30: Se
 }
 
 /** 機種の役割（追加設計書 6章）。代表が決める。最初はふつう */
-export function RolesSection({ roles, names, viab }: { roles: SkuRoleRow[]; names: Map<string, string>; viab: Map<number, Viability> }) {
+export function RolesSection({ roles, names, viab, mains }: { mains: MainCampaign[]; roles: SkuRoleRow[]; names: Map<string, string>; viab: Map<number, Viability> }) {
   if (roles.length === 0) return null;
   return (
     <section aria-labelledby="roles-h" className="flex flex-col gap-3">
       <h2 id="roles-h" className="text-lg font-bold">機種の役割</h2>
       <p className="text-sm leading-6 text-stone-700">主力＝マニュアルの主力の広告グループに入れる入口の機種、スペック指名だけ＝その構成を名前で探す人にだけ出す、広告しない＝新しい広告に入れない。最初は「ふつう」です。</p>
+      {/* 主力がひとつもないうちは、これまでどおり全部の機種が主力の広告グループに入る */}
+      {mains.map((m) => (
+        <CampaignMainForm key={m.campaignId} campaignId={m.campaignId} name={m.name} count={m.skuIds.length} />
+      ))}
       <div className="overflow-x-auto rounded-lg border border-stone-300 bg-white">
         <table className="w-full min-w-[48rem] text-sm">
           <thead className="text-left text-stone-600">
@@ -107,7 +111,7 @@ export function RolesSection({ roles, names, viab }: { roles: SkuRoleRow[]; name
                 </td>
                 <td className="px-4 py-2 text-stone-700">{names.get(r.seriesKey) ?? "—"}</td>
                 <td className="px-4 py-2">
-                  <SkuRoleForm skuId={r.skuId} role={r.role} note={r.note} />
+                  <SkuRoleForm key={`${r.role}:${r.note}`} skuId={r.skuId} role={r.role} note={r.note} />
                   {r.kind === "parts" && viab.get(r.skuId) && (() => {
                     const v = viab.get(r.skuId)!;
                     return (

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Tag } from "@/components/ui";
 import type { DraftRow } from "@/lib/amazon-ads/create";
 import { MATCH_LABEL, SB_FORMAT_LABEL, SD_TACTIC_LABEL, SP_MATCH_LABEL, SP_SOURCE_LABEL, SP_TARGETING_NAME, sdTargetKey, sdTargetText, spTargetKey } from "@/lib/amazon-ads/create-calc";
+import { mainGroupListings } from "@/lib/amazon-ads/policy-calc";
 import { DraftButtons } from "../forms";
 import { yen } from "./yen";
 
@@ -102,6 +103,10 @@ export function DraftsSection({ drafts }: { drafts: { open: DraftRow[] } }) {
                     広告グループ：主力（上のキーワード）＋スペック指名 {d.extraGroups.length}つ（1日の予算はキャンペーンで共有）
                   </summary>
                   <ul className="mt-1 flex flex-col gap-1 pl-4 text-xs">
+                    <li>
+                      <span className="font-medium">主力の広告グループの出品</span>：
+                      <span className="font-mono">{mainGroupListings(d.listings, d.extraGroups).map((l) => l.sellerSku).join("、") || "なし"}</span>
+                    </li>
                     {d.extraGroups.map((g) => (
                       <li key={g.key}>
                         <span className="font-medium">{g.name}</span>（出品 {g.listingIds.length}件）：<span className="font-mono">{g.keywords.map((k) => k.keyword).join("、")}</span>

@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { adsConfigFromEnv } from "@/lib/amazon-ads/calc";
 import { saveAdsConnection } from "@/lib/amazon-ads/connection";
 import { saveSpDrafts, createFromDraft, discardDraft, listAdListings, listDrafts, saveDraft } from "@/lib/amazon-ads/create";
+import { listMainCampaigns, markCampaignMain, markListingsMain, setSkuRole } from "@/lib/amazon-ads/policy";
 import { getPool, query, withActor } from "@/lib/db";
 
 const config = adsConfigFromEnv({ ADS_CLIENT_ID: "amzn1.application-oa2-client.test", ADS_CLIENT_SECRET: "cs", ADS_TOKEN_KEY: Buffer.alloc(32, 7).toString("base64") })!;
@@ -158,6 +159,38 @@ describe("新しい広告の作成", () => {
     expect((calls[6].body as unknown as { targets: { targetDetails: { keywordTarget: { keyword: string } } }[] }).targets[0].targetDetails.keywordTarget.keyword).toBe("RTX 5060 ゲーミングPC");
     const d = (await listDrafts()).recent.find((x) => x.id === r.ids[0])!;
     expect(d.extraGroups).toHaveLength(1);
+  });
+
+  it("広告グループを分けた下書きでは、主力の機種があれば最初の広告グループは主力だけ。決めた役割は上書きしない", async () => {
+    const add = async (code: string) => {
+      const [k] = await query<{ id: number }>("INSERT INTO core.skus (code, name, active, kind, amazon_fulfillment) VALUES ($1, $1, true, 'pc', 'fba') RETURNING id::int AS id", [code]);
+      const [l] = await query<{ id: number }>("INSERT INTO core.amazon_listings (sku_id, fulfillment, seller_sku, asin) VALUES ($1, 'fba', $2, $3) RETURNING id::int AS id", [k.id, code, `B0${code.replace("-", "")}`]);
+      return { sku: k.id, listing: l.id };
+    };
+    const [a, b, c] = [await add("ROLE-AAAA"), await add("ROLE-BBBB"), await add("ROLE-CCCC")];
+    await setSkuRole(owner, c.sku, "spec_only", "決めたもの");
+    await setSkuRole(owner, a.sku, "normal", "メモ");
+    expect(await markListingsMain(owner, [a.listing, c.listing])).toBe(1);
+    const roles = await query(`SELECT sku_id::int AS sku, role, note FROM core.ad_sku_roles WHERE sku_id = ANY($1::bigint[]) ORDER BY sku_id`, [[a.sku, b.sku, c.sku]]);
+    expect(roles).toEqual([{ sku: a.sku, role: "main", note: "メモ" }, { sku: c.sku, role: "spec_only", note: "決めたもの" }]);
+
+    calls.length = 0;
+    const ids = [a.listing, b.listing, c.listing];
+    const r = await saveSpDrafts(owner, [{
+      targeting: "manual", name: "テスト 主力グループ", listingId: a.listing, listingIds: ids, dailyBudget: 100, defaultBid: 50,
+      keywords: [{ keyword: "ゲーミングpc 主力", matchType: "EXACT", bid: null }],
+      extraGroups: [{ key: "g1", name: "テスト 指名", listingIds: ids, keywords: [{ keyword: "RTX 5060 PC", matchType: "EXACT", bid: null }] }],
+    }]);
+    if (!r.ok) throw new Error(r.message);
+    expect(await createFromDraft(owner, r.ids[0], config, fake)).toMatchObject({ ok: true });
+    const ads = calls.filter((x) => x.path.endsWith("/ads")).map((x) => (x.body.ads as unknown as { creative: { productCreative: { productCreativeSettings: { advertisedProduct: { productId: string } } } } }[]).map((y) => y.creative.productCreative.productCreativeSettings.advertisedProduct.productId));
+    expect(ads).toEqual([["ROLE-AAAA"], ["ROLE-AAAA", "ROLE-BBBB", "ROLE-CCCC"]]);
+
+    // もう作った「主力」のキャンペーン：ふつうの機種だけを、まとめて主力にする
+    const campaign = (await query<{ id: string }>("SELECT campaign_id AS id FROM core.ad_campaign_drafts WHERE id = $1", [r.ids[0]]))[0].id;
+    expect((await listMainCampaigns()).find((x) => x.campaignId === campaign)).toMatchObject({ skuIds: [b.sku] });
+    expect(await markCampaignMain(owner, campaign)).toMatchObject({ ok: true, message: "1機種を「主力」にしました。" });
+    expect(await markCampaignMain(owner, campaign)).toMatchObject({ ok: false });
   });
 
   it("PC と小物（部品の出品）は1つの広告に混ぜられない（追加設計書 14章）", async () => {

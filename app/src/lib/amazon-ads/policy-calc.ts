@@ -10,6 +10,23 @@ export const ROLE_LABEL = { main: "主力", normal: "ふつう", spec_only: "ス
 export type SkuRole = keyof typeof ROLE_LABEL;
 export const isRole = (v: unknown): v is SkuRole => typeof v === "string" && v in ROLE_LABEL;
 
+/** キャンペーン名に「主力」が入っているか（選んだ機種の役割を「主力」にする合図） */
+export const hasMainWord = (name: string): boolean => name.normalize("NFKC").includes("主力");
+
+/**
+ * 広告グループを分けた下書きで、主力（最初の広告グループ）に入れる出品。
+ *   ・「スペック指名だけ」は入れない
+ *   ・「主力」の機種があれば、主力だけにする。ただし、ほかの広告グループに入っていない出品は残す（どこにも広告が出なくなるため）
+ * 広告グループを分けていなければ、全部入れる
+ */
+export function mainGroupListings<T extends { listingId: number; role: SkuRole }>(listings: T[], extraGroups: { listingIds: number[] }[]): T[] {
+  if (extraGroups.length === 0) return listings;
+  const rest = listings.filter((l) => l.role !== "spec_only");
+  if (!rest.some((l) => l.role === "main")) return rest;
+  const elsewhere = new Set(extraGroups.flatMap((g) => g.listingIds));
+  return rest.filter((l) => l.role === "main" || !elsewhere.has(l.listingId));
+}
+
 export type RatioSuggestion = { proposed: number; reason: string };
 
 export function suggestRatio(i: { tacosPct: number | null; targetPct: number | null; ratioPct: number; clicks: number; need: number; sellable?: number | null }): RatioSuggestion | null {

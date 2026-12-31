@@ -1,5 +1,5 @@
 import "server-only";
-import { isRole, viability, type SkuRole, type Viability } from "@/lib/amazon-ads/policy-calc";
+import { hasMainWord, isRole, viability, type SkuRole, type Viability } from "@/lib/amazon-ads/policy-calc";
 import { conversionRate } from "@/lib/amazon-ads/judge-calc";
 import { getMonthProfit } from "@/lib/gross-profit";
 import { todayJst } from "@/lib/format";
@@ -107,6 +107,54 @@ export async function setSkuRole(userId: number, skuId: number, role: unknown, n
     ),
   );
   return { ok: true, message: "役割を保存しました。" };
+}
+
+/** 「ふつう」の機種だけを「主力」にする（メモは残す）。「スペック指名だけ」「広告しない」は代表が決めたものなので変えない */
+async function markSkusMain(userId: number, skuIds: number[]): Promise<number> {
+  if (skuIds.length === 0) return 0;
+  return withActor({ kind: "user", userId }, async (c) => {
+    const r = await c.query(
+      `INSERT INTO core.ad_sku_roles (sku_id, role, updated_by) SELECT k.id, 'main', $2 FROM core.skus k WHERE k.id = ANY($1::bigint[])
+       ON CONFLICT (sku_id) DO UPDATE SET role = 'main', updated_by = $2, updated_at = now() WHERE core.ad_sku_roles.role = 'normal'`,
+      [skuIds, userId],
+    );
+    return r.rowCount ?? 0;
+  });
+}
+
+/** 新しい広告で選んだ出品の機種を「主力」にする */
+export async function markListingsMain(userId: number, listingIds: number[]): Promise<number> {
+  const rows = await query<{ id: number }>(`SELECT DISTINCT sku_id::int AS id FROM core.amazon_listings WHERE id = ANY($1::bigint[]) AND active`, [listingIds]);
+  return markSkusMain(userId, rows.map((r) => r.id));
+}
+
+export type MainCampaign = { campaignId: string; name: string; skuIds: number[] };
+
+/** 名前に「主力」が入ったキャンペーンと、そこで広告している「ふつう」の機種（画面で、まとめて「主力」にする） */
+export async function listMainCampaigns(): Promise<MainCampaign[]> {
+  // 広告の写し（ad_ads）は次の読み込みまで入らないので、この画面で作ったものは下書きの出品からも見る
+  const rows = await query<{ campaignId: string; name: string; skuIds: number[] }>(
+    `SELECT c.campaign_id AS "campaignId", c.name, array_agg(DISTINCT x.sku_id::int) AS "skuIds"
+       FROM core.ad_campaigns c
+       JOIN (SELECT a.campaign_id, l.sku_id FROM core.ad_ads a
+               JOIN core.amazon_listings l ON l.seller_sku = ANY(a.seller_skus) OR (cardinality(a.seller_skus) = 0 AND l.asin = ANY(a.asins))
+              WHERE a.state <> 'ARCHIVED' AND l.active
+             UNION
+             SELECT d.campaign_id, l.sku_id FROM core.ad_campaign_drafts d
+               JOIN core.ad_draft_listings dl ON dl.draft_id = d.id JOIN core.amazon_listings l ON l.id = dl.listing_id
+              WHERE l.active AND NOT EXISTS (SELECT 1 FROM core.ad_ads a WHERE a.campaign_id = d.campaign_id)) x ON x.campaign_id = c.campaign_id
+       LEFT JOIN core.ad_sku_roles r ON r.sku_id = x.sku_id
+      WHERE upper(coalesce(c.state, '')) <> 'ARCHIVED' AND coalesce(r.role, 'normal') = 'normal'
+      GROUP BY c.campaign_id, c.name ORDER BY c.name`,
+  );
+  return rows.filter((r) => hasMainWord(r.name));
+}
+
+export async function markCampaignMain(userId: number, campaignId: string): Promise<{ ok: boolean; message: string }> {
+  const target = (await listMainCampaigns()).find((c) => c.campaignId === campaignId);
+  if (!target) return { ok: false, message: "主力にする機種がありません。画面を読み直してください。" };
+  const n = await markSkusMain(userId, target.skuIds);
+  return { ok: true, message: `${n}機種を「主力」にしました。` };
 }
 
 /**

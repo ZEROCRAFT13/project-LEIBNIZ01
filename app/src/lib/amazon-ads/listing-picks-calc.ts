@@ -1,6 +1,8 @@
 // 「新しい広告」で出品をシリーズごとに選ぶための計算。DB・通信を使わないので、画面からもテストからもそのまま使える。
 //   ・シリーズは出品台帳（F15）のもの。台帳にない出品は、小物（部品の出品）ならひとまとめ、PC なら SKU の頭の記号で分ける
 
+import type { SkuRole } from "@/lib/amazon-ads/policy-calc";
+
 export type PickListing = {
   id: number;
   skuCode: string;
@@ -9,6 +11,8 @@ export type PickListing = {
   asin: string;
   fulfillment: string;
   kind: string;
+  /** 機種の役割（決めていなければ normal） */
+  role: SkuRole;
   /** 出品台帳のシリーズの名前（台帳になければ null） */
   seriesName: string | null;
 };

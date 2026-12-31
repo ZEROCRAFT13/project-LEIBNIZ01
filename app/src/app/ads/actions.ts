@@ -15,7 +15,7 @@ import { readBudgetUsageNow, startPacing, stopPacing } from "@/lib/amazon-ads/pa
 import { changeCampaign, type CampaignChange } from "@/lib/amazon-ads/campaigns";
 import { parsePacingForm } from "@/lib/amazon-ads/pacing-calc";
 import { parsePct } from "@/lib/amazon-ads/policy-calc";
-import { setSeriesPolicy, setSkuRole } from "@/lib/amazon-ads/policy";
+import { markCampaignMain, markListingsMain, setSeriesPolicy, setSkuRole } from "@/lib/amazon-ads/policy";
 import { parseSaleForm } from "@/lib/amazon-ads/sale-calc";
 import { approveSale, cancelSale, registerSale } from "@/lib/amazon-ads/sale";
 
@@ -92,6 +92,11 @@ export async function ratioAction(_prev: AdsActionState, formData: FormData): Pr
   return r;
 }
 
+/** 「選んだ機種を主力にする」にチェックがあれば、下書きができたあとで役割を付ける */
+async function markMain(userId: number, formData: FormData, listingIds: number[]): Promise<void> {
+  if (formData.get("markMain") === "1") await markListingsMain(userId, listingIds);
+}
+
 /** 新しい広告の下書きを保存する（まだ何も作らない） */
 export async function saveDraftAction(_prev: AdsActionState, formData: FormData): Promise<AdsActionState> {
   const viewer = await requireAds("/ads/new");
@@ -111,6 +116,7 @@ export async function saveDraftAction(_prev: AdsActionState, formData: FormData)
     if (!sd.ok) return sd;
     const r = await saveSdDraft(viewer.user.id, sd.value);
     if (!r.ok) return r;
+    await markMain(viewer.user.id, formData, sd.value.listingIds);
     redirect("/ads#drafts");
   }
   const SB_KINDS: Record<string, SbFormat> = {
@@ -146,6 +152,7 @@ export async function saveDraftAction(_prev: AdsActionState, formData: FormData)
     if (!sb.ok) return sb;
     const r = await saveSbDraft(viewer.user.id, sb.value);
     if (!r.ok) return r;
+    await markMain(viewer.user.id, formData, [sb.value.listingId]);
     redirect("/ads#drafts");
   }
   const v = parseDraftForm({
@@ -175,6 +182,7 @@ export async function saveDraftAction(_prev: AdsActionState, formData: FormData)
   }
   const r = await saveDraft(viewer.user.id, v.value);
   if (!r.ok) return r;
+  await markMain(viewer.user.id, formData, v.value.listingIds);
   redirect("/ads#drafts");
 }
 
@@ -242,6 +250,7 @@ export async function planAction(_prev: PlanState, formData: FormData): Promise<
   if (Object.keys(weights).length === 0) return { ok: false, message: "作る種類を1つ以上選んでください。" };
   const r = await planWithClaude(viewer.user.id, ids, total, { weights });
   if (!r.ok) return r;
+  await markMain(viewer.user.id, formData, ids);
   redirect("/ads#drafts");
 }
 
@@ -297,6 +306,14 @@ export async function seriesPolicyAction(_prev: AdsActionState, formData: FormDa
 export async function skuRoleAction(_prev: AdsActionState, formData: FormData): Promise<AdsActionState> {
   const viewer = await requireAds("/ads");
   const r = await setSkuRole(viewer.user.id, Number(formData.get("skuId")), formData.get("role"), String(formData.get("note") ?? ""));
+  refresh();
+  return r;
+}
+
+/** 名前に「主力」が入ったキャンペーンの機種を、まとめて「主力」にする */
+export async function campaignMainAction(_prev: AdsActionState, formData: FormData): Promise<AdsActionState> {
+  const viewer = await requireAds("/ads");
+  const r = await markCampaignMain(viewer.user.id, String(formData.get("campaignId") ?? ""));
   refresh();
   return r;
 }

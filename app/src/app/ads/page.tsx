@@ -6,7 +6,7 @@ import { getTargetRatioPct, listManualNeeded, listOpenProposals, listRecentDecis
 import { listCampaigns } from "@/lib/amazon-ads/campaigns";
 import { topSearchTerms } from "@/lib/amazon-ads/summary";
 import { seriesSummary } from "@/lib/amazon-ads/series";
-import { getSeriesPolicies, listSkuRoles, partsViability, sellableBySeries } from "@/lib/amazon-ads/policy";
+import { getSeriesPolicies, listMainCampaigns, listSkuRoles, partsViability, sellableBySeries } from "@/lib/amazon-ads/policy";
 import type { Viability } from "@/lib/amazon-ads/policy-calc";
 import { latestDiagnosis } from "@/lib/amazon-ads/diagnosis";
 import { getAiOverall } from "@/lib/amazon-ads/ai-notes";
@@ -60,7 +60,7 @@ async function Ads() {
     budgetCapStatus(),
   ]);
   const [pacing, campaigns, s30, s90] = await Promise.all([pacingView(), listCampaigns(), seriesSummary(30), seriesSummary(90)]);
-  const [policies, roles, diagnosis, sales, subcaps, sellable] = await Promise.all([getSeriesPolicies(), listSkuRoles(), latestDiagnosis(), listSales(), subcapStatus(), sellableBySeries()]);
+  const [policies, roles, diagnosis, sales, subcaps, sellable, mains] = await Promise.all([getSeriesPolicies(), listSkuRoles(), latestDiagnosis(), listSales(), subcapStatus(), sellableBySeries(), listMainCampaigns()]);
   const [componentTerms, manualNeeded, pushDevices, relevanceRate] = await Promise.all([
     componentTermCandidates(),
     listManualNeeded(),
@@ -121,7 +121,7 @@ async function Ads() {
       <SalesSection sales={sales} results={saleResults} campaigns={campaigns.filter((c) => c.adProduct === "sp" && c.state === "ENABLED").map((c) => ({ id: c.campaignId, name: c.name }))} />
       <DiagnosisSection d={diagnosis} />
       <RelevanceRateSection r={relevanceRate} />
-      <RolesSection roles={roles} names={new Map(s90.rows.map((r) => [r.key, r.name]))} viab={viab} />
+      <RolesSection roles={roles} names={new Map(s90.rows.map((r) => [r.key, r.name]))} viab={viab} mains={mains} />
       <ManualNeededSection rows={manualNeeded} />
       <ComponentTermsSection rows={componentTerms} />
 

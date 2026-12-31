@@ -85,7 +85,9 @@ it("新しい広告で、シリーズの出品をまとめて選ぶと、絞り�
     await page.getByRole("button", { name: "出ている2件をすべて選ぶ" }).click();
     await page.getByRole("button", { name: "RAV（1）" }).click();
     await page.getByText("2件を選択中").waitFor();
-    await page.getByLabel("キャンペーン名").fill("画面テスト まとめて選ぶ");
+    // 名前に「主力」と入れると、機種の役割にチェックが入る
+    await page.getByLabel("キャンペーン名").fill("画面テスト 主力");
+    await page.getByText("2機種を「主力」にします。").waitFor();
     await page.getByLabel("1日の予算（円）", { exact: true }).fill("100");
     await page.getByRole("button", { name: "下書きを保存（まだ作りません）" }).click();
     await page.waitForURL((u) => u.pathname === "/ads");
@@ -95,9 +97,10 @@ it("新しい広告で、シリーズの出品をまとめて選ぶと、絞り�
   expect(
     await query(
       `SELECT l.seller_sku AS sku FROM core.ad_campaign_drafts d JOIN core.ad_draft_listings x ON x.draft_id = d.id JOIN core.amazon_listings l ON l.id = x.listing_id
-        WHERE d.name = '画面テスト まとめて選ぶ' ORDER BY x.position`,
+        WHERE d.name = '画面テスト 主力' ORDER BY x.position`,
     ),
   ).toEqual([{ sku: "LX-MEIR5F-5060" }, { sku: "LX-MEIR7X-5070" }]);
+  expect(await query("SELECT k.code FROM core.ad_sku_roles r JOIN core.skus k ON k.id = r.sku_id WHERE r.role = 'main' AND k.code LIKE 'LX-%' ORDER BY k.code")).toEqual([{ code: "LX-MEIR5F-5060" }, { code: "LX-MEIR7X-5070" }]);
 });
 
 it("組立担当がスマホで部品を読むと、個体に取り付く", async () => {
