@@ -8,6 +8,7 @@ Amazon.co.jp（FBA）を主軸にPCを月100台組立・販売する会社の基
 
 - TypeScript / Next.js（画面とAPI）
 - PostgreSQL 16（Google Cloud SQL、東京。大阪へ複製）
+- 検査アプリ（`bench/`）だけは C#／.NET（Windows 用。温度を読む部品が .NET 用のため）
 - Google Cloud: Cloud Run、Cloud Storage、Cloud Scheduler、Secret Manager
 - ログイン: Googleアカウント（Workspace で2段階認証を必須）
 - ローカルLLM: 事務所のGPUサーバー上の Ollama（`worker/` が AIゲートウェイから仕事を取りに行く）
