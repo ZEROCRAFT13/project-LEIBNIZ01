@@ -2,6 +2,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { DatabaseError, type PoolClient } from "pg";
 import { INSPECTION_ROLES } from "@/lib/auth/store";
+import { mergeAutoResults, type MetricValue } from "@/lib/benchmark-calc";
 import { normalizeSearch } from "@/lib/codes";
 import { query, withActor } from "@/lib/db";
 import { detectFileType } from "@/lib/document-calc";
@@ -135,6 +136,8 @@ export type InspectionRecord = {
   nextAction: "retry" | "rework" | null;
   /** 今の回（最後に組立を完了してから）の記録か */
   current: boolean;
+  /** 自動検査の結果を使ったか */
+  auto: boolean;
   photos: InspectionPhoto[];
 };
 
@@ -194,10 +197,11 @@ export async function getInspection(rawMgmtNo: string): Promise<InspectionView |
       warning_reason: string | null;
       note: string | null;
       next_action: "retry" | "rework" | null;
+      auto: boolean;
     }>(
       `SELECT i.id, i.stage, i.result, us.display_name AS inspector, i.started_at, i.finished_at, i.checklist,
               i.stress_test_minutes, i.max_cpu_temp_c, i.max_gpu_temp_c, i.noise_db, i.benchmarks,
-              i.warnings, i.warning_reason, i.note, i.next_action
+              i.warnings, i.warning_reason, i.note, i.next_action, i.benchmark_run_id IS NOT NULL AS auto
          FROM core.inspections i JOIN core.users us ON us.id = i.inspector_id
         WHERE i.unit_id = $1
         ORDER BY i.finished_at DESC, i.id DESC`,
@@ -245,6 +249,7 @@ export async function getInspection(rawMgmtNo: string): Promise<InspectionView |
     note: r.note,
     nextAction: r.next_action,
     current: r.finished_at > round,
+    auto: r.auto,
     photos: photoRows.filter((p) => p.inspection_id === r.id).map(photo),
   }));
   const passed = STAGES.filter((s) => records.some((r) => r.current && r.stage === s && r.result === "pass"));
@@ -357,6 +362,21 @@ export async function removeInspectionPhoto(inspectorId: number, rawMgmtNo: stri
   }
 }
 
+/** ②の記録に使える自動検査の結果。今の回で終わっていて、そのあとに②を記録していないものだけ（直したあとに、前の測定を使い回さない） */
+async function usableBenchmark(client: PoolClient, unit: LockedUnit, runId: number): Promise<MetricValue[]> {
+  const run = Number.isSafeInteger(runId)
+    ? await client.query(
+        `SELECT 1 FROM core.benchmark_runs b
+          WHERE b.id = $1 AND b.unit_id = $2 AND b.finished_at IS NOT NULL AND b.created_at > coalesce($3::timestamptz, '-infinity')
+            AND NOT EXISTS (SELECT 1 FROM core.inspections i WHERE i.unit_id = b.unit_id AND i.stage = 'software' AND i.finished_at > b.created_at)`,
+        [runId, unit.id, unit.assembled_at],
+      )
+    : null;
+  if (!run?.rowCount) throw new Refused("この自動検査の結果は使えません。画面を読み込み直してください。");
+  const r = await client.query<MetricValue>(`SELECT metric, value FROM core.benchmark_results WHERE run_id = $1`, [runId]);
+  return r.rows;
+}
+
 export type RecordResult =
   | { ok: true; message: string; done: boolean }
   | { ok: false; message: string; errors?: string[] };
@@ -374,7 +394,9 @@ export async function recordInspection(
     return await withActor({ kind: "user", userId: inspectorId }, async (client) => {
       const { unit, stage } = await lockForInspection(client, mgmtNo, inspectorId);
       if (rawStage !== stage) throw new Refused("段階が変わりました。画面を読み込み直してください。");
-      const parsed = parseInspectionInput(stage, checklist[stage], limits, raw);
+      const runId = stage === "software" && raw.benchmarkRunId ? Number(raw.benchmarkRunId) : null;
+      const input = runId === null ? raw : mergeAutoResults(raw, await usableBenchmark(client, unit, runId));
+      const parsed = parseInspectionInput(stage, checklist[stage], limits, input);
       if (!parsed.ok) return { ok: false, message: "入力を確かめてください。", errors: parsed.errors };
       const v = parsed.value;
 
@@ -400,8 +422,8 @@ export async function recordInspection(
       const ins = await client.query<{ id: number }>(
         `INSERT INTO core.inspections
            (unit_id, inspector_id, stage, started_at, result, checklist, stress_test_minutes,
-            max_cpu_temp_c, max_gpu_temp_c, noise_db, benchmarks, warnings, warning_reason, note, next_action)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+            max_cpu_temp_c, max_gpu_temp_c, noise_db, benchmarks, warnings, warning_reason, note, next_action, benchmark_run_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
          RETURNING id`,
         [
           unit.id,
@@ -419,8 +441,13 @@ export async function recordInspection(
           v.warningReason,
           v.note,
           v.nextAction,
+          runId,
         ],
       );
+      // 結果を待たずに②を記録したら、出したままのコードと鍵は使えなくする
+      if (stage === "software") {
+        await client.query(`UPDATE core.benchmark_runs SET canceled_at = now() WHERE unit_id = $1 AND finished_at IS NULL AND canceled_at IS NULL`, [unit.id]);
+      }
       const id = ins.rows[0].id;
       await client.query(
         `UPDATE core.inspection_photos SET inspection_id = $1

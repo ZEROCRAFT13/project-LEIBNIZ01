@@ -1,7 +1,7 @@
 import "server-only";
 import { randomBytes, randomInt } from "node:crypto";
 import { tokenSha256 } from "@/lib/ai/gateway-calc";
-import { CODE_MINUTES, TOKEN_HOURS, comparePartWarnings, type BenchReport, type RegisteredPart } from "@/lib/benchmark-calc";
+import { CODE_MINUTES, TOKEN_HOURS, comparePartWarnings, type BenchReport, type Metric, type RegisteredPart } from "@/lib/benchmark-calc";
 import { normalizeSearch } from "@/lib/codes";
 import { query, withActor } from "@/lib/db";
 import { Refused, dbMessage, lockForInspection } from "@/lib/inspection";
@@ -114,4 +114,34 @@ export async function submitBenchmark(token: string, report: BenchReport): Promi
     ]);
     return { status: "ok", partWarnings };
   });
+}
+
+export type BenchmarkView = {
+  id: number;
+  /** waiting: コードを入れるのを待っている ／ running: PC で検査中 ／ expired: 時間切れ ／ finished: 結果が届いた */
+  state: "waiting" | "running" | "expired" | "finished";
+  finishedAt: Date | null;
+  partWarnings: string[];
+  results: { metric: Metric; value: number | null; error: string | null; conditions: string | null }[];
+};
+
+/** ②の画面に出す自動検査。今の回の、いちばん新しいもの（取り消したもの・そのあとに②を記録したものは出さない） */
+export async function currentBenchmark(rawMgmtNo: string): Promise<BenchmarkView | null> {
+  const [run] = await query<Omit<BenchmarkView, "results">>(
+    `SELECT b.id, b.finished_at AS "finishedAt", b.part_warnings AS "partWarnings",
+            CASE WHEN b.finished_at IS NOT NULL THEN 'finished'
+                 WHEN coalesce(b.token_expires_at, b.code_expires_at) <= now() THEN 'expired'
+                 WHEN b.claimed_at IS NOT NULL THEN 'running' ELSE 'waiting' END AS state
+       FROM core.benchmark_runs b JOIN core.units u ON u.id = b.unit_id
+      WHERE u.mgmt_no = $1 AND b.canceled_at IS NULL AND b.created_at > coalesce(u.assembled_at, '-infinity')
+        AND NOT EXISTS (SELECT 1 FROM core.inspections i WHERE i.unit_id = b.unit_id AND i.stage = 'software' AND i.finished_at > b.created_at)
+      ORDER BY b.created_at DESC, b.id DESC LIMIT 1`,
+    [normalizeSearch(rawMgmtNo)],
+  );
+  if (!run) return null;
+  const results = await query<BenchmarkView["results"][number]>(
+    `SELECT metric, value, error, conditions FROM core.benchmark_results WHERE run_id = $1 ORDER BY id`,
+    [run.id],
+  );
+  return { ...run, results };
 }

@@ -2,6 +2,8 @@
 //   外に出ない操作だけを選ぶ（広告は「見送る」だけ。「承認して反映」は押さない）
 //   計算や断り方の細かい確認は、lib のテストにある。ここでは、画面から処理までがつながっていることを見る
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { claimBenchmark, submitBenchmark } from "@/lib/benchmark";
+import { parseBenchCode } from "@/lib/benchmark-calc";
 import { getPool, query } from "@/lib/db";
 import { closeMonth } from "@/lib/inventory";
 import { createDraftFromMail } from "@/lib/purchase-drafts";
@@ -187,4 +189,39 @@ it("書類カメラで撮って保存すると、開いている仕入れにつ�
       [id],
     ),
   ).toEqual([{ kind: "warranty_card", mime: "image/jpeg", source: "upload" }]);
+});
+
+it("②の検品で自動検査のコードを出し、結果が届くと、測った値が画面に入って記録される", async () => {
+  const [{ id, no }] = await query<{ id: number; no: string }>(
+    `INSERT INTO core.units (mgmt_no, sku_id, status, assembled_by, assembled_at)
+     SELECT 'ZB-2612-0901', (SELECT id FROM core.skus LIMIT 1), 'inspecting', id, now() FROM core.users WHERE email = 'sato@zerobit.example' RETURNING id, mgmt_no AS no`,
+  );
+  await query(
+    `INSERT INTO core.inspection_photos (unit_id, stage, kind, storage_uri, sha256, mime_type, size_bytes, taken_by) VALUES ($1, 'assembled', 'wiring', 'local:y.jpg', repeat('e', 64), 'image/jpeg', 1, $2)`,
+    [id, owner],
+  );
+  await query(`INSERT INTO core.inspections (unit_id, inspector_id, stage, result) VALUES ($1, $2, 'assembled', 'pass')`, [id, owner]);
+
+  const problems = await screens.operate(screens.owner, `/inspection/${no}`, async (page) => {
+    await page.getByRole("button", { name: "自動検査を始める" }).click();
+    const code = parseBenchCode(await page.getByText(/^[2-9A-Z]{4}-[2-9A-Z]{4}$/).innerText());
+    const claimed = await claimBenchmark(code!, "1.0.0");
+    if (claimed.status !== "ok") throw new Error("コードが使えない");
+    const results = [["cpu_max_c", 81.5], ["gpu_max_c", 70], ["stress_minutes", 60], ["cinebench_multi", 1234]] as const;
+    await submitBenchmark(claimed.token, {
+      parts: { cpu: null, gpus: [], disks: [] },
+      results: results.map(([metric, value]) => ({ metric, value, error: null, toolVersion: null, conditions: null })),
+    });
+    await page.reload();
+    await page.getByText("結果が届きました").waitFor();
+    await page.getByText("1,234 点").waitFor();
+    await page.getByText("不合格", { exact: true }).click();
+    await page.getByText("この段階をやり直す").click();
+    await page.getByLabel(/理由|メモ/).last().fill("画面のテスト");
+    await page.getByRole("button", { name: /記録/ }).click();
+    await page.getByRole("listitem").filter({ hasText: "自動検査" }).filter({ hasText: "CPU 81.5℃" }).waitFor();
+  });
+
+  expect(problems).toEqual([]);
+  expect(await query(`SELECT max_cpu_temp_c AS cpu, stress_test_minutes AS min FROM core.inspections WHERE unit_id = $1 AND benchmark_run_id IS NOT NULL`, [id])).toEqual([{ cpu: 81.5, min: 60 }]);
 });

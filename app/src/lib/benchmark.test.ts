@@ -5,8 +5,9 @@ import { POST as claim } from "@/app/api/bench/claim/route";
 import { POST as result } from "@/app/api/bench/result/route";
 import { tokenSha256 } from "@/lib/ai/gateway-calc";
 import { startUnit } from "@/lib/assembly";
-import { MAX_CODE_FAILURES, startBenchmark } from "@/lib/benchmark";
+import { MAX_CODE_FAILURES, currentBenchmark, startBenchmark } from "@/lib/benchmark";
 import { getPool, query } from "@/lib/db";
+import { getInspection, getInspectionSettings, recordInspection } from "@/lib/inspection";
 
 let sato: number;
 let takahashi: number;
@@ -104,6 +105,44 @@ describe("結果を送る", () => {
     await query("UPDATE core.units SET status = 'assembling' WHERE mgmt_no = $1", [unit]);
     expect((await result(post(good, t2))).status).toBe(409);
     await query("UPDATE core.units SET status = 'inspecting' WHERE mgmt_no = $1", [unit]);
+  });
+});
+
+describe("②の記録に使う", () => {
+  const latest = async () => (await currentBenchmark(unit))!;
+  const fail = { result: "fail", note: "ファンの音", nextAction: "retry" };
+  it("画面の状態：待ち → 検査中 → 完了", async () => {
+    const code = await start();
+    expect((await latest()).state).toBe("waiting");
+    const { token: t } = (await (await claim(post({ code, version: "1.0.0" }))).json()) as { token: string };
+    expect((await latest()).state).toBe("running");
+    const results = [{ metric: "cpu_max_c", value: 95 }, { metric: "gpu_max_c", error: "読めません" }, { metric: "stress_minutes", value: 60 }, { metric: "cinebench_multi", value: 1200 }];
+    await result(post({ parts: {}, results }, t));
+    expect(await latest()).toMatchObject({ state: "finished", results: [{ metric: "cpu_max_c", value: 95 }, { error: "読めません" }, {}, {}] });
+  });
+  it("送られた値ではなく測った値で記録し、上限も測った値で見る", async () => {
+    const run = await latest();
+    const { checklist } = await getInspectionSettings();
+    const pass = { result: "pass", checks: checklist.software.map((i) => (i.na ? "na" : "ok")), benchmarkRunId: String(run.id), stressTestMinutes: "999", maxCpuTempC: "50", maxGpuTempC: "70" };
+    // 画面から 50℃ と送られても、95℃ なので理由が要る
+    expect(await recordInspection(takahashi, unit, "software", pass)).toMatchObject({ ok: false, errors: [expect.stringContaining("CPU 95.0℃")] });
+    expect(await recordInspection(takahashi, unit, "software", { ...fail, benchmarkRunId: String(run.id), maxCpuTempC: "50", maxGpuTempC: "70" })).toMatchObject({ ok: true });
+    expect((await getInspection(unit))!.records[0]).toMatchObject({ auto: true, stressTestMinutes: 60, maxCpuTempC: 95, maxGpuTempC: 70, benchmarks: [{ name: "Cinebench マルチ", score: 1200 }] });
+    // 一度使った結果は、直したあとの記録には使えない
+    expect(await currentBenchmark(unit)).toBeNull();
+    expect(await recordInspection(takahashi, unit, "software", { ...fail, benchmarkRunId: String(run.id) })).toMatchObject({ ok: false, message: expect.stringContaining("使えません") });
+  });
+  it("自動の結果を使わずに記録すると、出したままのコードは使えなくなる", async () => {
+    const code = await start();
+    expect(await recordInspection(takahashi, unit, "software", { ...fail, benchmarkRunId: "" })).toMatchObject({ ok: true });
+    expect((await getInspection(unit))!.records[0].auto).toBe(false);
+    expect((await claim(post({ code, version: "1.0.0" }))).status).toBe(401);
+  });
+  it("終わっていない検査や、おかしな番号は使えない", async () => {
+    await token();
+    for (const id of [String((await latest()).id), "x", "0"]) {
+      expect(await recordInspection(takahashi, unit, "software", { ...fail, benchmarkRunId: id })).toMatchObject({ ok: false });
+    }
   });
 });
 

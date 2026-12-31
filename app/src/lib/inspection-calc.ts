@@ -43,7 +43,9 @@ export const photoHint: Record<PhotoKind, string> = {
 
 export const MAX_PHOTOS_PER_STAGE = 10;
 export const MAX_PHOTO_BYTES = 20 * 1024 * 1024;
-export const MAX_BENCHMARKS = 6;
+/** 手で入れる欄は6行まで。自動検査の点数（6項目）と合わせて12件まで */
+export const MAX_BENCHMARK_ROWS = 6;
+export const MAX_BENCHMARKS = 12;
 
 export type Limits = {
   maxCpuTempC: number;
@@ -131,6 +133,8 @@ export type InspectionRaw = {
   warningReason?: string;
   note?: string;
   nextAction?: string;
+  /** 使う自動検査の番号。空なら、全部を手で入れた値にする */
+  benchmarkRunId?: string;
 };
 
 export type InspectionInput = {
