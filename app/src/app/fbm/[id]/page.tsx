@@ -131,6 +131,20 @@ async function Order({ params }: { params: PageProps<"/fbm/[id]">["params"] }) {
         )}
       </Card>
 
+      {o.status !== "cancelled" && (
+        <Card title="納品書（箱に入れる紙）">
+          <div className="p-5 text-sm">
+            {o.qty > 0 && o.linked === o.qty ? (
+              <Link href={`/fbm/${o.id}/print`} className="inline-flex rounded-md border border-blue-800 px-4 py-2 font-bold text-blue-800">
+                納品書を刷る（金額入り）
+              </Link>
+            ) : (
+              <p className="text-stone-600">出荷する個体を全部結びつけると刷れます。</p>
+            )}
+          </div>
+        </Card>
+      )}
+
       <Card title="運送会社とメモ">
         <div className="p-5">
           {o.status === "cancelled" ? (
