@@ -80,6 +80,7 @@ describe("修理の受付から返送まで", () => {
     expect(await go("accept", { coverage: "paid", instructions: "" })).toBe(false);
     expect(await go("accept", { coverage: "paid", instructions: "ダミーの送り先" })).toBe(true);
     expect(await todos()).toEqual([]);
+    expect(await query(`SELECT status FROM core.conversations WHERE id = $1`, [cv])).toEqual([{ status: "waiting_customer" }]); // 返信待ちに残さない
     expect(await go("arrive", { code: "ZB-2609-0118" })).toBe(false); // ちがう本体
     expect(await go("arrive", { code: NO })).toBe(true);
     expect(await unitStatus()).toBe("in_repair");

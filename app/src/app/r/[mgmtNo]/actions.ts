@@ -7,6 +7,8 @@ import { enqueueReplyDraft } from "@/lib/ai/gateway";
 import { inquiryUnitId, myInquiry, postInquiry, type InquiryMessage } from "@/lib/pii/page-inquiry";
 import { findCustomer, logoutCustomer, requestCode, verifyCode } from "@/lib/pii/customer-login";
 import { productUnitId, unitDetail, type ProductDetail } from "@/lib/product-page";
+import { answerEstimate, cancelMyRepair, myRepair, repairRefusal, requestRepair, type MyRepair } from "@/lib/repairs";
+import { SYMPTOMS } from "@/lib/repair-calc";
 import { registerProduct, registrationOpen, type RegisterResult } from "@/lib/registration";
 import { myStatus, myUnitId, oldLabelUnitId, requestRegistration, type MyStatus } from "@/lib/registration-requests";
 
@@ -18,6 +20,8 @@ import { myStatus, myUnitId, oldLabelUnitId, requestRegistration, type MyStatus 
 const COOKIE = "zb_customer";
 const token = async () => (await cookies()).get(COOKIE)?.value;
 type Result = { ok: true } | { ok: false; message: string };
+const EXPIRED: Result = { ok: false, message: "時間がたったので、ページを開き直して、もう一度メールアドレスを確かめてください。" };
+const NO_UNIT: Result = { ok: false, message: "製品シリアルが合いません。ページを開き直してください。" };
 const REFUSED: Result = { ok: false, message: "いまは製品登録を受け付けていません。ページを開き直してください。" };
 
 /** ログインしていなければ null */
@@ -82,13 +86,54 @@ export async function inquiryAction(mgmtNo: string, serial: string | null): Prom
 
 export async function postInquiryAction(mgmtNo: string, serial: string | null, text: string): Promise<Result> {
   const customer = await findCustomer(await token());
-  if (!customer) return { ok: false, message: "時間がたったので、ページを開き直して、もう一度メールアドレスを確かめてください。" };
+  if (!customer) return EXPIRED;
   const unitId = await inquiryUnit(customer.customerId, mgmtNo, serial);
-  if (unitId === null) return { ok: false, message: "製品シリアルが合いません。ページを開き直してください。" };
+  if (unitId === null) return NO_UNIT;
   const r = await postInquiry(customer.customerId, unitId, text);
   // 返信の下書きをローカルLLMに頼む（準備ができていなければ何もしない。送るのは人）
   if (r.conversationId) await enqueueReplyDraft({ kind: "system" }, r.conversationId).catch(() => null);
   return r.ok ? { ok: true } : { ok: false, message: r.message };
+}
+
+/** ログイン中のお客様の、この製品の修理。refusal が null なら申し込める */
+export type RepairView = { repair: MyRepair | null; refusal: string | null };
+
+/** ログイン中のお客様と、その人が見られる個体で動かす */
+async function forUnit(mgmtNo: string, serial: string | null, act: (customerId: number, unitId: number) => Promise<{ ok: boolean; message: string }>): Promise<Result> {
+  const customer = await findCustomer(await token());
+  if (!customer) return EXPIRED;
+  const unitId = await inquiryUnit(customer.customerId, mgmtNo, serial);
+  if (unitId === null) return NO_UNIT;
+  const r = await act(customer.customerId, unitId);
+  return r.ok ? { ok: true } : { ok: false, message: r.message };
+}
+
+export async function repairAction(mgmtNo: string, serial: string | null): Promise<RepairView> {
+  const customer = await findCustomer(await token());
+  const unitId = customer && (await inquiryUnit(customer.customerId, mgmtNo, serial));
+  if (!customer || !unitId) return { repair: null, refusal: "ページを開き直してください。" };
+  const [repair, refusal] = await Promise.all([myRepair(customer.customerId, unitId), repairRefusal(customer.customerId, unitId)]);
+  return { repair, refusal };
+}
+
+/** 修理の申し込み。くわしい様子は、お問い合わせの会話に入れる（個人情報の区画に暗号化して置く） */
+export async function requestRepairAction(mgmtNo: string, serial: string | null, symptom: string, text: string): Promise<Result> {
+  return forUnit(mgmtNo, serial, async (customerId, unitId) => {
+    if (!SYMPTOMS.some((s) => s === symptom)) return { ok: false, message: "症状を選んでください。" };
+    if (typeof text !== "string" || text.trim() === "") return { ok: false, message: "くわしい様子を書いてください。" };
+    const refusal = await repairRefusal(customerId, unitId);
+    if (refusal) return { ok: false, message: refusal };
+    const m = await postInquiry(customerId, unitId, `【修理のお申し込み】${symptom}\n${text}`);
+    return m.conversationId ? requestRepair(customerId, unitId, symptom, m.conversationId) : m;
+  });
+}
+
+export async function answerEstimateAction(mgmtNo: string, serial: string | null, agree: boolean, seenAmount: number): Promise<Result> {
+  return forUnit(mgmtNo, serial, (customerId, unitId) => answerEstimate(customerId, unitId, agree === true, seenAmount));
+}
+
+export async function cancelRepairAction(mgmtNo: string, serial: string | null): Promise<Result> {
+  return forUnit(mgmtNo, serial, cancelMyRepair);
 }
 
 export async function signOutAction(): Promise<void> {

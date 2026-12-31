@@ -164,7 +164,16 @@ export async function stepRepair(actor: User, id: number, step: RepairStep, i: S
     const t = await lock(c, `t.id = $1`, [id]);
     if (!t || !repairSteps(t).includes(step)) return STALE;
     const r = await apply(c, t, step, i);
-    if (r.ok) await closeTodos(c, actor, id);
+    if (!r.ok) return r;
+    await closeTodos(c, actor, id);
+    // 申し込みに書かれた様子は、受付を決めたら返事が済んだことにする（そのあとに届いたお問い合わせは、返信待ちのまま）
+    if (step === "accept" || step === "cancel") {
+      await c.query(
+        `UPDATE core.conversations cv SET status = 'waiting_customer', reply_due_at = NULL FROM core.repair_tickets t
+          WHERE t.id = $1 AND t.requested_on_page AND cv.id = t.conversation_id AND cv.status = 'needs_reply' AND cv.last_inbound_at <= t.received_at`,
+        [id],
+      );
+    }
     return r;
   });
 }
