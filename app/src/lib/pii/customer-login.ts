@@ -3,7 +3,7 @@ import { createHash, createHmac, randomBytes, randomInt } from "node:crypto";
 import { brandName } from "@/lib/brand";
 import { getGmailConnection, getGmailAccess } from "@/lib/gmail/connection";
 import { gmailGet, gmailSend, type Fetch, type GmailConfig } from "@/lib/gmail/client";
-import { encryptPii, hashPii, type PiiKeys } from "@/lib/pii/crypto";
+import { decryptPii, encryptPii, hashPii, type PiiKeys } from "@/lib/pii/crypto";
 import { CODE_ATTEMPTS, CODE_MINUTES, codeMail, parseCode, parseCustomerEmail, SEND_LIMITS, SESSION_DAYS } from "@/lib/pii/customer-login-calc";
 import { piiKeys, piiQuery, piiReady, withPiiActor } from "@/lib/pii/db";
 import { buildReplyMime, canSendAs, newMessageId } from "@/lib/pii/reply-calc";
@@ -144,4 +144,15 @@ export async function findCustomer(token: string | undefined): Promise<{ custome
 export async function logoutCustomer(token: string | undefined): Promise<void> {
   if (!token) return;
   await withPiiActor(SYSTEM, (c) => c.query(`UPDATE pii.customer_sessions SET revoked_at = now() WHERE token_hash = $1 AND revoked_at IS NULL`, [tokenHash(token)]));
+}
+
+/** お客様のメールアドレス（製品登録の申し込みを確かめる画面用。呼ぶ側で requireInbox を先に通す） */
+export async function customerEmails(customerIds: number[]): Promise<Map<number, string>> {
+  if (customerIds.length === 0 || !piiReady()) return new Map();
+  const keys = piiKeys();
+  const rows = await piiQuery<{ id: number; email: Buffer | null }>(`SELECT customer_id AS id, email_enc AS email FROM pii.customer_profiles WHERE customer_id = ANY($1)`, [customerIds]);
+  return new Map(rows.flatMap((r) => {
+    const email = decryptPii(keys, r.email);
+    return email ? [[r.id, email] as const] : [];
+  }));
 }
