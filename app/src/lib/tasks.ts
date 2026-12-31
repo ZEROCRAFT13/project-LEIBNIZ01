@@ -163,7 +163,8 @@ const TASK_COLUMNS = `t.id, t.title, t.description, t.role_code AS "roleCode", r
                      AND u.status = 'ready'
                      AND NOT EXISTS (SELECT 1 FROM core.fba_shipment_units su JOIN core.fba_shipments s ON s.id = su.shipment_id
                                       WHERE su.unit_id = u.id AND s.status <> 'cancelled')
-                     AND NOT EXISTS (SELECT 1 FROM core.order_units x WHERE x.unit_id = u.id AND x.unlinked_at IS NULL))
+                     AND NOT EXISTS (SELECT 1 FROM core.order_units x WHERE x.unit_id = u.id AND x.unlinked_at IS NULL)
+                     AND NOT EXISTS (SELECT 1 FROM core.order_allocations al WHERE al.unit_id = u.id AND al.released_at IS NULL AND al.order_id <> o.id))
   ) END AS "order"`;
 
 const TASK_FROM = `core.tasks t

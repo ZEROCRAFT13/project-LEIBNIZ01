@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { ConfirmButton, DirectOrderForm, EmailForm } from "@/components/direct/forms";
 import { InfoForm, LinkCandidateButton, LinkUnitForm, ShipControls, TrackingForm, UnlinkButton } from "@/components/fbm/forms";
+import { ProgressCard } from "@/components/fbm/progress-card";
 import { Card, Loading, Tag } from "@/components/ui";
 import { requireManager } from "@/lib/auth/session";
 import { getDirectOrder, listDirectSkus, type DirectOrderDetail } from "@/lib/direct";
@@ -74,6 +75,7 @@ async function Order({ params }: { params: PageProps<"/direct/[id]">["params"] }
       </Card>
 
       {open && !o.confirmedAt && <Confirm o={o} />}
+      {o.confirmedAt && o.status !== "cancelled" && <ProgressCard orderId={o.id} open={open} />}
       {open && o.confirmedAt && o.linked < o.qty && (
         <Card title="個体を結びつける">
           <div className="flex flex-col gap-4 p-5">
