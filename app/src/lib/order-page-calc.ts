@@ -8,6 +8,10 @@ export type OrderView = {
   shippedAt: string | null;
   closed: "cancelled" | "returned" | null;
   carrier: string | null;
+  /** 発送予定日（発送する前だけ） */
+  shipBy: string | null;
+  /** 問題が発生したときのお知らせ（終わっていないもの） */
+  notice: { body: string; at: string } | null;
   units: { name: string; stage: Stage; trackingNo: string | null }[];
 };
 

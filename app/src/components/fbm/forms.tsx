@@ -251,9 +251,9 @@ export function InfoForm({ orderId, carrier, note, editable }: { orderId: number
   );
 }
 
-/** direct は直販（Amazon への通知がないので、発送で ToDo も終わる。期限を過ぎていたら遅れた理由を聞く） */
-export function ShipControls({ orderId, missing, direct }: { orderId: number; missing: string[]; direct?: { overdue: boolean } }) {
-  const [state, ship, shipping] = useActionState<FbmState, FormData>(shipAction, null);
+/** direct は直販（Amazon への通知がないので、発送で ToDo も終わる。期限を過ぎていたら遅れた理由を聞く。action は、メールも送る発送の処理） */
+export function ShipControls({ orderId, missing, direct }: { orderId: number; missing: string[]; direct?: { overdue: boolean; mail: boolean; action: typeof shipAction } }) {
+  const [state, ship, shipping] = useActionState<FbmState, FormData>(direct?.action ?? shipAction, null);
   const [cancelState, cancel, cancelling] = useActionState<FbmState, FormData>(cancelAction, null);
   const [reason, setReason] = useState("");
   const [delay, setDelay] = useState("");
@@ -280,7 +280,7 @@ export function ShipControls({ orderId, missing, direct }: { orderId: number; mi
           disabled={shipping || missing.length > 0}
           className="h-12 w-full rounded-md bg-blue-800 text-lg font-bold text-white disabled:opacity-50"
         >
-          発送した
+          {direct?.mail ? "発送した（お客様に追跡番号のメールを送る）" : "発送した"}
         </button>
       </form>
       <p className="text-xs text-stone-600">運送会社に渡してから押してください。押したあとは個体を外せません。</p>

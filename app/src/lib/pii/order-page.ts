@@ -21,8 +21,10 @@ export async function findOrder(token: unknown): Promise<{ orderId: number; cust
 }
 
 export async function orderView(orderId: number): Promise<OrderView | null> {
-  const [o] = await query<{ orderNo: string; status: string; orderedAt: Date; shippedAt: Date | null; carrier: string | null }>(
-    `SELECT external_order_no AS "orderNo", status, ordered_at AS "orderedAt", shipped_at AS "shippedAt", carrier FROM core.orders WHERE id = $1`,
+  const [o] = await query<{ orderNo: string; status: string; orderedAt: Date; shippedAt: Date | null; carrier: string | null; shipBy: string | null; notice: string | null; noticeAt: Date | null }>(
+    `SELECT o.external_order_no AS "orderNo", o.status, o.ordered_at AS "orderedAt", o.shipped_at AS "shippedAt", o.carrier, o.ship_by::text AS "shipBy",
+            n.body AS notice, n.posted_at AS "noticeAt"
+       FROM core.orders o LEFT JOIN core.order_notices n ON n.order_id = o.id AND n.resolved_at IS NULL AND o.status = 'open' WHERE o.id = $1`,
     [orderId],
   );
   if (!o) return null;
@@ -33,6 +35,8 @@ export async function orderView(orderId: number): Promise<OrderView | null> {
     shippedAt: o.shippedAt?.toISOString() ?? null,
     closed: o.status === "cancelled" ? "cancelled" : o.status === "returned" ? "returned" : null,
     carrier: o.shippedAt ? o.carrier : null,
+    shipBy: o.status === "open" ? o.shipBy : null,
+    notice: o.notice && o.noticeAt ? { body: o.notice, at: o.noticeAt.toISOString() } : null,
     units: units.map((u) => ({ name: u.skuName, stage: u.stage, trackingNo: u.stage === "shipped" ? u.trackingNo : null })),
   };
 }
