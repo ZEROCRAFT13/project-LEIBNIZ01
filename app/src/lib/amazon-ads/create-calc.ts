@@ -357,9 +357,13 @@ export function parseSpTargetLines(text: string): { ok: true; targets: SpTarget[
   return { ok: true, targets: out };
 }
 
-/** 広告する商品そのものは狙えない（自分のページに自分の広告）。重なった ASIN */
+/**
+ * 広告する商品が1つだけのとき、その商品そのものは狙えない（自分のページに自分の広告）。重なった ASIN。
+ * 2つ以上なら、ほかの商品の広告が出るので狙ってよい（自社商品への広告）
+ */
 export function selfTargets(targets: SpTarget[], advertisedAsins: string[]): string[] {
   const own = new Set(advertisedAsins.map((a) => a.toUpperCase()));
+  if (own.size !== 1) return [];
   return targets.filter((t) => t.type === "asin" && own.has(t.id)).map((t) => t.id);
 }
 

@@ -51,8 +51,10 @@ import {
 } from "@/lib/amazon-ads/create-calc";
 import { budgetCapStatus, capCheck, subcapCheck, subcapStatus } from "@/lib/amazon-ads/cap";
 import type { ExtraGroup } from "@/lib/amazon-ads/create-calc";
+import type { Purpose } from "@/lib/amazon-ads/focus-calc";
 import type { PickListing } from "@/lib/amazon-ads/listing-picks-calc";
 import { mainGroupListings, type SkuRole } from "@/lib/amazon-ads/policy-calc";
+import { rivalsForSkus } from "@/lib/amazon-ads/rivals";
 import { query, withActor, type Actor } from "@/lib/db";
 import { todayJst } from "@/lib/format";
 
@@ -109,27 +111,26 @@ export async function saveDraft(userId: number, d: WithListings<DraftInput>): Pr
 /** SP の下書きをまとめて保存する（Claude が考えたものは、考えの説明と呼び出しの記録も残す）。全部保存するか、何もしない */
 export async function saveSpDrafts(
   userId: number,
-  drafts: (WithListings<DraftInput> & { aiNote?: string | null; aiCallId?: number | null })[],
+  drafts: (WithListings<DraftInput> & { aiNote?: string | null; aiCallId?: number | null; purpose?: Purpose | null })[],
 ): Promise<{ ok: true; ids: number[] } | { ok: false; message: string }> {
   return withActor({ kind: "user", userId }, async (c) => {
     const out: number[] = [];
     for (const d of drafts) {
       const ids = idsOf(d);
       if (!(await listingsActive(c, ids))) return { ok: false as const, message: "見つからないか、使っていない出品があります。" };
-    if (await mixedKinds(c, ids)) return { ok: false as const, message: MIXED };
       if (await mixedKinds(c, ids)) return { ok: false as const, message: MIXED };
       const spTargets = d.targeting === "product" ? (d.spTargets ?? []) : [];
       if (spTargets.length > 0) {
-        // 広告する商品そのものは狙えない
+        // 広告する商品が1つだけなら、その商品そのものは狙えない
         const asins = (await c.query<{ asin: string }>(`SELECT asin FROM core.amazon_listings WHERE id = ANY($1::bigint[])`, [ids])).rows.map((r) => r.asin);
         const self = selfTargets(spTargets, asins);
-        if (self.length > 0) return { ok: false as const, message: `広告する商品そのものは狙えません（${self.slice(0, 3).join("、")}）。` };
+        if (self.length > 0) return { ok: false as const, message: `広告する商品が1つだけのときは、その商品そのものは狙えません（${self.slice(0, 3).join("、")}）。` };
       }
       const r = await c.query<{ id: number }>(
-        `INSERT INTO core.ad_campaign_drafts (ad_product, targeting, name, listing_id, daily_budget, default_bid, keywords, sp_targets, ai_note, ai_call_id, created_by, extra_groups, ends_at)
-         VALUES ('sp', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
+        `INSERT INTO core.ad_campaign_drafts (ad_product, targeting, name, listing_id, daily_budget, default_bid, keywords, sp_targets, ai_note, ai_call_id, created_by, extra_groups, ends_at, purpose)
+         VALUES ('sp', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
         [d.targeting, d.name, ids[0], d.dailyBudget, d.defaultBid, JSON.stringify(d.keywords), JSON.stringify(spTargets), d.aiCallId ? (d.aiNote ?? "") || null : null, d.aiCallId ?? null, userId,
-         JSON.stringify(d.targeting === "manual" ? (d.extraGroups ?? []).filter((g) => g.listingIds.every((x) => ids.includes(x))) : []), d.endsAt ?? null],
+         JSON.stringify(d.targeting === "manual" ? (d.extraGroups ?? []).filter((g) => g.listingIds.every((x) => ids.includes(x))) : []), d.endsAt ?? null, d.purpose ?? null],
       );
       const id = Number(r.rows[0].id);
       await insertDraftListings(c, id, ids);
@@ -498,7 +499,7 @@ export async function recommendProductTargets(
   config: AdsConfig | null = adsConfigFromEnv(),
   f: Fetch = fetch,
 ): Promise<({ ok: true } & ProductTargetRecs) | { ok: false; message: string }> {
-  const ls = await query<{ asin: string }>(`SELECT asin FROM core.amazon_listings WHERE id = ANY($1::bigint[]) AND active`, [listingIds]);
+  const ls = await query<{ asin: string; sku_id: number }>(`SELECT asin, sku_id::int AS sku_id FROM core.amazon_listings WHERE id = ANY($1::bigint[]) AND active`, [listingIds]);
   if (ls.length === 0 || ls.length !== new Set(listingIds).size) return { ok: false, message: "見つからないか、使っていない出品があります。" };
   const asins = [...new Set(ls.map((l) => l.asin.toUpperCase()))];
   const own = await query<{ asin: string; skuCode: string; name: string }>(
@@ -530,7 +531,9 @@ export async function recommendProductTargets(
     read(() => categoryRecommendations(call, categoryRecRequest(asins), f), parseCategoryRecs, "おすすめのカテゴリ"),
   ]);
   const ownSet = new Set(asins);
-  return { ok: true, products: products.filter((p) => !ownSet.has(p.asin)), categories, own, note: errs.length ? errs.join("／") : null };
+  // 「当てない相手」に登録した商品は候補に出さない
+  const { avoidAsins } = await rivalsForSkus(ls.map((l) => l.sku_id));
+  return { ok: true, products: products.filter((p) => !ownSet.has(p.asin) && !avoidAsins.has(p.asin)), categories, own, note: errs.length ? errs.join("／") : null };
 }
 
 type AdListing = { listingId: number; sellerSku: string; active: boolean; adId: string | null };

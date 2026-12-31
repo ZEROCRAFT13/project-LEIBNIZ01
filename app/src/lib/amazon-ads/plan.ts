@@ -12,6 +12,8 @@ import { competitorCandidates, type CatalogItem } from "@/lib/amazon/catalog-cal
 import { createSpApi, spApiConfigFromEnv, type CatalogApi } from "@/lib/amazon/sp-api";
 import { budgetCapStatus, subcapCheck, subcapStatus } from "@/lib/amazon-ads/cap";
 import { maxCpc, parsePlanAnswer, PLAN_PROMPT, planInputJson, planNames, planNumbers, splitBudgetBy, type PlanInput } from "@/lib/amazon-ads/plan-calc";
+import { sameBrand } from "@/lib/amazon-ads/focus-calc";
+import { rivalsForSkus } from "@/lib/amazon-ads/rivals";
 import { targetAcosForSkus } from "@/lib/amazon-ads/proposals";
 import { query } from "@/lib/db";
 import { todayJst } from "@/lib/format";
@@ -125,7 +127,9 @@ export async function planWithClaude(
     ptr = await recommendProductTargets(userId, listingIds, deps.config === undefined ? adsConfigFromEnv() : deps.config, deps.f ?? fetch);
     if (!ptr.ok) return ptr;
     if (ptr.note) notes.push(ptr.note);
-    competitors = await findCompetitors(ordered, recs.map((r) => r.keyword), deps.catalog === undefined ? defaultCatalog(env) : deps.catalog, notes);
+    const { avoidAsins, avoidBrands } = await rivalsForSkus(ordered.map((l) => l.sku_id));
+    const found = await findCompetitors(ordered, recs.map((r) => r.keyword), deps.catalog === undefined ? defaultCatalog(env) : deps.catalog, notes);
+    competitors = found.filter((c) => !avoidAsins.has(c.asin) && !sameBrand(c.brand, avoidBrands)); // 「当てない相手」は狙わない
   }
 
   const input: PlanInput = {
