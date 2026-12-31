@@ -8,6 +8,7 @@ import { StageForm } from "@/components/inspection/stage-form";
 import { Loading, Tag } from "@/components/ui";
 import { requireInspector } from "@/lib/auth/session";
 import { currentBenchmark } from "@/lib/benchmark";
+import { getFbaDeliveryNote } from "@/lib/delivery-note";
 import { ymdHm } from "@/lib/format";
 import { getInspection, getInspectionSettings, type InspectionRecord } from "@/lib/inspection";
 import { REQUIRED_PHOTO, STAGES, photoKindLabel, stageLabel } from "@/lib/inspection-calc";
@@ -34,6 +35,7 @@ async function InspectionUnit({ params }: { params: PageProps<"/inspection/[mgmt
   const [view, settings] = await Promise.all([getInspection(decodeURIComponent(mgmtNo)), getInspectionSettings()]);
   if (!view) notFound();
   const benchmark = view.stage === "software" ? await currentBenchmark(view.mgmtNo) : null;
+  const deliveryNote = view.passed.includes("software") ? await getFbaDeliveryNote(view.mgmtNo) : null;
 
   const own = view.assembledBy?.id === viewer.user.id;
   const current = view.records.filter((r) => r.current);
@@ -132,6 +134,11 @@ async function InspectionUnit({ params }: { params: PageProps<"/inspection/[mgmt
       {view.passed.includes("software") && (
         <Link href={`/inspection/${view.mgmtNo}/report`} className="flex h-11 items-center justify-center rounded-md border border-blue-800 bg-white text-sm font-bold text-blue-800">
           検査成績書を刷る（箱に入れる紙）
+        </Link>
+      )}
+      {deliveryNote && (
+        <Link href={`/inspection/${view.mgmtNo}/delivery`} className="flex h-11 items-center justify-center rounded-md border border-blue-800 bg-white text-sm font-bold text-blue-800">
+          納品書を刷る（FBA用・金額なし）
         </Link>
       )}
       {current.length > 0 && <Records title="今回の検品の記録" records={current} />}
