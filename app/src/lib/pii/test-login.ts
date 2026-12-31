@@ -3,6 +3,7 @@ import { gmailConfigFromEnv } from "@/lib/gmail/client";
 import { saveGmailConnection } from "@/lib/gmail/connection";
 import { requestCode, verifyCode } from "@/lib/pii/customer-login";
 import { endPiiPool } from "@/lib/pii/db";
+import { getOrderContact, saveOrderEmail } from "@/lib/pii/order-contact";
 
 // 画面のテスト用：お客様のログインを、本物と同じ手順（コードを送る → 確かめる）で作り、Cookie に入れる鍵を返す。
 // Google と Gmail はまねるので、メールは送らない。アプリからは使わない
@@ -17,4 +18,13 @@ export async function customerTokenForTest(ownerId: number, unitId: number, emai
   await endPiiPool();
   if (!r.ok) throw new Error(r.message);
   return r.token;
+}
+
+/** 画面のテスト用：注文にアドレスを入れ、進み具合のページの鍵を返す */
+export async function orderTokenForTest(ownerId: number, orderId: number, email: string): Promise<string> {
+  await saveOrderEmail(ownerId, orderId, email);
+  const c = await getOrderContact(orderId);
+  await endPiiPool();
+  if (!c) throw new Error("鍵がありません");
+  return c.token;
 }
