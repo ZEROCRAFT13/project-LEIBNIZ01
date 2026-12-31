@@ -159,7 +159,16 @@ it("検査成績書は②に合格してから。検品した人・メモ・上�
     note: "ひみつのメモ",
   });
   expect(r).toMatchObject({ ok: true });
+  for (const [slot, model, serial] of [["CPU", "100-100001404WOF", "REP-CPU-1"], ["OS", "WIN11-HOME", "REP-OS-KEY"]]) {
+    await query(
+      `WITH p AS (INSERT INTO core.part_items (part_model_id, serial_no, cost_excl_tax) SELECT id, $3, 1000 FROM core.part_models WHERE model_no = $2 RETURNING id)
+       INSERT INTO core.unit_parts (unit_id, slot, part_item_id, installed_by) SELECT u.id, $1, p.id, $4 FROM core.units u, p WHERE u.mgmt_no = $5`,
+      [slot, model, serial, sato, unit],
+    );
+  }
   const report = await getInspectionReport(unit.toLowerCase());
+  expect(report!.parts).toMatchObject([{ category: "cpu", serials: ["REP-CPU-1"] }, { category: "os", serials: [] }]);
+  expect(JSON.stringify(report)).not.toContain("REP-OS-KEY");
   expect(report).toMatchObject({
     mgmtNo: unit,
     checks: [{ label: "メモリテスト" }, { label: "SSD の健康状態" }, { value: "60分 完了" }, { value: "95.0 ℃" }],

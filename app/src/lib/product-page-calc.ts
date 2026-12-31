@@ -35,14 +35,26 @@ export function warrantyView(end: string | null, viaFba: boolean, today: string)
 
 export type PagePart = { category: string; maker: string; name: string; modelNo: string; qty: number };
 
+const partKey = (p: { category: string; maker: string; modelNo: string }) => JSON.stringify([p.category, p.maker, p.modelNo]);
+
 /** 同じ部品は1行にまとめて数を出す（順番は最初に出たところ） */
 export function groupParts(rows: Omit<PagePart, "qty">[]): PagePart[] {
   const out = new Map<string, PagePart>();
   for (const r of rows) {
-    const key = JSON.stringify([r.category, r.maker, r.modelNo]);
+    const key = partKey(r);
     const had = out.get(key);
     if (had) had.qty += 1;
     else out.set(key, { ...r, qty: 1 });
   }
   return [...out.values()];
+}
+
+export type PartWithSerials = PagePart & { serials: string[] };
+
+/** 検査成績書の部品の一覧。同じ部品は1行にまとめ、シリアルを並べる。OS のシリアルはプロダクトキーのことがあるので、載せない */
+export function groupPartsWithSerials(rows: (Omit<PagePart, "qty"> & { serial: string | null })[]): PartWithSerials[] {
+  return groupParts(rows.map(({ category, maker, name, modelNo }) => ({ category, maker, name, modelNo }))).map((p) => ({
+    ...p,
+    serials: p.category === "os" ? [] : rows.flatMap((r) => (r.serial && partKey(r) === partKey(p) ? [r.serial] : [])),
+  }));
 }
