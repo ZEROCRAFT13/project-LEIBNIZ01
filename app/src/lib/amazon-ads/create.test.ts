@@ -387,13 +387,13 @@ describe("SP の商品ターゲティング", () => {
     expect(open.targetsDone).toHaveLength(2);
   });
 
-  it("広告する商品そのものは狙えない", async () => {
+  it("広告する商品が1つだけなら、その商品そのものは狙えない", async () => {
     const [l] = await query<{ asin: string }>(`SELECT asin FROM core.amazon_listings WHERE id = $1`, [listing]);
     const r = await saveDraft(owner, {
       targeting: "product", name: "x", listingId: listing, dailyBudget: 800, defaultBid: 35, keywords: [],
       spTargets: [{ type: "asin", id: l.asin.toUpperCase(), matchType: "PRODUCT_EXACT", label: "", source: "own", bid: null }],
     });
-    expect(r).toMatchObject({ ok: false, message: expect.stringContaining("広告する商品そのものは狙えません") });
+    expect(r).toMatchObject({ ok: false, message: expect.stringContaining("その商品そのものは狙えません") });
   });
 
   it("狙う先の候補：Amazon のおすすめ（商品・カテゴリ）と自社のほかの機種（同じ種類）。読むだけ", async () => {
