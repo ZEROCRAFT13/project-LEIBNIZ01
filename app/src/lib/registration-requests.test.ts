@@ -48,7 +48,7 @@ describe("人が確かめる製品登録", () => {
     const [q, ...rest] = await openOf(u.no);
     expect([q.reason, q.orderNo, q.shippedOn, q.registeredByOther, rest.length]).toEqual(["gift", null, null, false, 0]);
     expect(await reg(u.id)).toBeUndefined();
-    const task = () => query(`SELECT status, role_code FROM core.tasks WHERE source_ref = $1`, [`registration-request:${q.id}`]);
+    const task = () => query<{ status: string; role_code: string }>(`SELECT status, role_code FROM core.tasks WHERE source_ref = $1`, [`registration-request:${q.id}`]);
     expect(await task()).toEqual([{ status: "todo", role_code: "support" }]);
     expect((await decideRequest(owner, q.id, { approve: false, note: " " })).ok).toBe(false); // 理由が要る
     expect((await decideRequest(owner, q.id, { approve: false, note: "写真がちがう" })).ok).toBe(true);
