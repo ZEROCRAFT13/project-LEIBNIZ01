@@ -145,6 +145,7 @@ export async function saveSdDraft(userId: number, d: WithListings<SdDraftInput>)
   const ids = idsOf(d);
   return withActor({ kind: "user", userId }, async (c) => {
     if (!(await listingsActive(c, ids))) return { ok: false as const, message: "見つからないか、使っていない出品があります。" };
+    if (await mixedKinds(c, ids)) return { ok: false as const, message: MIXED };
     const r = await c.query<{ id: number }>(
       `INSERT INTO core.ad_campaign_drafts (ad_product, targeting, name, listing_id, daily_budget, default_bid, tactic, sd_targets, created_by)
        VALUES ('sd', 'manual', $1, $2, $3, $4, $5, $6, $7) RETURNING id`,
