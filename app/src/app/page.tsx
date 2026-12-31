@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { orderHref } from "@/lib/task-calc";
 import { Suspense, type ReactNode } from "react";
 import { AmazonSyncAlert } from "@/components/amazon-sync-status";
 import { BackupAlert } from "@/components/backup-alert";
@@ -294,7 +295,7 @@ function TaskList({ tasks }: { tasks: TaskRow[] }) {
                 </span>
               </div>
               <Link
-                href={t.order ? `/fbm/${t.order.id}` : taskHref(t.description)}
+                href={t.order ? orderHref(t.order) : taskHref(t.description)}
                 className="flex h-9 items-center rounded-md border border-stone-400 bg-white px-3.5 text-sm font-medium"
               >
                 開く

@@ -37,14 +37,18 @@ export type FbmOrderInput = {
 
 const str = (raw: Record<string, unknown>, k: string) => (typeof raw[k] === "string" ? (raw[k] as string) : "");
 
+/** 自社出荷の注文を手で登録するときの入力（SP-API の取り込みができるまで） */
+export function parseFbmOrderInput(raw: Record<string, unknown>, now: Date): Parsed<FbmOrderInput> {
+  const orderNo = normalizeAmazonOrderNo(str(raw, "orderNo"));
+  return parseOrderInput(raw, now, orderNo, isAmazonOrderNo(orderNo) ? null : "注文番号は「3けた-7けた-7けた」の数字です（例 503-1234567-1234567）。");
+}
+
 /**
- * 自社出荷の注文を手で登録するときの入力（SP-API の取り込みができるまで）。
+ * 注文番号のほかの欄（直販の登録でも同じものを使う。注文番号の形は販路ごとに確かめて渡す）。
  * orderedAt は「YYYY-MM-DDTHH:mm」（日本時間）。now は今の時刻（未来の注文日時を止めるため）
  */
-export function parseFbmOrderInput(raw: Record<string, unknown>, now: Date): Parsed<FbmOrderInput> {
-  const errors: string[] = [];
-  const orderNo = normalizeAmazonOrderNo(str(raw, "orderNo"));
-  if (!isAmazonOrderNo(orderNo)) errors.push("注文番号は「3けた-7けた-7けた」の数字です（例 503-1234567-1234567）。");
+export function parseOrderInput(raw: Record<string, unknown>, now: Date, orderNo: string, orderNoError: string | null): Parsed<FbmOrderInput> {
+  const errors: string[] = orderNoError ? [orderNoError] : [];
 
   const at = str(raw, "orderedAt").normalize("NFKC").trim();
   let orderedAt = new Date(NaN);

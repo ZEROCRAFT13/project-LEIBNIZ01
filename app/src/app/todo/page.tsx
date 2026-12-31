@@ -7,7 +7,7 @@ import { Card, Loading, Tag } from "@/components/ui";
 import { requireUser } from "@/lib/auth/session";
 import { query } from "@/lib/db";
 import { ymd, ymdHm } from "@/lib/format";
-import { dueGroup, dueGroupLabel, orderNextStep, type DueGroup } from "@/lib/task-calc";
+import { dueGroup, dueGroupLabel, orderHref, orderNextStep, type DueGroup } from "@/lib/task-calc";
 import { listOpenTasks, listRecentlyFinished, type TaskRow } from "@/lib/tasks";
 
 export const metadata: Metadata = { title: "ToDo" };
@@ -97,7 +97,7 @@ function TaskItem({ task: t }: { task: TaskRow }) {
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         {t.status === "in_progress" && <Tag tone="blue">進行中</Tag>}
         {t.order ? (
-          <Link href={`/fbm/${t.order.id}`} className="font-bold text-blue-800 hover:underline">
+          <Link href={orderHref(t.order)} className="font-bold text-blue-800 hover:underline">
             {t.title}
           </Link>
         ) : (

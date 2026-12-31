@@ -50,10 +50,11 @@ export const dueGroupLabel: Record<DueGroup, string> = {
 };
 
 /** 自社出荷のタスクの「次にやること」 */
-export function orderNextStep(o: { qty: number; linked: number; shipped: boolean; notified: boolean; available: number }): {
+export function orderNextStep(o: { qty: number; linked: number; shipped: boolean; notified: boolean; available: number; unconfirmed?: boolean }): {
   text: string;
   warn: boolean;
 } {
+  if (!o.shipped && o.unconfirmed) return { text: "内容を確かめて、注文を確定する", warn: false };
   if (!o.shipped && o.linked < o.qty) {
     const need = o.qty - o.linked;
     if (o.available < need) {
@@ -65,3 +66,6 @@ export function orderNextStep(o: { qty: number; linked: number; shipped: boolean
   if (!o.notified) return { text: "Amazon に出荷通知を送る", warn: false };
   return { text: "済み", warn: false };
 }
+
+/** 注文のタスクから開く画面（直販と Amazon の自社出荷で分かれる） */
+export const orderHref = (o: { id: number; channel: string }) => `/${o.channel === "direct" ? "direct" : "fbm"}/${o.id}`;

@@ -18,10 +18,10 @@ import {
 import { FBA_CARRIERS } from "@/lib/fba-calc";
 import { carrierLabel } from "@/lib/labels";
 
-const inputClass = "h-11 rounded-md border border-stone-400 bg-white px-3";
-const buttonClass = "h-11 rounded-md bg-blue-800 px-4 font-bold text-white disabled:opacity-60";
+export const inputClass = "h-11 rounded-md border border-stone-400 bg-white px-3";
+export const buttonClass = "h-11 rounded-md bg-blue-800 px-4 font-bold text-white disabled:opacity-60";
 
-function Message({ state }: { state: FbmState }) {
+export function Message({ state }: { state: FbmState }) {
   if (!state) return null;
   return (
     <p
@@ -251,10 +251,12 @@ export function InfoForm({ orderId, carrier, note, editable }: { orderId: number
   );
 }
 
-export function ShipControls({ orderId, missing }: { orderId: number; missing: string[] }) {
+/** direct は直販（Amazon への通知がないので、発送で ToDo も終わる。期限を過ぎていたら遅れた理由を聞く） */
+export function ShipControls({ orderId, missing, direct }: { orderId: number; missing: string[]; direct?: { overdue: boolean } }) {
   const [state, ship, shipping] = useActionState<FbmState, FormData>(shipAction, null);
   const [cancelState, cancel, cancelling] = useActionState<FbmState, FormData>(cancelAction, null);
   const [reason, setReason] = useState("");
+  const [delay, setDelay] = useState("");
   const shown = cancelState && (!state || cancelState.at > state.at) ? cancelState : state;
   return (
     <div className="flex flex-col gap-3">
@@ -265,8 +267,14 @@ export function ShipControls({ orderId, missing }: { orderId: number; missing: s
           ))}
         </ul>
       )}
-      <form action={ship}>
+      <form action={ship} className="flex flex-col gap-3">
         <input type="hidden" name="orderId" value={orderId} />
+        {direct?.overdue && (
+          <label className="flex flex-col gap-1 text-sm font-medium">
+            出荷期限を過ぎました。遅れた理由
+            <input name="delayReason" value={delay} onChange={(e) => setDelay(e.target.value)} maxLength={200} className={inputClass} />
+          </label>
+        )}
         <button
           type="submit"
           disabled={shipping || missing.length > 0}
@@ -284,7 +292,10 @@ export function ShipControls({ orderId, missing }: { orderId: number; missing: s
             取り消しの理由
             <input name="reason" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} className={inputClass} />
           </label>
-          <p className="text-stone-700">結びついた個体は外れて、出荷待ちに戻ります。Amazon 側の取り消しは、セラーセントラルで行ってください。</p>
+          <p className="text-stone-700">
+            結びついた個体は外れて、出荷待ちに戻ります。
+            {direct ? "お客様への連絡と返金は、別に行ってください。" : "Amazon 側の取り消しは、セラーセントラルで行ってください。"}
+          </p>
           <button type="submit" disabled={cancelling} className="h-10 w-fit rounded-md bg-red-700 px-4 font-bold text-white">
             取り消す
           </button>
