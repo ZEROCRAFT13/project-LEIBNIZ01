@@ -313,3 +313,28 @@ it("修理の画面で部品を交換すると、在庫から出て、取り消�
   expect(problems).toEqual([]);
   expect(await status()).toBe("in_stock");
 });
+
+it("キャンペーンの一覧で入札とクリック単価が見え、まとめて直して送れる", async () => {
+  await query(`INSERT INTO core.ad_campaigns (campaign_id, ad_product, name, state, daily_budget, targeting, synced_at) VALUES ('90000903', 'sp', '画面テスト 入札', 'ENABLED', 100, 'auto', now())`);
+  await query(`INSERT INTO core.ad_groups (ad_group_id, campaign_id, ad_product, name, state, default_bid) VALUES ('90000913', '90000903', 'sp', 'テスト', 'ENABLED', 40)`);
+  await query(`INSERT INTO core.ad_targets (target_id, campaign_id, ad_group_id, ad_product, level, target_type, negative, match_type, expression, state, bid) VALUES
+    ('90000923', '90000903', '90000913', 'sp', 'ad_group', 'theme', false, 'KEYWORDS_CLOSE_MATCH', 'KEYWORDS_CLOSE_MATCH', 'ENABLED', NULL),
+    ('90000924', '90000903', '90000913', 'sp', 'ad_group', 'theme', false, 'KEYWORDS_LOOSE_MATCH', 'KEYWORDS_LOOSE_MATCH', 'ENABLED', 50)`);
+  await query(`INSERT INTO core.ad_campaign_daily (metric_date, campaign_id, impressions, clicks, cost, sales, orders, units) VALUES ((now() AT TIME ZONE 'Asia/Tokyo')::date - 1, '90000903', 100, 3, 100, 0, 0, 0)`);
+
+  const problems = await screens.operate(screens.owner, "/ads", async (page) => {
+    page.on("dialog", (d) => void d.accept());
+    const row = page.getByRole("row").filter({ hasText: "画面テスト 入札" });
+    await row.getByText("33円").waitFor();
+    await row.getByText("40〜50円").click();
+    await row.getByLabel("全部をそろえる入札（円）").fill("101");
+    await row.getByRole("button", { name: "そろえる" }).click();
+    await row.getByText("1日の予算 100円を超えています").waitFor();
+    await row.getByRole("button", { name: "10%上げる" }).click();
+    expect(await row.getByLabel("オート：ほぼ一致の入札（円）").inputValue()).toBe("44");
+    await row.getByRole("button", { name: "入札を変える（2件）" }).click();
+    await row.getByText("この環境では広告 API を使えません").waitFor();
+  });
+
+  expect(problems).toEqual([]);
+});

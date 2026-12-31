@@ -25,6 +25,7 @@ export type CampaignRow = {
   /** SP のオート・マニュアル（わかるときだけ） */
   targeting: string | null;
   cost7: number;
+  clicks7: number;
   sales7: number;
   /** 時間帯の自動運用の対象か */
   paced: boolean;
@@ -45,6 +46,7 @@ export async function listCampaigns(now: Date = new Date()): Promise<CampaignRow
       dailyBudget: number | null;
       targeting: string | null;
       cost7: number;
+      clicks7: number;
       sales7: number;
       usagePct: number | null;
       usageBudget: number | null;
@@ -52,6 +54,7 @@ export async function listCampaigns(now: Date = new Date()): Promise<CampaignRow
     }>(
       `SELECT c.campaign_id AS "campaignId", c.ad_product AS "adProduct", c.name, upper(coalesce(c.state, '')) AS state, c.daily_budget::int AS "dailyBudget", c.targeting,
               (SELECT coalesce(sum(d.cost), 0)::int FROM core.ad_campaign_daily d WHERE d.campaign_id = c.campaign_id AND d.metric_date >= $1::date) AS cost7,
+              (SELECT coalesce(sum(d.clicks), 0)::int FROM core.ad_campaign_daily d WHERE d.campaign_id = c.campaign_id AND d.metric_date >= $1::date) AS clicks7,
               (SELECT coalesce(sum(d.sales), 0)::int FROM core.ad_campaign_daily d WHERE d.campaign_id = c.campaign_id AND d.metric_date >= $1::date) AS sales7,
               u.usage_pct::float AS "usagePct", u.budget AS "usageBudget", u.captured_at AS "usageAt"
          FROM core.ad_campaigns c

@@ -13,6 +13,8 @@ import { setBudgetCap, setSubcap } from "@/lib/amazon-ads/cap";
 import { removeSubscription, saveSubscription, sendTestPush } from "@/lib/push/push";
 import { readBudgetUsageNow, startPacing, stopPacing } from "@/lib/amazon-ads/pacing";
 import { changeCampaign, type CampaignChange } from "@/lib/amazon-ads/campaigns";
+import { changeBids } from "@/lib/amazon-ads/bids";
+import { parseBidChanges } from "@/lib/amazon-ads/bids-calc";
 import { parsePacingForm } from "@/lib/amazon-ads/pacing-calc";
 import { parsePct } from "@/lib/amazon-ads/policy-calc";
 import { markCampaignMain, markListingsMain, setSeriesPolicy, setSkuRole } from "@/lib/amazon-ads/policy";
@@ -62,6 +64,17 @@ export async function campaignAction(_prev: AdsActionState, formData: FormData):
           : null;
   if (!change) return { ok: false, message: "操作が正しくありません。" };
   const r = await changeCampaign(viewer.user.id, campaignId, change);
+  refresh();
+  return r;
+}
+
+/** キャンペーンの入札を変える（押したときに広告 API で変わる） */
+export async function bidAction(_prev: AdsActionState, formData: FormData): Promise<AdsActionState> {
+  const viewer = await requireAds("/ads");
+  const campaignId = String(formData.get("campaignId") ?? "");
+  const changes = parseBidChanges(formData.get("changes"));
+  if (!/^[0-9]{1,30}$/.test(campaignId) || !changes) return { ok: false, message: "入札は 2円以上の整数で入れてください。" };
+  const r = await changeBids(viewer.user.id, campaignId, changes);
   refresh();
   return r;
 }
