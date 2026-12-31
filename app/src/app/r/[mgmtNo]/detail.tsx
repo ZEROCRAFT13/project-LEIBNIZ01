@@ -8,6 +8,7 @@ import { parseProductSerial, serialFromHash } from "@/lib/product-page-calc";
 import { inquiryAction, lookUpProduct, statusAction, type CustomerView, type Me } from "./actions";
 import { InquiryCard } from "./inquiry";
 import { RegisterCard } from "./register";
+import { RepairCard } from "./repair";
 
 const NOT_FOUND = "製品シリアルが合いません。本体のシールの「S/N」の12文字を確かめて、もう一度入れてください。";
 
@@ -60,6 +61,7 @@ export function ProductDetailView({ mgmtNo, oldLabel }: { mgmtNo: string; oldLab
         <p className="break-words text-xl font-bold">{detail.name}</p>
         {detail.registration && <RegisterCard key={detail.me ? "in" : "out"} mode="order" mgmtNo={mgmtNo} serial={shown} view={detail.registration} me={detail.me} reload={() => look(shown)} />}
         <Detail d={detail} />
+        {(detail.open || detail.me) && <RepairCard key={detail.me ? "repair-in" : "repair-out"} mgmtNo={mgmtNo} serial={shown} signedIn={detail.me !== null} reload={() => look(shown)} />}
         {(detail.open || detail.me) && <InquiryCard mgmtNo={mgmtNo} serial={shown} signedIn={detail.me !== null} reload={() => look(shown)} />}
         {detail.open && detail.registered && !detail.me?.mine && (
           <details>
@@ -112,6 +114,7 @@ export function ProductDetailView({ mgmtNo, oldLabel }: { mgmtNo: string; oldLab
           </div>
         </details>
       )}
+      {(oldLabel || asked) && <RepairCard key={me !== null || asked ? "repair-in" : "repair-out"} mgmtNo={mgmtNo} serial={null} signedIn={me !== null || asked} reload={mine} />}
       {(oldLabel || asked) && <InquiryCard mgmtNo={mgmtNo} serial={null} signedIn={me !== null || asked} reload={mine} />}
     </>
   );

@@ -2,7 +2,7 @@
 //   代表：エラーにならず、決まった見出しが出て、PC の幅で横にはみ出さない
 //   組立担当：組立とシールだけを開ける。ほかの画面は開けず、組立に回る。スマホで使う組立は、スマホの幅で開く（シールは事務所の PC で刷る）
 // 画面を足したら、SCREENS に足す。落ちたときに名前で分かるよう、1画面を1件にする
-import type { Page } from "playwright-core";
+import type { Locator, Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getPool, query, withActor } from "@/lib/db";
 import { todayJst } from "@/lib/format";
@@ -293,6 +293,53 @@ describe("お客様が、シールの QR から開くページ", () => {
       ).toEqual([]);
       // 登録した本人は、製品シリアルのない古いシールでも中身が見られる
       expect(await phone(`/r/${old}`, (page) => page.getByText("製品登録済み").waitFor())).toEqual([]);
+      // 修理：お客様が申し込む → 社内で受付・到着・見積 → お客様が依頼する → 入金・修理・返送 → お客様のページに送り状番号が出る
+      expect(
+        await phone(`/r/${old}`, async (page) => {
+          await page.getByLabel("症状").selectOption("電源が入らない");
+          await page.getByLabel("くわしい様子").fill("ダミー：昨日から電源が入りません。");
+          await page.getByRole("button", { name: "修理を申し込む" }).click();
+          await page.getByText("お申し込みを受けました").waitFor();
+        }),
+      ).toEqual([]);
+      const staffStep = (act: (card: Locator, page: Page) => Promise<void>) =>
+        screens.operate(screens.owner, "/repairs", async (page) => act(page.locator("section").filter({ hasText: old }).first(), page));
+      expect(
+        await staffStep(async (card) => {
+          await card.getByLabel("無償か有償かの見込み").selectOption("paid");
+          await card.getByLabel("送り先と送り方の案内").fill("ダミーの送り先");
+          await card.getByRole("button", { name: "受付を認める" }).click();
+          await card.getByLabel("届いた本体の管理番号").fill(old);
+          await card.getByRole("button", { name: "到着を記録する" }).click();
+          await card.getByText("見積をお客様に出す").first().click();
+          await card.getByLabel("金額（税込・円）").fill("11,000");
+          await card.getByLabel("修理の内容・送料・振込先").fill("ダミー：電源の交換");
+          await card.getByRole("button", { name: "見積をお客様に出す" }).click();
+          await card.getByText("見積の返事・入金待ち").waitFor();
+        }),
+      ).toEqual([]);
+      expect(
+        await phone(`/r/${old}`, async (page) => {
+          await page.getByRole("region", { name: "お見積もり" }).getByText("11,000円").waitFor();
+          await page.getByRole("button", { name: "この内容で修理を依頼する" }).click();
+          await page.getByRole("button", { name: "はい" }).click();
+          await page.getByText("お振り込みをお待ちしています").waitFor();
+        }),
+      ).toEqual([]);
+      expect(
+        await staffStep(async (card, page) => {
+          await card.getByRole("button", { name: "入金を確かめた" }).click();
+          await card.getByRole("button", { name: "修理を始める" }).click();
+          await card.getByLabel("直した内容").fill("ダミー：電源を交換しました。");
+          await card.getByRole("button", { name: "修理が終わった" }).click();
+          await card.getByLabel("検品した人").selectOption({ index: 1 });
+          await card.getByLabel("運送会社").selectOption("yamato");
+          await card.getByLabel("送り状番号").fill("0000-1111-2222");
+          await card.getByRole("button", { name: "返送した" }).click();
+          await page.getByText("ヤマト運輸 0000-1111-2222").waitFor();
+        }),
+      ).toEqual([]);
+      expect(await phone(`/r/${old}`, (page) => page.getByText("ダミー：電源を交換しました。").waitFor())).toEqual([]);
       // 頼まれて個人情報を消すと、受信箱にもお客様のページにも残らない
       expect(
         await screens.operate(screens.owner, "/inbox?ch=page", async (page) => {
