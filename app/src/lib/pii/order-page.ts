@@ -37,6 +37,6 @@ export async function orderView(orderId: number): Promise<OrderView | null> {
     carrier: o.shippedAt ? o.carrier : null,
     shipBy: o.status === "open" ? o.shipBy : null,
     notice: o.notice && o.noticeAt ? { body: o.notice, at: o.noticeAt.toISOString() } : null,
-    units: units.map((u) => ({ name: u.skuName, stage: u.stage, trackingNo: u.stage === "shipped" ? u.trackingNo : null })),
+    units: units.map((u) => ({ name: u.skuName, stage: u.stage, trackingNo: u.stage === "shipped" ? u.trackingNo : null, confirmed: u.confirmedAt !== null })),
   };
 }

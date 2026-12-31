@@ -8,6 +8,7 @@ import { stageNote, trackingPage, type OrderView } from "@/lib/order-page-calc";
 import { stageLabel, STAGES, type Stage } from "@/lib/progress-calc";
 import { orderAction, type OrderPage } from "./actions";
 import { OrderInquiryCard } from "./inquiry";
+import { SerialCard } from "./serial";
 
 const subscribe = (f: () => void) => {
   window.addEventListener("hashchange", f);
@@ -73,6 +74,7 @@ function Order({ token }: { token: string }) {
           </Card>
         ))
       )}
+      {!view.closed && view.shippedAt && <SerialCard token={token} left={view.units.filter((u) => !u.confirmed).length} reload={load} />}
       {view.inquiry && <OrderInquiryCard token={token} inquiry={view.inquiry} reload={load} />}
     </>
   );

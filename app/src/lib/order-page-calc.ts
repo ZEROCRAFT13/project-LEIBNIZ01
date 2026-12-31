@@ -12,7 +12,7 @@ export type OrderView = {
   shipBy: string | null;
   /** 問題が発生したときのお知らせ（終わっていないもの） */
   notice: { body: string; at: string } | null;
-  units: { name: string; stage: Stage; trackingNo: string | null }[];
+  units: { name: string; stage: Stage; trackingNo: string | null; /** 届いた製品のシリアルを確かめ済み */ confirmed: boolean }[];
 };
 
 /** 注文のページのお問い合わせ。準備ができていなければ null */
