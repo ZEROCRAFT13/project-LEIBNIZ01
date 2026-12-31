@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   parseEndsAt,
   parseExtraGroupsForm,
+  adChunks,
   createAdBody,
   createAdGroupBody,
   createCampaignBody,
@@ -332,7 +333,10 @@ describe("複数の出品（SKU）", () => {
     expect(parseListingIds([])).toBeNull();
     expect(parseListingIds(["x"])).toBeNull();
     expect(parseListingIds(Array.from({ length: 50 }, (_, i) => String(i + 1)))).toHaveLength(50);
-    expect(parseListingIds(Array.from({ length: 51 }, (_, i) => String(i + 1)))).toBeNull();
+    expect(parseListingIds(Array.from({ length: 301 }, (_, i) => String(i + 1)))).toBeNull();
+    expect(parseListingIds(Array.from({ length: 300 }, (_, i) => String(i + 1)))).toHaveLength(300);
+    expect(adChunks(Array.from({ length: 120 }, (_, i) => i)).map((c) => [c.length, c[0]])).toEqual([[50, 0], [50, 50], [20, 100]]);
+    expect(adChunks([])).toEqual([]);
     expect(parseDraftForm({ targeting: "auto", name: "n", listingId: "3", listingIds: ["3", "7"], dailyBudget: "1000", defaultBid: "40", keywords: "" })).toMatchObject({
       ok: true, value: { listingId: 3, listingIds: [3, 7] },
     });

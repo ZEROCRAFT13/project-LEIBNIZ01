@@ -34,7 +34,7 @@ export function ExtraGroupsFields({ listings, chosen }: { listings: Listing[]; c
             名前
             <input name={`extraName_${i}`} maxLength={128} placeholder="例：RTX 5070 指名" className={input} />
           </label>
-          <div className="flex flex-wrap gap-3 text-sm">
+          <div className="flex max-h-48 flex-wrap gap-3 overflow-y-auto text-sm">
             {options.map((l) => (
               <label key={l.id} className="flex items-center gap-1.5">
                 <input type="checkbox" name={`extraListing_${i}`} value={l.id} />

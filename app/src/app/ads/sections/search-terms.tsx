@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { AD_PRODUCT_LABEL } from "@/lib/amazon-ads/calc";
+import { LIMITS } from "@/lib/amazon-ads/create-calc";
 import type { RouteCandidate } from "@/lib/amazon-ads/component-route-calc";
 import { AUTO_RULE, type RateWeek } from "@/lib/amazon-ads/relevance-calc";
 import type { SearchTermRow } from "@/lib/amazon-ads/summary";
@@ -58,7 +59,7 @@ export function ManualNeededSection({ rows }: { rows: { seriesKey: string; name:
       <ul className="flex flex-col gap-2">
         {list.map((r) => {
           const qs = new URLSearchParams();
-          for (const id of r.listingIds.slice(0, 50)) qs.append("listing", String(id));
+          for (const id of r.listingIds.slice(0, LIMITS.listingsMax)) qs.append("listing", String(id));
           qs.set("kw", r.terms.map((t) => [t.term.replaceAll(",", " "), "完全一致", t.bid ?? ""].filter((x) => x !== "").join(", ")).join("\n"));
           return (
             <li key={r.seriesKey} className="flex flex-wrap items-center gap-3 rounded-lg border border-stone-300 bg-white px-4 py-3 text-sm">

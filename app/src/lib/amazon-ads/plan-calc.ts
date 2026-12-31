@@ -33,7 +33,7 @@ kinds に product があるときだけ、categoryCandidates（Amazon のおす�
 {"label":"…","keywords":[{"keyword":"…","matchType":"EXACT|PHRASE|BROAD","source":"amazon|proven|idea"}],"categories":["…"],"competitors":["B0…"],"own":["B0…"],"note":"…"}`,
 };
 
-export const PLAN_LIMITS = { labelMax: 20, keywordsMin: 1, keywordsMax: 30, ideasMax: 5, noteMax: 600, amazonInput: 60, provenInput: 20, categoriesMax: 3, competitorsMax: 15, ownMax: 10, categoryInput: 30, competitorInput: 40, ownInput: 50 } as const;
+export const PLAN_LIMITS = { productsMax: 50, labelMax: 20, keywordsMin: 1, keywordsMax: 30, ideasMax: 5, noteMax: 600, amazonInput: 60, provenInput: 20, categoriesMax: 3, competitorsMax: 15, ownMax: 10, categoryInput: 30, competitorInput: 40, ownInput: 50 } as const;
 
 export type PlanInput = {
   products: { sku: string; name: string; asin: string; fulfillment: string }[];
@@ -50,10 +50,13 @@ export type PlanInput = {
 
 const kindsOf = (p: PlanInput): SpTargeting[] => p.kinds ?? ["auto", "manual"];
 
+/** 多すぎるときは、先頭に偏らないように等間隔で max 件を選ぶ */
+export const spread = <T,>(list: T[], max: number): T[] => (list.length <= max ? list : Array.from({ length: max }, (_, i) => list[Math.floor((i * list.length) / max)]));
+
 /** Claude に渡す JSON（数が多いものは上から切る） */
 export function planInputJson(p: PlanInput): string {
   return JSON.stringify({
-    products: p.products,
+    products: spread(p.products, PLAN_LIMITS.productsMax),
     amazonKeywords: p.amazonKeywords.slice(0, PLAN_LIMITS.amazonInput).map((k) => ({ keyword: k.keyword })),
     provenSearchTerms: p.provenSearchTerms.slice(0, PLAN_LIMITS.provenInput),
     targetAcosPct: p.targetAcosPct,

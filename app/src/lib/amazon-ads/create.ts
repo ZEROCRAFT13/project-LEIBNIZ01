@@ -3,6 +3,7 @@ import { adsConfigFromEnv, type AdsConfig } from "@/lib/amazon-ads/calc";
 import { AdsError, categoryRecommendations, createSd, createTargets, createV1, keywordRecommendations, listBrands, productRecommendations, searchAssets, type Fetch } from "@/lib/amazon-ads/client";
 import { getAdsAccess } from "@/lib/amazon-ads/connection";
 import {
+  adChunks,
   createAdBody,
   createdAds,
   createAdGroupBody,
@@ -96,9 +97,7 @@ const MIXED = "PC と小物（部品の出品）は1つの広告に混ぜられ�
 
 /** 下書きに出品を並べる（最初のものが listing_id） */
 async function insertDraftListings(c: Client, draftId: number, ids: number[]): Promise<void> {
-  for (const [i, lid] of ids.entries()) {
-    await c.query(`INSERT INTO core.ad_draft_listings (draft_id, listing_id, position) VALUES ($1, $2, $3)`, [draftId, lid, i]);
-  }
+  await c.query(`INSERT INTO core.ad_draft_listings (draft_id, listing_id, position) SELECT $1, x.id, x.n - 1 FROM unnest($2::bigint[]) WITH ORDINALITY AS x(id, n)`, [draftId, ids]);
 }
 
 const idsOf = (d: { listingId: number; listingIds?: number[] }) => (d.listingIds && d.listingIds.length > 0 ? d.listingIds : [d.listingId]);
@@ -289,7 +288,7 @@ export async function createFromDraft(userId: number, id: number, config: AdsCon
     sb_cards: SbCard[];
     extra_groups: ExtraGroup[];
     ends_at: Date | null;
-    extra_done: Record<string, { adGroupId?: string; ads?: boolean; keywordsDone?: string[] }>;
+    extra_done: Record<string, { adGroupId?: string; ads?: boolean; adsDone?: number[]; keywordsDone?: string[] }>;
   }>(
     `SELECT d.extra_groups, d.ends_at, d.extra_done, d.targeting, d.name, d.daily_budget, d.default_bid, d.keywords, d.keywords_done, d.status, d.campaign_id, d.ad_group_id, d.ad_id, l.seller_sku, l.active,
             d.ad_product, d.tactic, d.sd_targets, d.sp_targets, d.targets_done, l.asin,
@@ -381,12 +380,11 @@ export async function createFromDraft(userId: number, id: number, config: AdsCon
       if (listings.length > 0) todo = todo.filter((l) => main.has(l.listingId));
     }
     if (todo.length > 0) {
-      const r = await step(() => createV1(call, "ads", createAdBody(adGroupId!, todo.map((l) => l.sellerSku)), f));
-      const se = stepError(r);
-      if (se) return fail(se);
-      const got = createdAds(r);
-      const firstErr = await saveAdIds(id, todo, got.ids, d.ad_id, set);
-      if (got.error || firstErr) return fail(`広告（${todo.length - got.ids.size}件）：${got.error ?? firstErr}`);
+      const r = await createAdsInChunks(todo, async (part) => {
+        const x = await step(() => createV1(call, "ads", createAdBody(adGroupId!, part.map((l) => l.sellerSku)), f));
+        return stepError(x) ?? createdAds(x);
+      }, (part, ids) => saveAdIds(id, part, ids, set));
+      if (r) return fail(r);
     }
   }
   if (d.targeting === "manual") {
@@ -417,14 +415,16 @@ export async function createFromDraft(userId: number, id: number, config: AdsCon
         await save();
       }
       if (!st.ads) {
-        const skus = listings.filter((l) => g.listingIds.includes(l.listingId)).map((l) => l.sellerSku);
-        if (skus.length > 0) {
-          const r = await step(() => createV1(call, "ads", createAdBody(st.adGroupId!, skus), f));
-          const se = stepError(r);
-          if (se) return fail(se);
-          const got = createdAds(r);
-          if (got.error) return fail(`広告グループ「${g.name}」の広告：${got.error}`);
-        }
+        // 途中で失敗しても、作れた出品は adsDone に残し、やり直しで二重に作らない
+        const adsTodo = listings.filter((l) => g.listingIds.includes(l.listingId) && !st.adsDone?.includes(l.listingId));
+        const r = await createAdsInChunks(adsTodo, async (part) => {
+          const x = await step(() => createV1(call, "ads", createAdBody(st.adGroupId!, part.map((l) => l.sellerSku)), f));
+          return stepError(x) ?? createdAds(x);
+        }, async (part, ids) => {
+          st.adsDone = [...(st.adsDone ?? []), ...part.filter((_, i) => ids.has(i)).map((l) => l.listingId)];
+          await save();
+        });
+        if (r) return fail(`広告グループ「${g.name}」の${r}`);
         st.ads = true;
         await save();
       }
@@ -539,17 +539,40 @@ export async function recommendProductTargets(
 
 type AdListing = { listingId: number; sellerSku: string; active: boolean; adId: string | null };
 
-/** 作れた広告の ID を出品ごとに残す。下書きの ad_id（最初に作れた広告）も入れる。全部作れなければ理由 */
-async function saveAdIds(draftId: number, todo: AdListing[], ids: Map<number, string>, currentAdId: string | null, set: Setter): Promise<string | null> {
-  let first = currentAdId;
-  for (const [i, l] of todo.entries()) {
-    const adId = ids.get(i);
-    if (!adId) continue;
-    if (l.listingId) await set(`UPDATE core.ad_draft_listings SET ad_id = $3 WHERE draft_id = $1 AND listing_id = $2 AND ad_id IS NULL`, [draftId, l.listingId, adId]);
-    first ??= adId;
+/**
+ * 広告を分けて作る。1回ごとに作れた分を残す。一部の出品が断られても、残りは続けて作る（つながらないときだけ、そこで止める）。
+ * 全部作れたら null、作れなかったものがあれば理由
+ */
+async function createAdsInChunks(
+  todo: AdListing[],
+  send: (part: AdListing[]) => Promise<string | { ids: Map<number, string>; error: string | null }>,
+  save: (part: AdListing[], ids: Map<number, string>) => Promise<void>,
+): Promise<string | null> {
+  let made = 0;
+  let error: string | null = null;
+  for (const part of adChunks(todo)) {
+    const got = await send(part);
+    if (typeof got === "string") {
+      error = got;
+      break;
+    }
+    await save(part, got.ids);
+    made += got.ids.size;
+    if (got.ids.size < part.length) error ??= got.error ?? "広告 API の返事から ID が読めませんでした";
   }
-  if (first && !currentAdId) await set(`UPDATE core.ad_campaign_drafts SET ad_id = $2 WHERE id = $1 AND ad_id IS NULL`, [draftId, first]);
-  return ids.size === todo.length ? null : "広告 API の返事から ID が読めませんでした";
+  return error === null ? null : `広告（${todo.length - made}件）：${error}`;
+}
+
+/** 作れた広告の ID を出品ごとに残す。下書きの ad_id（最初に作れた広告）も入れる */
+async function saveAdIds(draftId: number, part: AdListing[], ids: Map<number, string>, set: Setter): Promise<void> {
+  const made = part.flatMap((l, i) => (ids.has(i) ? [{ listingId: l.listingId, adId: ids.get(i)! }] : []));
+  if (made.length === 0) return;
+  await set(
+    `UPDATE core.ad_draft_listings t SET ad_id = x.ad_id FROM unnest($2::bigint[], $3::text[]) AS x(listing_id, ad_id)
+      WHERE t.draft_id = $1 AND t.listing_id = x.listing_id AND t.ad_id IS NULL`,
+    [draftId, made.map((m) => m.listingId), made.map((m) => m.adId)],
+  );
+  await set(`UPDATE core.ad_campaign_drafts SET ad_id = $2 WHERE id = $1 AND ad_id IS NULL`, [draftId, made[0].adId]);
 }
 
 type Setter = (sql: string, params: unknown[]) => Promise<unknown>;
@@ -599,16 +622,12 @@ async function createSdSteps(
   {
     const todo = listings.length > 0 ? listings.filter((l) => !l.adId) : d.ad_id ? [] : [{ listingId: 0, sellerSku: d.seller_sku, active: true, adId: null }];
     if (todo.length > 0) {
-      const r = await step(() => createSd(call, "productAds", sdProductAdBody(campaignId!, adGroupId!, todo.map((l) => l.sellerSku)), f));
-      const se = stepError(r);
-      if (se) return fail(se);
-      const got = sdCreatedIds(r, "adId");
-      const ids = new Map<number, string>();
-      got.ids.forEach((v, i) => {
-        if (v) ids.set(i, v);
-      });
-      const firstErr = await saveAdIds(id, todo, ids, d.ad_id, set);
-      if (got.error || firstErr) return fail(`広告（${todo.length - ids.size}件）：${got.error ?? firstErr}`);
+      const r = await createAdsInChunks(todo, async (part) => {
+        const x = await step(() => createSd(call, "productAds", sdProductAdBody(campaignId!, adGroupId!, part.map((l) => l.sellerSku)), f));
+        const got = sdCreatedIds(x, "adId");
+        return stepError(x) ?? { ids: new Map(got.ids.flatMap((v, i) => (v ? [[i, v] as const] : []))), error: got.error };
+      }, (part, ids) => saveAdIds(id, part, ids, set));
+      if (r) return fail(r);
     }
   }
   const done = new Set(d.targets_done);

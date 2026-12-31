@@ -1,6 +1,6 @@
 // 新しい広告の設定を Claude に考えてもらうときの決め方（DB・通信なし。キーワード・数字は作ったダミー）
 import { describe, expect, it } from "vitest";
-import { maxCpc, parsePlanAnswer, planInputJson, planNames, planNumbers, PLAN_PROMPT, splitBudget, splitBudgetBy, type PlanInput } from "./plan-calc";
+import { maxCpc, parsePlanAnswer, planInputJson, planNames, planNumbers, PLAN_PROMPT, splitBudget, splitBudgetBy, spread, type PlanInput } from "./plan-calc";
 
 const input: PlanInput = {
   products: [{ sku: "ZB-G5070-R7", name: "ゲーミングPC RTX 5070", asin: "B0ZBDUMMY2", fulfillment: "fba" }],
@@ -128,3 +128,8 @@ describe("まとめて作る種類（商品ターゲティングを含む）", (
   });
 });
 
+
+it("出品が多いときは、Claude に渡す分を等間隔で選ぶ", () => {
+  expect(spread([1, 2, 3], 3)).toEqual([1, 2, 3]);
+  expect(spread([0, 1, 2, 3, 4, 5, 6, 7], 4)).toEqual([0, 2, 4, 6]);
+});
