@@ -414,6 +414,12 @@ async function keywordCandidates(camp: CampInfo, today: string, saleDays: Set<st
       WHERE g.ad_product = 'sp' AND g.state = 'ENABLED' AND upper(c.state) = 'ENABLED' AND c.targeting = 'manual'
       ORDER BY g.ad_group_id`,
   );
+  // 商品・カテゴリを狙う広告グループ（商品ターゲティング）には、キーワードを足せない
+  const productGroups = new Set(
+    (await query<{ id: string }>(`SELECT DISTINCT ad_group_id AS id FROM core.ad_targets WHERE ad_product = 'sp' AND ad_group_id IS NOT NULL AND NOT negative AND target_type IN ('product', 'category') AND state <> 'ARCHIVED'
+       AND ad_group_id NOT IN (SELECT ad_group_id FROM core.ad_targets WHERE ad_group_id IS NOT NULL AND NOT negative AND target_type = 'keyword' AND state <> 'ARCHIVED')`)).map((r) => r.id),
+  );
+  const keywordGroups = manualGroups.filter((m) => !productGroups.has(m.ad_group_id));
   const out: Candidate[] = [];
   for (const t of terms) {
     const c = camp.get(t.campaign_id);
@@ -433,12 +439,12 @@ async function keywordCandidates(camp: CampInfo, today: string, saleDays: Set<st
     if (!add) continue;
     // 足す先：マニュアル（または SB）ならその広告グループ、オートなら同じ機種を広告しているマニュアルの SP の広告グループ
     let dest: { campaignId: string; adGroupId: string } | null = null;
-    if (t.ad_group_id && (t.ad_product === "sb" || t.targeting === "manual")) dest = { campaignId: t.campaign_id, adGroupId: t.ad_group_id };
+    if (t.ad_group_id && !productGroups.has(t.ad_group_id) && (t.ad_product === "sb" || t.targeting === "manual")) dest = { campaignId: t.campaign_id, adGroupId: t.ad_group_id };
     else if (t.ad_product === "sp") {
       // 同じシリーズのマニュアルの広告グループ（追加設計書 8章）。なければ同じ機種を広告しているもの
       const g =
-        (c.seriesKey ? manualGroups.find((m) => camp.get(m.campaign_id)?.seriesKey === c.seriesKey) : undefined) ??
-        manualGroups.find((m) => m.sku_ids.some((id) => c.skuIds.includes(Number(id))));
+        (c.seriesKey ? keywordGroups.find((m) => camp.get(m.campaign_id)?.seriesKey === c.seriesKey) : undefined) ??
+        keywordGroups.find((m) => m.sku_ids.some((id) => c.skuIds.includes(Number(id))));
       if (g) dest = { campaignId: g.campaign_id, adGroupId: g.ad_group_id };
     }
     if (!dest && noManual && t.ad_product === "sp" && t.targeting === "auto" && c.seriesKey) {
