@@ -29,6 +29,12 @@ describe("個人情報の取り扱い", () => {
     expect(privacyText("LUXARC", null)).toBeNull();
     expect(privacyText("LUXARC", { name: "テスト商会", representative: null })).toBeNull();
   });
+  it("頼まれれば消す、とは書かない（代表の決定。頼まれたときは例外として対応する）", () => {
+    for (const b of ["Zero-Craft", "LUXARC"]) {
+      expect(JSON.stringify(privacyText(b, operator)?.sections[5])).not.toContain("削除");
+      expect(all(privacyText(b, operator))).toContain("保管期間を経過した後は、速やかに削除"); // 期間が過ぎた分の約束は残す
+    }
+  });
   it("Cookie の日数は、実際の日数と同じ", () => {
     for (const b of ["Zero-Craft", "LUXARC"]) expect(all(privacyText(b, operator))).toContain(`Cookieの有効期間は${SESSION_DAYS}日間`);
   });

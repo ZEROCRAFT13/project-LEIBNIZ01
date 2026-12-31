@@ -295,6 +295,7 @@ describe("お客様が、シールの QR から開くページ", () => {
       // 頼まれて個人情報を消すと、受信箱にもお客様のページにも残らない
       expect(
         await screens.operate(screens.owner, "/inbox?ch=page", async (page) => {
+          await page.getByText("例外の操作").click();
           await page.getByRole("button", { name: "このお客様の個人情報を消す" }).click();
           await page.getByRole("button", { name: "消す", exact: true }).click();
           await page.getByText("お客様の求めで消しました").first().waitFor();
