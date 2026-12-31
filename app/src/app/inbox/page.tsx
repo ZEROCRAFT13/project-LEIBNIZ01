@@ -32,12 +32,14 @@ const TABS: { ch: InboxChannel; label: string }[] = [
   { ch: "line", label: "LINE" },
   { ch: "amazon", label: "Amazonメッセージ" },
   { ch: "gmail", label: "Gmail" },
+  { ch: "page", label: "製品ページ" },
 ];
 
 const CH_INFO: Record<InboxChannel, { info: string; tag: string; tagClass: string }> = {
   line: { info: "LINE 公式アカウントをつなぐと、ここに届きます", tag: "LINE", tagClass: "bg-[#dff0e3] text-[#1b5129]" },
   amazon: { info: "Amazon の通知メールから取り込み · 受け取ってから24時間以内に返信", tag: "Amazon", tagClass: "bg-[#f3e9d6] text-[#5e4210]" },
   gmail: { info: "問い合わせ用のアドレスを集約 · 返信は受け取ったアドレスから", tag: "Gmail", tagClass: "bg-[#e6ecfc] text-[#1a44b8]" },
+  page: { info: "シールの QR のページから届いたお問い合わせ · 返信は同じページに出ます", tag: "製品ページ", tagClass: "bg-stone-200 text-stone-800" },
 };
 
 const ACTION_LABEL: Record<ConversationStatus, string> = {
@@ -51,7 +53,7 @@ type Params = { ch: InboxChannel; box: string; id: number | null };
 
 function parseParams(sp: Record<string, string | string[] | undefined>): Params {
   const one = (v: string | string[] | undefined) => (typeof v === "string" ? v : "");
-  const ch = (["line", "amazon", "gmail"] as const).find((c) => c === one(sp.ch)) ?? "amazon";
+  const ch = (["line", "amazon", "gmail", "page"] as const).find((c) => c === one(sp.ch)) ?? "amazon";
   const box = ch === "gmail" ? one(sp.box) || "all" : "all";
   const id = /^\d{1,12}$/.test(one(sp.id)) ? Number(one(sp.id)) : null;
   return { ch, box, id };
@@ -142,7 +144,7 @@ async function Inbox({ searchParams }: { searchParams: PageProps<"/inbox">["sear
         </p>
       ) : list.length === 0 ? (
         <p role="status" className="rounded-md bg-green-100 px-4 py-3 text-green-950">
-          {spam ? "迷惑メールにした会話はありません。" : "まだ会話はありません。届いたメールは5分ごとに取り込みます。"}
+          {spam ? "迷惑メールにした会話はありません。" : p.ch === "page" ? "まだお問い合わせはありません。" : "まだ会話はありません。届いたメールは5分ごとに取り込みます。"}
         </p>
       ) : (
         <div className="flex flex-wrap items-stretch gap-4">
@@ -281,16 +283,17 @@ function ConversationView({
         })}
       </div>
       <div className="flex flex-col gap-3 border-t border-stone-300 px-5 py-3.5">
-        {c.status !== "spam" && c.channel !== "line" && c.mailbox && (
+        {c.status !== "spam" && c.channel !== "line" && (c.mailbox || c.channel === "page") && (
           <ReplyBox
             key={`${c.id}-${c.messages.length}-${c.draft?.byAi ? c.draft.id : 0}`}
             id={c.id}
             from={c.mailbox}
+            page={c.channel === "page"}
             toLabel={c.channel === "amazon" ? "購入者（Amazon の中継アドレス）" : "お客様（届いたメールの返信先）"}
             draft={c.draft}
-            canSend={canSend}
+            canSend={canSend || c.channel === "page"}
             canAskAi={c.status === "needs_reply"}
-            signature={c.channel === "amazon" ? signatures.amazon : signatures.gmail}
+            signature={c.channel === "amazon" ? signatures.amazon : c.channel === "gmail" ? signatures.gmail : ""}
             aiJob={aiJob ? { status: aiJob.status, error: aiJob.error, stale: aiJob.status === "queued" && now.getTime() - aiJob.at.getTime() > 3 * 60_000 } : null}
           />
         )}
@@ -334,7 +337,9 @@ function ContextPanel({ c }: { c: ConversationDetail }) {
       <section className="flex flex-col gap-3 rounded-lg border border-stone-300 bg-white px-[18px] py-4">
         <p className={`rounded-md px-3 py-2.5 text-xs leading-6 ${matched ? "bg-[#dff0e3] text-[#1b5129]" : "bg-[#fdebd9] text-[#7a2e05]"}`}>
           {c.unit
-            ? `本文の「${c.unit.mgmtNo}」で個体を照合しました`
+            ? c.channel === "page"
+              ? `「${c.unit.mgmtNo}」の製品のページから、メールアドレスを確かめて送られています`
+              : `本文の「${c.unit.mgmtNo}」で個体を照合しました`
             : c.order
               ? `本文の注文番号で照合しました${c.order.isFba ? "。FBA の注文なので、個体（管理番号）はまだ分かりません" : ""}`
               : "管理番号・注文番号が見つかりませんでした。お客様に本体背面の管理番号（ZB- から始まる番号）を聞いてください"}

@@ -43,7 +43,7 @@ const MSG_MAX_CHARS = 1500;
 const TOTAL_MAX_CHARS = 6000;
 
 export type DraftContext = {
-  channel: "amazon" | "gmail";
+  channel: "amazon" | "gmail" | "page";
   subject: string;
   messages: { direction: "in" | "out"; at: Date; text: string }[];
   unit: { mgmtNo: string; skuName: string; status: string; warrantyStart: string | null; warrantyEnd: string | null } | null;
@@ -58,7 +58,9 @@ export function buildDraftInput(ctx: DraftContext, today: string): string {
     `今日：${today}`,
     ctx.channel === "amazon"
       ? "チャネル：Amazon の購入者とのメッセージ（Amazon の決まりで、URL・メールアドレス・電話番号・ほかのサイトの案内は書けない）"
-      : "チャネル：メール",
+      : ctx.channel === "page"
+        ? "チャネル：製品のページ（お客様は、下の個体のページから書いている。管理番号は聞かなくてよい）"
+        : "チャネル：メール",
     `件名：${clip(ctx.subject.replace(/\s+/g, " "), 200) || "（なし）"}`,
   ];
   if (ctx.unit) {

@@ -5,6 +5,7 @@ import { GmailError, gmailGet, gmailSend, type Fetch, type GmailConfig } from "@
 import { getGmailAccess } from "@/lib/gmail/connection";
 import { decryptPii, encryptPii } from "@/lib/pii/crypto";
 import { piiKeys, withPiiActor } from "@/lib/pii/db";
+import { sendPageReply } from "@/lib/pii/page-inquiry";
 import { getSignatures } from "@/lib/inbox-settings";
 import { buildReplyMime, canSendAs, metadataHeaders, newMessageId, normalizeReplyBody, replySubject, replyTarget, threadHeaders, withSignature } from "@/lib/pii/reply-calc";
 
@@ -70,6 +71,8 @@ export async function sendReply(
 ): Promise<Result> {
   const userId = userOf(actor);
   if (!userId) return { ok: false, message: "送るのは人だけです。" };
+  const [ch] = await query<{ channel: string }>(`SELECT channel FROM core.conversations WHERE id = $1`, [conversationId]);
+  if (ch?.channel === "page") return sendPageReply(actor, conversationId, deps); // ページに出す（Gmail では送らない）
   const f = deps.f ?? fetch;
   const now = deps.now ?? new Date();
   const { config, inboxAddresses } = deps;

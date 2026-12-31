@@ -8,8 +8,8 @@ import { previewOf, STATUS_ACTIONS, stripQuoted, type ConversationStatus } from 
 // 受信箱の画面に出すもの（仕様書 F2）。件名・相手・本文は個人情報の窓口（zb_pii）で読み、ここで復号して画面にだけ渡す。
 // ログ・エラーの文・監査ログには出さない。状態（返信待ち・返信済み・対応済み・迷惑メール）は core にあり、アプリ本体が変える。
 
-export type InboxChannel = "amazon" | "gmail" | "line";
-export const INBOX_CHANNELS: InboxChannel[] = ["line", "amazon", "gmail"];
+export type InboxChannel = "amazon" | "gmail" | "line" | "page";
+export const INBOX_CHANNELS: InboxChannel[] = ["line", "amazon", "gmail", "page"];
 
 export type InboxCounts = {
   needsReply: Record<InboxChannel, number>;
@@ -31,7 +31,7 @@ export async function inboxCounts(): Promise<InboxCounts> {
          FROM core.conversations WHERE channel = 'gmail' GROUP BY mailbox ORDER BY mailbox NULLS LAST`,
     ),
   ]);
-  const needsReply: Record<InboxChannel, number> = { line: 0, amazon: 0, gmail: 0 };
+  const needsReply: Record<InboxChannel, number> = { line: 0, amazon: 0, gmail: 0, page: 0 };
   for (const r of byChannel) needsReply[r.channel] = r.n;
   return {
     needsReply,

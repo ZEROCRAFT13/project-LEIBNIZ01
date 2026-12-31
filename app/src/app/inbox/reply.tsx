@@ -13,6 +13,7 @@ const btn = "inline-flex min-h-9 items-center rounded-md border px-3.5 text-sm f
 export function ReplyBox({
   id,
   from,
+  page,
   toLabel,
   draft,
   canSend,
@@ -21,7 +22,9 @@ export function ReplyBox({
   aiJob,
 }: {
   id: number;
-  from: string;
+  from: string | null;
+  /** 製品のページからのお問い合わせ（返信はページに出る） */
+  page: boolean;
   toLabel: string;
   draft: { status: "draft" | "approved"; text: string; sendError: string | null; byAi: boolean } | null;
   canSend: boolean;
@@ -86,7 +89,11 @@ export function ReplyBox({
           placeholder="お客様への返信を書きます。保存しても、「承認して送る」を押すまでは送りません。"
         />
       </label>
-      {signature.trim() ? (
+      {page ? (
+        <p className="text-xs text-stone-600">
+          「承認して送る」を押すと、お客様の製品のページに出ます。返信があることだけを知らせるメールも、お客様に送ります（本文は入れません）。署名は付きません。
+        </p>
+      ) : signature.trim() ? (
         <details className="text-xs text-stone-600">
           <summary className="cursor-pointer">送るときに、最後に署名を付けます（<a href="/settings/inbox">設定 → 受信箱</a>）</summary>
           <div className="mt-1 whitespace-pre-line rounded border border-stone-200 bg-stone-50 p-2 font-mono leading-5">{signature}</div>
@@ -96,9 +103,9 @@ export function ReplyBox({
           署名は付きません。<a href="/settings/inbox">設定 → 受信箱</a> で決めると、送るときに最後に付けます。
         </p>
       )}
-      <p className="text-xs text-stone-600">
+      {!page && <p className="text-xs text-stone-600">
         差出人 <span className="font-mono">{from}</span> → {toLabel}。同じスレッドに返信します。
-      </p>
+      </p>}
       {draft?.sendError && <p className="text-sm text-[#8a1c12]">前回：{draft.sendError}</p>}
       {resume && <p className="text-sm text-[#7a2e05]">送る途中で止まった返信です。「承認して送る」を押すと、送れていたかを確かめてから送ります（二重には送りません）。</p>}
       {!canSend && (
