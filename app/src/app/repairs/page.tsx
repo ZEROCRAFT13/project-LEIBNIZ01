@@ -22,7 +22,12 @@ export const metadata: Metadata = { title: "修理" };
 export default function RepairsPage() {
   return (
     <main className="flex w-full max-w-4xl flex-1 flex-col gap-5 px-4 py-7 sm:px-8">
-      <h1 className="text-2xl font-bold">修理</h1>
+      <div className="flex flex-wrap items-baseline justify-between gap-3">
+        <h1 className="text-2xl font-bold">修理</h1>
+        <Link href="/repairs/rma" className="text-sm text-blue-800 hover:underline">
+          メーカー保証（RMA）に出した部品
+        </Link>
+      </div>
       <Suspense fallback={<Loading />}>
         <Repairs />
       </Suspense>
