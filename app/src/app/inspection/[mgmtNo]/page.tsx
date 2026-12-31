@@ -2,10 +2,12 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { BenchmarkPanel } from "@/components/inspection/benchmark-panel";
 import { PhotoPanel } from "@/components/inspection/photo-panel";
 import { StageForm } from "@/components/inspection/stage-form";
 import { Loading, Tag } from "@/components/ui";
 import { requireInspector } from "@/lib/auth/session";
+import { currentBenchmark } from "@/lib/benchmark";
 import { ymdHm } from "@/lib/format";
 import { getInspection, getInspectionSettings, type InspectionRecord } from "@/lib/inspection";
 import { REQUIRED_PHOTO, STAGES, photoKindLabel, stageLabel } from "@/lib/inspection-calc";
@@ -31,6 +33,7 @@ async function InspectionUnit({ params }: { params: PageProps<"/inspection/[mgmt
   const viewer = await requireInspector(`/inspection/${mgmtNo}`);
   const [view, settings] = await Promise.all([getInspection(decodeURIComponent(mgmtNo)), getInspectionSettings()]);
   if (!view) notFound();
+  const benchmark = view.stage === "software" ? await currentBenchmark(view.mgmtNo) : null;
 
   const own = view.assembledBy?.id === viewer.user.id;
   const current = view.records.filter((r) => r.current);
@@ -105,6 +108,15 @@ async function InspectionUnit({ params }: { params: PageProps<"/inspection/[mgmt
             stage={view.stage}
             photos={view.pendingPhotos.map((p) => ({ id: p.id, kind: p.kind, takenBy: p.takenBy, takenAt: ymdHm(p.takenAt) }))}
           />
+          {view.stage === "software" && (
+            <BenchmarkPanel
+              key={view.records.length}
+              mgmtNo={view.mgmtNo}
+              state={benchmark?.state ?? null}
+              finishedAt={benchmark?.finishedAt ? ymdHm(benchmark.finishedAt) : null}
+              partWarnings={benchmark?.partWarnings ?? []}
+            />
+          )}
           <StageForm
             mgmtNo={view.mgmtNo}
             stage={view.stage}
@@ -112,6 +124,7 @@ async function InspectionUnit({ params }: { params: PageProps<"/inspection/[mgmt
             limits={settings.limits}
             formKey={`${view.stage}-${view.records.length}`}
             photoMissing={photoMissing}
+            benchmark={benchmark?.state === "finished" ? { id: benchmark.id, results: benchmark.results } : null}
           />
         </>
       )}
@@ -141,6 +154,7 @@ function Records({ title, records, collapsed = false }: { title: string; records
             <span className="flex flex-wrap items-center gap-2">
               {r.result === "pass" ? <Tag tone="green">合格</Tag> : <Tag tone="red">不合格</Tag>}
               <span className="font-bold">{stageLabel[r.stage]}</span>
+              {r.auto && <Tag tone="blue">自動検査</Tag>}
               <span className="text-stone-600">
                 {ymdHm(r.finishedAt)}・{r.inspector}・{minutesBetween(r.startedAt, r.finishedAt)}分
               </span>

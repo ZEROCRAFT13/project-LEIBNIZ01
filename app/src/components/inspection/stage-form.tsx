@@ -2,8 +2,9 @@
 
 import { useActionState, useState } from "react";
 import { recordAction, type InspectState } from "@/app/inspection/actions";
+import { METRICS, SCORE_METRICS, metricText, type Metric } from "@/lib/benchmark-calc";
 import {
-  MAX_BENCHMARKS,
+  MAX_BENCHMARK_ROWS,
   computeWarnings,
   stageLabel,
   type CheckValue,
@@ -11,6 +12,9 @@ import {
   type Limits,
   type Stage,
 } from "@/lib/inspection-calc";
+
+/** 届いた自動検査の結果。測れなかった項目は value が null で、理由が error に入る */
+export type AutoBenchmark = { id: number; results: { metric: Metric; value: number | null; error: string | null; conditions: string | null }[] };
 
 // 段階の記録のフォーム。答えはすべて state に持つ（送信のあと React がフォームを空にしても消えないように）。
 // 記録できたら、画面の再読み込みで formKey が変わり、入力欄（StageFields）が作り直されて空になる。
@@ -21,6 +25,7 @@ export function StageForm(props: {
   limits: Limits;
   formKey: string;
   photoMissing: string | null;
+  benchmark: AutoBenchmark | null;
 }) {
   const [state, action, pending] = useActionState<InspectState, FormData>(recordAction, null);
   return (
@@ -52,12 +57,14 @@ function StageFields({
   items,
   limits,
   photoMissing,
+  benchmark,
   pending,
 }: {
   stage: Stage;
   items: ChecklistItem[];
   limits: Limits;
   photoMissing: string | null;
+  benchmark: AutoBenchmark | null;
   pending: boolean;
 }) {
   const [checks, setChecks] = useState<(CheckValue | "")[]>(() => items.map(() => ""));
@@ -70,6 +77,9 @@ function StageFields({
   const [note, setNote] = useState("");
   const [nextAction, setNextAction] = useState<"" | "retry" | "rework">("");
   const [warningReason, setWarningReason] = useState("");
+  const [manual, setManual] = useState(false);
+  const auto = manual ? null : benchmark;
+  const measured = (metric: Metric) => auto?.results.find((r) => r.metric === metric)?.value ?? null;
 
   // 画面の上での目安（正式な判定はサーバーがもう一度計算する）
   const asNum = (v: string) => {
@@ -80,9 +90,9 @@ function StageFields({
     stage === "software"
       ? computeWarnings(
           {
-            stressTestMinutes: asNum(m.stressTestMinutes),
-            maxCpuTempC: asNum(m.maxCpuTempC),
-            maxGpuTempC: asNum(m.maxGpuTempC),
+            stressTestMinutes: measured("stress_minutes") ?? asNum(m.stressTestMinutes),
+            maxCpuTempC: measured("cpu_max_c") ?? asNum(m.maxCpuTempC),
+            maxGpuTempC: measured("gpu_max_c") ?? asNum(m.maxGpuTempC),
             noiseDb: asNum(m.noiseDb),
           },
           limits,
@@ -145,34 +155,74 @@ function StageFields({
           <h2 id="measure-title" className="font-bold">
             負荷試験
           </h2>
+          {benchmark && (
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={manual} onChange={(e) => setManual(e.target.checked)} className="size-5" />
+              自動検査の結果を使わず、全部を手で入れる
+            </label>
+          )}
+          {auto && <input type="hidden" name="benchmarkRunId" value={auto.id} />}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {(
               [
-                ["stressTestMinutes", "時間（分）", `${limits.minStressTestMinutes}分以上`, "numeric"],
-                ["maxCpuTempC", "CPU 最高温度（℃）", `上限 ${limits.maxCpuTempC}℃`, "decimal"],
-                ["maxGpuTempC", "GPU 最高温度（℃）", `上限 ${limits.maxGpuTempC}℃・GPU なしは空`, "decimal"],
-                ["noiseDb", "騒音（dB）", `上限 ${limits.maxNoiseDb}dB・任意`, "decimal"],
+                ["stressTestMinutes", "時間（分）", `${limits.minStressTestMinutes}分以上`, "numeric", "stress_minutes"],
+                ["maxCpuTempC", "CPU 最高温度（℃）", `上限 ${limits.maxCpuTempC}℃`, "decimal", "cpu_max_c"],
+                ["maxGpuTempC", "GPU 最高温度（℃）", `上限 ${limits.maxGpuTempC}℃・GPU なしは空`, "decimal", "gpu_max_c"],
+                ["noiseDb", "騒音（dB）", `上限 ${limits.maxNoiseDb}dB・任意`, "decimal", null],
               ] as const
-            ).map(([key, text, hint, mode]) => (
-              <label key={key} className="flex flex-col gap-1 text-sm font-medium">
-                {text}
-                <input
-                  name={key}
-                  inputMode={mode}
-                  autoComplete="off"
-                  value={m[key]}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    setM((s) => ({ ...s, [key]: v }));
-                  }}
-                  className="h-11 rounded-md border border-stone-400 bg-white px-3 font-mono"
-                />
-                <span className="text-xs font-normal text-stone-500">{hint}</span>
-              </label>
-            ))}
+            ).map(([key, text, hint, mode, metric]) => {
+              const value = metric && measured(metric);
+              if (metric && value !== null) {
+                return (
+                  <div key={key} className="flex flex-col gap-1 text-sm font-medium">
+                    {text}
+                    <span className="flex h-11 items-center rounded-md bg-stone-100 px-3 font-mono">{value}</span>
+                    <span className="text-xs font-normal text-stone-500">自動で測った値・{hint}</span>
+                  </div>
+                );
+              }
+              const error = auto?.results.find((r) => r.metric === metric)?.error;
+              return (
+                <label key={key} className="flex flex-col gap-1 text-sm font-medium">
+                  {text}
+                  <input
+                    name={key}
+                    inputMode={mode}
+                    autoComplete="off"
+                    value={m[key]}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setM((s) => ({ ...s, [key]: v }));
+                    }}
+                    className="h-11 rounded-md border border-stone-400 bg-white px-3 font-mono"
+                  />
+                  <span className="text-xs font-normal text-stone-500">{hint}</span>
+                  {error && <span className="text-xs font-normal text-amber-900">自動では測れませんでした：{error}</span>}
+                </label>
+              );
+            })}
           </div>
 
           <h3 className="mt-2 font-bold">ベンチマーク</h3>
+          {auto && (
+            <dl className="flex flex-col text-sm">
+              {SCORE_METRICS.map((metric) => {
+                const r = auto.results.find((x) => x.metric === metric);
+                if (!r) return null;
+                return (
+                  <div key={metric} className="flex flex-wrap justify-between gap-x-3 border-b border-stone-100 py-1.5">
+                    <dt>
+                      {METRICS[metric].label}
+                      {r.conditions && <span className="ml-2 text-xs text-stone-500">{r.conditions}</span>}
+                    </dt>
+                    <dd className={r.value === null ? "text-amber-900" : "font-mono"}>
+                      {r.value === null ? `測れませんでした：${r.error}` : metricText(metric, r.value)}
+                    </dd>
+                  </div>
+                );
+              })}
+            </dl>
+          )}
           <div className="flex flex-col gap-2">
             {bench.map((b, i) => (
               <div key={i} className="flex gap-2">
@@ -201,7 +251,7 @@ function StageFields({
                 />
               </div>
             ))}
-            {bench.length < MAX_BENCHMARKS && (
+            {bench.length < MAX_BENCHMARK_ROWS && (
               <button
                 type="button"
                 onClick={() => setBench((s) => [...s, { name: "", score: "" }])}

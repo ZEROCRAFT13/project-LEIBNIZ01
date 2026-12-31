@@ -1,4 +1,5 @@
 import { normalizeCode } from "@/lib/codes";
+import type { InspectionRaw } from "@/lib/inspection-calc";
 
 // 出荷前の自動検査（仕様書 F6）の、項目の一覧・コードの扱い・送られてきた結果の確かめ・部品の比べ方。DB は使わない。
 // 検査アプリ（bench/）が送る形は、ここで決める。決めていない項目や、おかしな値は受け取らない。
@@ -170,4 +171,25 @@ export function comparePartWarnings(registered: RegisteredPart[], found: BenchPa
     if (!disks.some((d) => d.length >= 6 && (d.includes(want) || want.includes(d)))) out.push(`SSD のシリアルが合うものがありません（登録 ${r.name}）`);
   }
   return out;
+}
+
+// ---------------------------------------------------------------------
+// 検品の記録に入れる
+// ---------------------------------------------------------------------
+
+export type MetricValue = { metric: Metric; value: number | null };
+
+/** 自動で測れた項目は、画面から送られた値を使わず、測った値に置きかえる。測れなかった項目は、人が入れた値のまま */
+export function mergeAutoResults(raw: InspectionRaw, results: MetricValue[]): InspectionRaw {
+  const value = (m: Metric) => results.find((r) => r.metric === m)?.value ?? null;
+  const over = (m: Metric, typed: string | undefined) => (value(m) === null ? typed : String(value(m)));
+  const scores = SCORE_METRICS.flatMap((m) => (value(m) === null ? [] : [{ name: METRICS[m].label, score: String(value(m)) }]));
+  return {
+    ...raw,
+    stressTestMinutes: over("stress_minutes", raw.stressTestMinutes),
+    maxCpuTempC: over("cpu_max_c", raw.maxCpuTempC),
+    maxGpuTempC: over("gpu_max_c", raw.maxGpuTempC),
+    benchNames: [...scores.map((s) => s.name), ...(raw.benchNames ?? [])],
+    benchScores: [...scores.map((s) => s.score), ...(raw.benchScores ?? [])],
+  };
 }

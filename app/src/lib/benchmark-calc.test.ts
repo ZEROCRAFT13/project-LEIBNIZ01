@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { benchToken, comparePartWarnings, cpuModel, formatBenchCode, gpuModel, metricText, parseBenchCode, parseBenchReport, type RegisteredPart } from "@/lib/benchmark-calc";
+import { benchToken, comparePartWarnings, cpuModel, formatBenchCode, gpuModel, mergeAutoResults, metricText, parseBenchCode, parseBenchReport, type RegisteredPart } from "@/lib/benchmark-calc";
 
 const report = (results: unknown, parts: unknown = {}) => parseBenchReport({ parts, results });
 
@@ -91,5 +91,19 @@ describe("登録した部品と比べる", () => {
   it("読めなければ、読めないと言う。登録に型番がなければ比べない", () => {
     expect(comparePartWarnings(reg, { cpu: null, gpus: [], disks: pc.disks })).toHaveLength(2);
     expect(comparePartWarnings([{ category: "cpu", maker: "", name: "その他", modelNo: "X", serial: null }], pc)).toEqual([]);
+  });
+});
+
+describe("検品の記録に入れる", () => {
+  it("測れた項目は測った値に置きかえ、測れなかった項目は人が入れた値のまま。点数は手の分の前に並ぶ", () => {
+    expect(
+      mergeAutoResults({ result: "pass", stressTestMinutes: "999", maxCpuTempC: "1", maxGpuTempC: "70", noiseDb: "38", benchNames: ["3DMark"], benchScores: ["5"] }, [
+        { metric: "stress_minutes", value: 60 },
+        { metric: "cpu_max_c", value: 81.5 },
+        { metric: "gpu_max_c", value: null },
+        { metric: "cinebench_multi", value: 1200 },
+        { metric: "ssd_seq_read", value: null },
+      ]),
+    ).toEqual({ result: "pass", stressTestMinutes: "60", maxCpuTempC: "81.5", maxGpuTempC: "70", noiseDb: "38", benchNames: ["Cinebench マルチ", "3DMark"], benchScores: ["1200", "5"] });
   });
 });
