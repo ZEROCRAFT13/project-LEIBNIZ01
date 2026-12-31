@@ -1,0 +1,7 @@
+{
+  "serverUrl": "https://example.com",
+  "diskSpd": "tools\\diskspd.exe",
+  "cinebench": "tools\\Cinebench\\Cinebench.exe",
+  "pawnIo": "tools\\PawnIO_setup.exe",
+  "stressMinutes": 60
+}

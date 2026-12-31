@@ -20,6 +20,7 @@ Amazon.co.jp（FBA）を主軸にPCを月100台組立・販売する会社の基
 - `db/migrations/` … データベース定義。番号順に流す
 - `db/tests/` … データベースの動作確認（`db/README.md` 参照）
 - `worker/` … ローカルLLMサーバーで動く取得・実行プログラム
+- `bench/` … 出荷前の自動検査の検査アプリ（Windows 用。使い方と作り方は `bench/README.md`）。送る形と項目の名前は `app/src/lib/benchmark-calc.ts` に合わせる（`bench-contract.test.ts` が確かめる）
 - `docs/` … 仕様書など
 - `docs/ads-design.md` … 広告運用の追加設計書 v0.1。コードと `docs/spec/` の「追加設計書 ○章」はこの文書の章。広告の決まりの根拠はここを読む
 - `docs/purchase-fix-design.md` … 仕入れの「明細と合計を直す」の設計メモ（進み具合・直せる範囲・残りの PR）。仕入れの金額まわりを触る前に読む
