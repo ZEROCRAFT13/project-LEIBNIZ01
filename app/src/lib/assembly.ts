@@ -1,4 +1,5 @@
 import "server-only";
+import { dbRefusal } from "@/lib/db-refusal";
 import { freezeEstCost } from "@/lib/listing/variance";
 import type { PoolClient } from "pg";
 import { isMgmtNo, mgmtNoFromLabel, normalizeCode } from "@/lib/codes";
@@ -26,21 +27,24 @@ export type InProgressUnit = {
   assembledBy: string | null;
   filled: number;
   total: number;
+  /** 注文に引き当てた1台（先に組む）。注文の中身は組立の画面に出さない */
+  forOrder: boolean;
 };
 
-/** 組立中の個体（新しい順） */
+/** 組立中の個体（注文の分が先。その中は新しい順） */
 export async function listInProgress(): Promise<InProgressUnit[]> {
   return query<InProgressUnit>(
     `SELECT u.mgmt_no AS "mgmtNo", s.code AS "skuCode", s.kind, us.display_name AS "assembledBy",
             (SELECT coalesce(sum(LEAST(ss.qty, (SELECT count(*) FROM core.unit_parts up
                                                    WHERE up.unit_id = u.id AND up.slot = ss.slot AND up.removed_at IS NULL))), 0)
                FROM core.sku_slots ss WHERE ss.sku_id = u.sku_id AND ss.required)::int AS filled,
-            (SELECT coalesce(sum(qty), 0) FROM core.sku_slots ss WHERE ss.sku_id = u.sku_id AND ss.required)::int AS total
+            (SELECT coalesce(sum(qty), 0) FROM core.sku_slots ss WHERE ss.sku_id = u.sku_id AND ss.required)::int AS total,
+            EXISTS (SELECT 1 FROM core.order_allocations al WHERE al.unit_id = u.id AND al.released_at IS NULL) AS "forOrder"
        FROM core.units u
        JOIN core.skus s ON s.id = u.sku_id
        LEFT JOIN core.users us ON us.id = u.assembled_by
       WHERE u.status = ANY($1)
-      ORDER BY u.created_at DESC`,
+      ORDER BY "forOrder" DESC, u.created_at DESC`,
     [OPEN_STATUSES],
   );
 }
@@ -238,6 +242,8 @@ export async function scanPart(workerId: number, rawMgmtNo: string, rawCode: str
     });
   } catch (error) {
     if (error instanceof ScanRefused) return { kind: "error", message: error.message };
+    const refused = dbRefusal(error);
+    if (refused) return { kind: "error", message: refused };
     throw error;
   }
 }

@@ -18,6 +18,7 @@ import {
 import { parseFbmOrderInput } from "@/lib/fbm-calc";
 import { syncAmazonOrders } from "@/lib/amazon/order-sync";
 import { createSpApi, spApiConfigFromEnv } from "@/lib/amazon/sp-api";
+import { allocateNew, allocateUnit, releaseAllocation } from "@/lib/allocations";
 import { sendShipNotice } from "@/lib/fbm-ship";
 import { sendListingQuantities } from "@/lib/fbm-plan";
 
@@ -125,4 +126,15 @@ export async function syncNowAction(): Promise<FbmState> {
     }`,
     at: Date.now(),
   };
+}
+
+/** 注文に1台を引き当てる。mgmtNo が空なら、これから組む1台を作って部品を確保する（直販の画面でも使う） */
+export async function allocateAction(_prev: FbmState, formData: FormData): Promise<FbmState> {
+  const userId = await actor(formData);
+  const mgmtNo = str(formData, "mgmtNo");
+  return done(mgmtNo ? await allocateUnit(userId, idOf(formData), mgmtNo) : await allocateNew(userId, idOf(formData)));
+}
+
+export async function releaseAction(_prev: FbmState, formData: FormData): Promise<FbmState> {
+  return done(await releaseAllocation(await actor(formData), idOf(formData), str(formData, "mgmtNo")));
 }

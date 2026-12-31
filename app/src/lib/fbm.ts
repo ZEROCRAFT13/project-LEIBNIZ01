@@ -66,7 +66,8 @@ export async function listFbmSkus(): Promise<FbmSku[]> {
               WHERE u.sku_id = k.id AND u.status = 'ready'
                 AND NOT EXISTS (SELECT 1 FROM core.fba_shipment_units su JOIN core.fba_shipments s ON s.id = su.shipment_id
                                  WHERE su.unit_id = u.id AND s.status <> 'cancelled')
-                AND NOT EXISTS (SELECT 1 FROM core.order_units ou WHERE ou.unit_id = u.id AND ou.unlinked_at IS NULL))::int AS available
+                AND NOT EXISTS (SELECT 1 FROM core.order_units ou WHERE ou.unit_id = u.id AND ou.unlinked_at IS NULL)
+                AND NOT EXISTS (SELECT 1 FROM core.order_allocations al WHERE al.unit_id = u.id AND al.released_at IS NULL))::int AS available
        FROM core.skus k
        JOIN core.amazon_listings l ON l.sku_id = k.id AND l.fulfillment = 'fbm' AND l.active
       WHERE k.amazon_fulfillment IN ('fbm', 'both')
@@ -166,9 +167,10 @@ export async function getFbmOrder(id: number, channel: OrderChannel = "amazon"):
               AND NOT EXISTS (SELECT 1 FROM core.fba_shipment_units su JOIN core.fba_shipments s ON s.id = su.shipment_id
                                WHERE su.unit_id = u.id AND s.status <> 'cancelled')
               AND NOT EXISTS (SELECT 1 FROM core.order_units ou WHERE ou.unit_id = u.id AND ou.unlinked_at IS NULL)
-            ORDER BY u.inspected_at NULLS LAST, u.mgmt_no
+              AND NOT EXISTS (SELECT 1 FROM core.order_allocations al WHERE al.unit_id = u.id AND al.released_at IS NULL AND al.order_id <> $2)
+            ORDER BY NOT EXISTS (SELECT 1 FROM core.order_allocations al WHERE al.unit_id = u.id AND al.released_at IS NULL), u.inspected_at NULLS LAST, u.mgmt_no
             LIMIT 50`,
-          [lines.map((l) => l.skuId)],
+          [lines.map((l) => l.skuId), id],
         )
       : [];
   return { ...row, lines, units, candidates };
@@ -212,6 +214,16 @@ export async function linkUnit(actorId: number, orderId: number, rawCode: string
     if (o.channel === "direct" && !o.confirmed) throw new Refused("注文を確定してから結びつけてください。");
     const u = await client.query<{ id: number }>(`SELECT id FROM core.units WHERE mgmt_no = $1`, [mgmtNo]);
     if (!u.rows[0]) throw new Refused(`${mgmtNo} という個体はありません。`);
+    // 引き当てた1台があるのに、ちがう個体を出さない（お客様に見せている進み具合とずれる）
+    const al = await client.query<{ mgmt_no: string; mine: boolean }>(
+      `SELECT x.mgmt_no, x.id = $2 AS mine FROM core.order_allocations a JOIN core.units x ON x.id = a.unit_id
+        WHERE a.order_id = $1 AND a.released_at IS NULL AND x.sku_id = (SELECT sku_id FROM core.units WHERE id = $2)
+          AND NOT EXISTS (SELECT 1 FROM core.order_units ou WHERE ou.unit_id = x.id AND ou.unlinked_at IS NULL)`,
+      [orderId, u.rows[0].id],
+    );
+    if (al.rows.length > 0 && !al.rows.some((a) => a.mine)) {
+      throw new Refused(`この注文には ${al.rows.map((a) => a.mgmt_no).join("、")} を引き当ててあります。${mgmtNo} を出すなら、先に引き当てを外してください。`);
+    }
     await client.query(
       `INSERT INTO core.order_units (order_id, unit_id, link_method, linked_by) VALUES ($1, $2, 'shipping', $3)`,
       [orderId, u.rows[0].id, actorId],

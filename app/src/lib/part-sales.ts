@@ -1,6 +1,7 @@
 import "server-only";
 import type { PoolClient } from "pg";
 import { query, withActor } from "@/lib/db";
+import { orRefusal } from "@/lib/db-refusal";
 import { parseFee, saleTotals, type SaleItemCost } from "@/lib/part-sale-calc";
 import { isDate } from "@/lib/purchase-calc";
 import { findStockItemByCode } from "@/lib/stock-lookup";
@@ -50,21 +51,21 @@ async function lockDraft(c: PoolClient, saleId: number): Promise<string | null> 
 
 /** バーコード（シリアルか JAN）で部品を1個入れる。JAN はシリアルのない部品だけで、古い在庫から */
 export async function addSaleItemByCode(actorId: number, saleId: number, raw: unknown): Promise<Result> {
-  return withActor({ kind: "user", userId: actorId }, async (c) => {
+  return orRefusal(withActor({ kind: "user", userId: actorId }, async (c) => {
     const err = await lockDraft(c, saleId);
     if (err) return { ok: false, message: err };
     const found = await findStockItemByCode(c, raw);
     if (!found.ok) return found;
     await c.query(`INSERT INTO core.part_sale_items (sale_id, part_item_id) VALUES ($1, $2)`, [saleId, found.item.id]);
     return { ok: true, message: `${found.item.name} を入れました。` };
-  });
+  }));
 }
 
 /** シリアルのない部品を、型番と数で入れる（古い在庫から） */
 export async function addSaleItemsByModel(actorId: number, saleId: number, partModelId: number, rawQty: unknown): Promise<Result> {
   const qty = Number(typeof rawQty === "string" ? rawQty.normalize("NFKC") : rawQty);
   if (!Number.isInteger(qty) || qty < 1 || qty > 500) return { ok: false, message: "数を1〜500で入れてください。" };
-  return withActor({ kind: "user", userId: actorId }, async (c) => {
+  return orRefusal(withActor({ kind: "user", userId: actorId }, async (c) => {
     const err = await lockDraft(c, saleId);
     if (err) return { ok: false, message: err };
     const m = await c.query<{ name: string; serial_required: boolean }>(`SELECT name, serial_required FROM core.part_models WHERE id = $1`, [partModelId]);
@@ -80,7 +81,7 @@ export async function addSaleItemsByModel(actorId: number, saleId: number, partM
       await c.query(`INSERT INTO core.part_sale_items (sale_id, part_item_id) VALUES ($1, $2)`, [saleId, row.id]);
     }
     return { ok: true, message: `${m.rows[0].name} を ${qty}個入れました。` };
-  });
+  }));
 }
 
 /** 下書きから部品を外す（在庫に戻る） */

@@ -12,6 +12,7 @@ import {
   TrackingForm,
   UnlinkButton,
 } from "@/components/fbm/forms";
+import { ProgressCard } from "@/components/fbm/progress-card";
 import { Card, Loading, Tag } from "@/components/ui";
 import { requireManager } from "@/lib/auth/session";
 import { fbmStatusLabel, missingForFbmShip } from "@/lib/fbm-calc";
@@ -72,6 +73,8 @@ async function Order({ params }: { params: PageProps<"/fbm/[id]">["params"] }) {
           ))}
         </ul>
       </Card>
+
+      {o.status !== "cancelled" && <ProgressCard orderId={o.id} open={open} aside="お客様には、聞かれたら Amazon のメッセージで答える" />}
 
       {open && (
         <Card title="個体を結びつける">
