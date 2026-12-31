@@ -5,12 +5,15 @@ import { GmailError, gmailGet, gmailSend, type Fetch, type GmailConfig } from "@
 import { getGmailAccess } from "@/lib/gmail/connection";
 import { decryptPii, encryptPii } from "@/lib/pii/crypto";
 import { piiKeys, withPiiActor } from "@/lib/pii/db";
+import { LINE_OUT_MAX_CHARS, type LineConfig } from "@/lib/line/calc";
+import { sendLineReply } from "@/lib/pii/line-reply";
 import { sendPageReply } from "@/lib/pii/page-inquiry";
 import { getSignatures } from "@/lib/inbox-settings";
 import { buildReplyMime, canSendAs, metadataHeaders, newMessageId, normalizeReplyBody, replySubject, replyTarget, threadHeaders, withSignature } from "@/lib/pii/reply-calc";
 
 // 受信箱（F2）の返信。下書きを書き、人が「承認して送る」を押したときだけ Gmail で送る（ルール4）。
 //   ・Gmail は受け取ったアドレスから、同じスレッドに返す。Amazon の購入者メッセージは、通知メールの中継アドレスへ登録アドレスから返す
+//   ・製品・注文のページは page-inquiry.ts、LINE は line-reply.ts が送る
 //   ・送るメールの Message-ID を先に決めて残す。送れたか分からないまま止まったら、次に押したときに Gmail で探してから送る（二重に送らない）
 //   ・本文・件名・相手は個人情報。ログ・エラーの文・監査ログに出さない（本文は pii.message_bodies に暗号化して置く）
 
@@ -27,7 +30,7 @@ export async function saveReplyDraft(actor: Actor, conversationId: number, text:
   return withPiiActor(actor, async (c) => {
     const [conv] = (await c.query<{ channel: string }>(`SELECT channel FROM core.conversations WHERE id = $1 FOR UPDATE`, [conversationId])).rows;
     if (!conv) return { ok: false, message: "会話が見つかりません。" };
-    if (conv.channel === "line") return { ok: false, message: "LINE の返信はまだ作れません。" };
+    if (conv.channel === "line" && body.length > LINE_OUT_MAX_CHARS) return { ok: false, message: `LINE で一度に送れるのは${LINE_OUT_MAX_CHARS.toLocaleString("ja-JP")}文字までです。` };
     const [open] = (
       await c.query<{ id: number; status: string }>(
         `SELECT id, status FROM core.messages WHERE conversation_id = $1 AND direction = 'out' AND status IN ('draft', 'approved')`,
@@ -67,12 +70,13 @@ export async function discardReplyDraft(actor: Actor, conversationId: number): P
 export async function sendReply(
   actor: Actor,
   conversationId: number,
-  deps: { config: GmailConfig | null; inboxAddresses: string[] | null; f?: Fetch; now?: Date; random?: string },
+  deps: { config: GmailConfig | null; inboxAddresses: string[] | null; f?: Fetch; now?: Date; random?: string; line?: LineConfig | null },
 ): Promise<Result> {
   const userId = userOf(actor);
   if (!userId) return { ok: false, message: "送るのは人だけです。" };
   const [ch] = await query<{ channel: string }>(`SELECT channel FROM core.conversations WHERE id = $1`, [conversationId]);
   if (ch?.channel === "page") return sendPageReply(actor, conversationId, deps); // ページに出す（Gmail では送らない）
+  if (ch?.channel === "line") return sendLineReply(actor, conversationId, deps);
   const f = deps.f ?? fetch;
   const now = deps.now ?? new Date();
   const { config, inboxAddresses } = deps;
@@ -106,7 +110,6 @@ export async function sendReply(
     ).rows,
   );
   if (!d) return { ok: false, message: "会話が見つかりません。" };
-  if (d.channel === "line") return { ok: false, message: "LINE の返信はまだ送れません。" };
   if (!d.reply_id || !d.body_enc) return { ok: false, message: "送る返信の下書きがありません。" };
   const mailbox = d.mailbox?.toLowerCase() ?? "";
   if (!inboxAddresses.includes(mailbox)) return { ok: false, message: "この会話のあて先は、受信箱のアドレスではないので送れません。" };

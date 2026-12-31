@@ -13,7 +13,7 @@ const btn = "inline-flex min-h-9 items-center rounded-md border px-3.5 text-sm f
 export function ReplyBox({
   id,
   from,
-  page,
+  via,
   toLabel,
   draft,
   canSend,
@@ -23,8 +23,8 @@ export function ReplyBox({
 }: {
   id: number;
   from: string | null;
-  /** 製品のページからのお問い合わせ（返信はページに出る） */
-  page: boolean;
+  /** 返信の届き方：メール（Gmail・Amazon）、製品・注文のページ、LINE */
+  via: "mail" | "page" | "line";
   toLabel: string;
   draft: { status: "draft" | "approved"; text: string; sendError: string | null; byAi: boolean } | null;
   canSend: boolean;
@@ -84,12 +84,14 @@ export function ReplyBox({
           }}
           readOnly={resume}
           rows={8}
-          maxLength={10_000}
+          maxLength={via === "line" ? 5000 : 10_000}
           className="rounded-md border border-[#cfcfc8] bg-white px-3 py-2 text-sm leading-7 read-only:bg-stone-100"
           placeholder="お客様への返信を書きます。保存しても、「承認して送る」を押すまでは送りません。"
         />
       </label>
-      {page ? (
+      {via === "line" ? (
+        <p className="text-xs text-stone-600">「承認して送る」を押すと、お客様の LINE のトークに届きます。1通ごとに、LINE 公式アカウントの今月の通数を1つ使います。署名は付きません。</p>
+      ) : via === "page" ? (
         <p className="text-xs text-stone-600">
           「承認して送る」を押すと、お客様の製品のページに出ます。返信があることだけを知らせるメールも、お客様に送ります（本文は入れません）。署名は付きません。
         </p>
@@ -103,14 +105,20 @@ export function ReplyBox({
           署名は付きません。<a href="/settings/inbox">設定 → 受信箱</a> で決めると、送るときに最後に付けます。
         </p>
       )}
-      {!page && <p className="text-xs text-stone-600">
+      {via === "mail" && <p className="text-xs text-stone-600">
         差出人 <span className="font-mono">{from}</span> → {toLabel}。同じスレッドに返信します。
       </p>}
       {draft?.sendError && <p className="text-sm text-[#8a1c12]">前回：{draft.sendError}</p>}
       {resume && <p className="text-sm text-[#7a2e05]">送る途中で止まった返信です。「承認して送る」を押すと、送れていたかを確かめてから送ります（二重には送りません）。</p>}
       {!canSend && (
         <p className="text-sm text-[#7a2e05]">
-          Gmail に送信の許可がありません。<a href="/settings/gmail">設定 → Gmail</a> で「Gmail につなぎ直す」を押し、送信も許可してください。下書きは保存できます。
+          {via === "line" ? (
+            "この環境では LINE をつないでいないので、送れません。下書きは保存できます。"
+          ) : (
+            <>
+              Gmail に送信の許可がありません。<a href="/settings/gmail">設定 → Gmail</a> で「Gmail につなぎ直す」を押し、送信も許可してください。下書きは保存できます。
+            </>
+          )}
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2">
