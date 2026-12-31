@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { Loading } from "@/components/ui";
 import { listAdListings } from "@/lib/amazon-ads/create";
+import { LIMITS } from "@/lib/amazon-ads/create-calc";
 import { budgetCapStatus } from "@/lib/amazon-ads/cap";
 import { requireAds } from "@/lib/auth/session";
 import { todayJst } from "@/lib/format";
@@ -32,7 +33,7 @@ async function NewAd({ searchParams }: { searchParams: Search }) {
   const [listings, cs, sp] = await Promise.all([listAdListings(), budgetCapStatus(), searchParams]);
   // 「マニュアルを作る」案から：出品（広告できるものだけ）とキーワード（1行に1つ、200行まで）を入れておく
   const known = new Set(listings.map((l) => String(l.id)));
-  const ids = (Array.isArray(sp.listing) ? sp.listing : sp.listing ? [sp.listing] : []).filter((id) => known.has(id)).slice(0, 50);
+  const ids = (Array.isArray(sp.listing) ? sp.listing : sp.listing ? [sp.listing] : []).filter((id) => known.has(id)).slice(0, LIMITS.listingsMax);
   const kw = typeof sp.kw === "string" ? sp.kw.slice(0, 20000).split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 200).join("\n") : "";
   const initial = ids.length > 0 || kw !== "" ? { listingIds: ids, keywords: kw } : null;
   const kind = OPEN_KINDS.find((k) => k === sp.kind) ?? null;

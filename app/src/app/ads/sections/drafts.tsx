@@ -51,15 +51,17 @@ export function DraftsSection({ drafts }: { drafts: { open: DraftRow[] } }) {
               )}
               <div className="text-sm text-stone-700">
                 {d.listings.length > 1 ? (
-                  <>
-                    出品 {d.listings.length}つ：
+                  <details open={d.listings.length <= 10} className="inline">
+                    <summary className="cursor-pointer">
+                      出品 {d.listings.length}つ（作成済み {d.listings.filter((l) => l.adId).length}つ）
+                    </summary>
                     {d.listings.map((l, i) => (
                       <span key={l.sellerSku} className="font-mono text-xs">
                         {i > 0 && "、"}
                         {l.skuCode}（{l.asin}）{l.adId && <span className="text-green-800">作成済み</span>}
                       </span>
                     ))}
-                  </>
+                  </details>
                 ) : (
                   <>
                     機種 <span className="font-mono">{d.skuCode}</span>（{d.sellerSku}・{d.asin}）

@@ -357,6 +357,37 @@ describe("1つのキャンペーンに複数の出品（SKU）", () => {
     expect(done.listings.every((l) => l.adId !== null)).toBe(true);
     open = done;
   });
+  it("300件：50件ずつ分けて送る。1件断られても残りは作り、やり直しは作れなかった分だけ（足した広告グループも）", async () => {
+    const ids = await withActor({ kind: "system" }, async (c) => {
+      await c.query(`INSERT INTO core.skus (code, name, active, kind, amazon_fulfillment) SELECT 'ZB-T-MANY' || n, 'テスト 300件', true, 'pc', 'fba' FROM generate_series(1, 300) n`);
+      return (await c.query<{ id: number }>(`INSERT INTO core.amazon_listings (sku_id, fulfillment, seller_sku, asin)
+        SELECT id, 'fba', code, 'B0MA' || lpad(substr(code, 10), 6, '0') FROM core.skus WHERE code LIKE 'ZB-T-MANY%' ORDER BY id RETURNING id::int AS id`)).rows.map((r) => r.id);
+    });
+    const d = (await saveDraft(owner, {
+      targeting: "manual", name: "テスト 300件", listingId: ids[0], listingIds: ids, dailyBudget: 100, defaultBid: 40,
+      keywords: [{ keyword: "ゲーミングpc", matchType: "EXACT", bid: null }],
+      extraGroups: [{ key: "g1", name: "テスト 300件 足す", listingIds: ids.slice(0, 60), keywords: [{ keyword: "rtx 5060", matchType: "EXACT", bid: null }] }],
+    })) as { id: number };
+    const sizes = () => calls.filter((c) => c.path === "/adsApi/v1/create/ads").map((c) => c.body.ads.length);
+    failSku = "ZB-T-MANY5";
+    calls.length = 0;
+    expect(await createFromDraft(owner, d.id, config, fake)).toMatchObject({ ok: false, message: expect.stringContaining("広告（1件）") });
+    expect(sizes()).toEqual([50, 50, 50, 50, 50, 50]);
+    // 続きから：主力の1件のあと、足した広告グループで同じ SKU が断られる。次は、その1件だけ
+    let seen = 0;
+    const failSecond = (async (u: string | URL, init?: RequestInit) => {
+      if (String(u).endsWith("/create/ads")) failSku = ++seen === 1 ? "" : "ZB-T-MANY5";
+      return fake(u, init);
+    }) as unknown as typeof fetch;
+    calls.length = 0;
+    expect(await createFromDraft(owner, d.id, config, failSecond)).toMatchObject({ ok: false, message: expect.stringContaining("足す」の広告（1件）") });
+    expect(sizes()).toEqual([1, 50, 10]);
+    failSku = "";
+    calls.length = 0;
+    expect(await createFromDraft(owner, d.id, config, fake)).toMatchObject({ ok: true });
+    expect(sizes()).toEqual([1]);
+    expect((await listDrafts()).recent.find((x) => x.id === d.id)!.listings.filter((l) => l.adId !== null)).toHaveLength(300);
+  });
   it("使っていない・ない出品が入っていたら保存しない", async () => {
     expect(await saveDraft(owner, { targeting: "auto", name: "x", listingId: listing, listingIds: [listing, 999999], dailyBudget: 1000, defaultBid: 40, keywords: [] })).toMatchObject({ ok: false });
   });
