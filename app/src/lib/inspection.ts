@@ -32,9 +32,9 @@ import { saveFile } from "@/lib/storage";
 
 export type ActionResult = { ok: boolean; message: string };
 
-class Refused extends Error {}
+export class Refused extends Error {}
 
-function dbMessage(error: unknown): string | null {
+export function dbMessage(error: unknown): string | null {
   if (!(error instanceof DatabaseError)) return null;
   if (error.code === "P0001") return error.message; // 0013 のトリガーの日本語のメッセージ
   if (error.code === "23514") return "入力が決まりに合っていません。もう一度確かめてください。";
@@ -269,7 +269,7 @@ export async function getInspection(rawMgmtNo: string): Promise<InspectionView |
 type LockedUnit = { id: number; status: string; assembled_by: number | null; assembled_at: Date | null };
 
 /** 検品中の個体を押さえ、今の段階を返す（別の人が同時に記録しても順番が崩れないように） */
-async function lockForInspection(client: PoolClient, mgmtNo: string, inspectorId: number): Promise<{ unit: LockedUnit; stage: Stage }> {
+export async function lockForInspection(client: PoolClient, mgmtNo: string, inspectorId: number): Promise<{ unit: LockedUnit; stage: Stage }> {
   const r = await client.query<LockedUnit>(
     `SELECT id, status, assembled_by, assembled_at FROM core.units WHERE mgmt_no = $1 FOR UPDATE`,
     [mgmtNo],

@@ -1,0 +1,114 @@
+// 出荷前の自動検査：コードの発行 → 鍵に替える → 結果を1回送る（窓口の route.ts を直接呼ぶ）
+import { NextRequest } from "next/server";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { POST as claim } from "@/app/api/bench/claim/route";
+import { POST as result } from "@/app/api/bench/result/route";
+import { tokenSha256 } from "@/lib/ai/gateway-calc";
+import { startUnit } from "@/lib/assembly";
+import { MAX_CODE_FAILURES, startBenchmark } from "@/lib/benchmark";
+import { getPool, query } from "@/lib/db";
+
+let sato: number;
+let takahashi: number;
+let unit: string;
+
+const userId = async (email: string) => (await query<{ id: number }>("SELECT id FROM core.users WHERE email = $1", [email]))[0].id;
+const post = (body: unknown, token?: string) =>
+  new NextRequest("http://localhost/api/bench/x", { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body), headers: token ? { authorization: `Bearer ${token}` } : {} });
+const start = async () => {
+  const r = await startBenchmark(takahashi, unit);
+  if (!r.ok) throw new Error(r.message);
+  return r.code;
+};
+const token = async () => ((await (await claim(post({ code: await start(), version: "1.0.0" }))).json()) as { token: string }).token;
+const good = { parts: { cpu: "AMD Ryzen 7 9700X" }, results: [{ metric: "cpu_max_c", value: 81.5 }, { metric: "gpu_max_c", error: "読めません" }] };
+const open = () => query<{ id: number }>(`SELECT b.id FROM core.benchmark_runs b WHERE b.finished_at IS NULL AND b.canceled_at IS NULL`);
+
+beforeAll(async () => {
+  sato = await userId("sato@zerobit.example");
+  takahashi = await userId("takahashi@zerobit.example");
+  const [sku] = await query<{ id: number }>("SELECT id FROM core.skus WHERE code = 'ZB-G5070-R7'");
+  unit = await startUnit(sato, sku.id);
+  await query(`UPDATE core.units SET status = 'inspecting', assembled_at = now() WHERE mgmt_no = $1`, [unit]);
+});
+afterAll(() => getPool().end());
+
+describe("始める", () => {
+  it("①に合格するまで始められない", async () => {
+    expect(await startBenchmark(takahashi, unit)).toMatchObject({ ok: false, message: expect.stringContaining("②") });
+    await query(
+      `INSERT INTO core.inspection_photos (unit_id, stage, kind, storage_uri, sha256, mime_type, size_bytes, taken_by)
+       SELECT id, 'assembled', 'wiring', 'local:x.jpg', repeat('d', 64), 'image/jpeg', 1, $2 FROM core.units WHERE mgmt_no = $1`,
+      [unit, takahashi],
+    );
+    await query(`INSERT INTO core.inspections (unit_id, inspector_id, stage, result) SELECT id, $2, 'assembled', 'pass' FROM core.units WHERE mgmt_no = $1`, [unit, takahashi]);
+  });
+  it("検品を任せていない人は始められない", async () => {
+    expect(await startBenchmark(sato, unit)).toMatchObject({ ok: false });
+  });
+  it("コードはハッシュだけを残し、出し直すと前のコードは使えない", async () => {
+    const first = await start();
+    const second = await start();
+    const rows = await query<{ code_sha256: string }>("SELECT code_sha256 FROM core.benchmark_runs");
+    expect(JSON.stringify(rows)).not.toContain(first);
+    expect((await claim(post({ code: first, version: "1.0.0" }))).status).toBe(401);
+    expect(await open()).toHaveLength(1);
+    const r = await claim(post({ code: second.toLowerCase(), version: "1.0.0" }));
+    expect(r.status).toBe(200);
+    expect(r.headers.get("cache-control")).toBe("no-store");
+    expect(await r.json()).toEqual({ token: expect.stringMatching(/^zbb_/), mgmtNo: unit, name: expect.any(String) });
+    expect((await claim(post({ code: second, version: "1.0.0" }))).status).toBe(401); // 2回目は使えない
+  });
+  it("期限が切れたコードは使えない", async () => {
+    await query("UPDATE core.benchmark_runs SET canceled_at = now() WHERE finished_at IS NULL AND canceled_at IS NULL");
+    await query(
+      `INSERT INTO core.benchmark_runs (unit_id, started_by, code_sha256, created_at, code_expires_at)
+       SELECT id, $2, $3, now() - interval '16 minutes', now() - interval '1 minute' FROM core.units WHERE mgmt_no = $1`,
+      [unit, takahashi, tokenSha256("ABCD2345")],
+    );
+    expect((await claim(post({ code: "ABCD2345", version: "1.0.0" }))).status).toBe(401);
+  });
+  it("形がおかしい本文は断る", async () => {
+    expect((await claim(post("{"))).status).toBe(400);
+    expect((await claim(post({ code: "x", version: "1.0.0" }))).status).toBe(400);
+    expect((await claim(post("x".repeat(2000)))).status).toBe(413);
+  });
+});
+
+describe("結果を送る", () => {
+  it("鍵がないと送れない", async () => {
+    expect((await result(post(good))).status).toBe(401);
+    expect((await result(post(good, `zbb_${"a".repeat(43)}`))).status).toBe(401);
+  });
+  it("まちがった形は断り、直して送り直せる。2回目の同じ送信は何も変えない", async () => {
+    const t = await token();
+    expect((await result(post({ results: [] }, t))).status).toBe(400);
+    const r = await result(post(good, t));
+    expect(r.status).toBe(200);
+    const body = await r.json();
+    expect((await result(post({ ...good, results: [{ metric: "cpu_max_c", value: 50 }] }, t))).status).toBe(200);
+    const rows = await query(
+      `SELECT r.metric, r.value, r.error FROM core.benchmark_results r JOIN core.benchmark_runs b ON b.id = r.run_id ORDER BY r.id`,
+    );
+    expect(rows).toEqual([
+      { metric: "cpu_max_c", value: 81.5, error: null },
+      { metric: "gpu_max_c", value: null, error: "読めません" },
+    ]);
+    expect(await (await result(post(good, t))).json()).toEqual(body);
+  });
+  it("取り消した検査・組立に戻した個体の結果は受け取らない", async () => {
+    const t = await token();
+    await start();
+    expect((await result(post(good, t))).status).toBe(409);
+    const t2 = await token();
+    await query("UPDATE core.units SET status = 'assembling' WHERE mgmt_no = $1", [unit]);
+    expect((await result(post(good, t2))).status).toBe(409);
+    await query("UPDATE core.units SET status = 'inspecting' WHERE mgmt_no = $1", [unit]);
+  });
+});
+
+it("コードのまちがいが続いたら、正しいコードも止める", async () => {
+  const code = await start();
+  await query("INSERT INTO core.benchmark_code_failures (at) SELECT now() FROM generate_series(1, $1::int)", [MAX_CODE_FAILURES]);
+  expect((await claim(post({ code, version: "1.0.0" }))).status).toBe(429);
+});
