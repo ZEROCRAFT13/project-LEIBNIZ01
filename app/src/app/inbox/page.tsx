@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { Loading, Tag } from "@/components/ui";
-import { requireInbox } from "@/lib/auth/session";
+import { canManage, requireInbox } from "@/lib/auth/session";
 import { ymd, ymdHm } from "@/lib/format";
 import { unitStatusLabel } from "@/lib/labels";
 import {
@@ -20,6 +20,7 @@ import { getGmailConnection } from "@/lib/gmail/connection";
 import { replyDraftJob, type ReplyDraftJob } from "@/lib/ai/gateway";
 import { getSignatures, type Signatures } from "@/lib/inbox-settings";
 import { setStatusAction } from "./actions";
+import { EraseCustomer } from "./erase";
 import { ReplyBox } from "./reply";
 
 export const metadata: Metadata = { title: "受信箱" };
@@ -78,7 +79,7 @@ export default function InboxPage({ searchParams }: PageProps<"/inbox">) {
 
 async function Inbox({ searchParams }: { searchParams: PageProps<"/inbox">["searchParams"] }) {
   const p = parseParams(await searchParams);
-  await requireInbox(href(p));
+  const viewer = await requireInbox(href(p));
   if (!inboxReady()) {
     return (
       <>
@@ -150,7 +151,7 @@ async function Inbox({ searchParams }: { searchParams: PageProps<"/inbox">["sear
         <div className="flex flex-wrap items-stretch gap-4">
           <ConversationList list={list} p={p} curId={cur?.id ?? null} now={now} />
           {cur ? <ConversationView c={cur} now={now} canSend={canSend} aiJob={aiJob} signatures={signatures} /> : <p className="flex-[999_1_440px] text-sm text-stone-600">会話が見つかりません。</p>}
-          {cur && <ContextPanel c={cur} />}
+          {cur && <ContextPanel c={cur} canErase={canManage(viewer) && cur.channel === "page" && cur.counterpart !== null} />}
         </div>
       )}
     </>
@@ -283,7 +284,7 @@ function ConversationView({
         })}
       </div>
       <div className="flex flex-col gap-3 border-t border-stone-300 px-5 py-3.5">
-        {c.status !== "spam" && c.channel !== "line" && (c.mailbox || c.channel === "page") && (
+        {c.status !== "spam" && c.channel !== "line" && (c.mailbox || (c.channel === "page" && c.counterpart !== null)) && (
           <ReplyBox
             key={`${c.id}-${c.messages.length}-${c.draft?.byAi ? c.draft.id : 0}`}
             id={c.id}
@@ -330,7 +331,7 @@ function Row({ k, v }: { k: string; v: string }) {
   );
 }
 
-function ContextPanel({ c }: { c: ConversationDetail }) {
+function ContextPanel({ c, canErase }: { c: ConversationDetail; canErase: boolean }) {
   const matched = c.unit || c.order;
   return (
     <aside aria-label="ひもづいた個体・注文" className="flex min-w-0 flex-[1_1_300px] flex-col gap-4 self-start">
@@ -384,6 +385,7 @@ function ContextPanel({ c }: { c: ConversationDetail }) {
         <div className="text-[15px] font-bold">{c.name}</div>
         {c.counterpart && <div className="break-all text-sm text-stone-700">{c.counterpart}</div>}
         <div className="text-sm text-stone-700">{c.history > 0 ? `同じ相手との、ほかの会話 ${c.history}件` : "はじめてのやり取り"}</div>
+        {canErase && <EraseCustomer key={c.id} id={c.id} />}
       </section>
     </aside>
   );

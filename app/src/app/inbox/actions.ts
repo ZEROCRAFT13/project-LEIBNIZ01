@@ -1,7 +1,8 @@
 "use server";
 
 import { refresh } from "next/cache";
-import { requireInbox } from "@/lib/auth/session";
+import { requireInbox, requireManager } from "@/lib/auth/session";
+import { eraseCustomerOf } from "@/lib/pii/customer-erase";
 import { setConversationStatus } from "@/lib/pii/inbox";
 import { inboxSetup } from "@/lib/pii/inbox-import";
 import { discardReplyDraft, saveReplyDraft, sendReply } from "@/lib/pii/reply";
@@ -58,6 +59,14 @@ export async function sendReplyAction(_prev: ReplyState, formData: FormData): Pr
   const setup = inboxSetup();
   const r = await sendReply(actor, id, setup.ok ? { config: setup.config, inboxAddresses: setup.addresses } : { config: null, inboxAddresses: null });
   refresh();
+  return r;
+}
+
+/** お客様から頼まれて、個人情報を消す（代表・管理だけ。元に戻せない） */
+export async function eraseCustomerAction(conversationId: number): Promise<{ ok: boolean; message: string }> {
+  const viewer = await requireManager("/inbox");
+  const r = await eraseCustomerOf({ kind: "user", userId: viewer.user.id }, conversationId);
+  if (r.ok) refresh();
   return r;
 }
 

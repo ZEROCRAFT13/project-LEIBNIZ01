@@ -292,6 +292,18 @@ describe("お客様が、シールの QR から開くページ", () => {
       ).toEqual([]);
       // 登録した本人は、製品シリアルのない古いシールでも中身が見られる
       expect(await phone(`/r/${old}`, (page) => page.getByText("製品登録済み").waitFor())).toEqual([]);
+      // 頼まれて個人情報を消すと、受信箱にもお客様のページにも残らない
+      expect(
+        await screens.operate(screens.owner, "/inbox?ch=page", async (page) => {
+          await page.getByRole("button", { name: "このお客様の個人情報を消す" }).click();
+          await page.getByRole("button", { name: "消す", exact: true }).click();
+          await page.getByText("お客様の求めで消しました").first().waitFor();
+          await page.reload({ waitUntil: "networkidle" });
+          await page.getByText("お客様の求めで消しました").first().waitFor();
+          expect(await page.content()).not.toContain("dummy.gift@example.com");
+        }),
+      ).toEqual([]);
+      expect(await phone(`/r/${old}`, (page) => page.getByLabel("製品シリアル").waitFor())).toEqual([]);
     } finally {
       await sys(`UPDATE core.settings SET value = 'null' WHERE key = 'registration_open_date'`);
       await screens.visitor.clearCookies();

@@ -61,6 +61,14 @@ export async function eraseCustomer(actor: Actor, customerId: number): Promise<b
   return withPiiActor(actor, (c) => erase(c, customerId));
 }
 
+/** 製品のページの会話から、そのお客様の個人情報を消す（お客様から頼まれたとき。画面では代表・管理だけが押せる） */
+export async function eraseCustomerOf(actor: Actor, conversationId: number): Promise<{ ok: boolean; message: string }> {
+  if (!Number.isSafeInteger(conversationId) || conversationId <= 0) return { ok: false, message: "会話が見つかりません。" };
+  const [cv] = await query<{ id: number }>(`SELECT customer_id AS id FROM core.conversations WHERE id = $1 AND channel = 'page'`, [conversationId]);
+  if (!cv) return { ok: false, message: "会話が見つかりません。" };
+  return (await eraseCustomer(actor, Number(cv.id))) ? { ok: true, message: "消しました。" } : { ok: false, message: "もう消してあります。" };
+}
+
 /** 毎日1回：保管期間の過ぎた人の個人情報と、古い確認コードを消す。返すのは人数だけ */
 export async function eraseExpiredCustomers(today: string = todayJst()): Promise<number> {
   if (!piiReady()) return 0;
