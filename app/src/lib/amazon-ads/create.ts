@@ -51,6 +51,7 @@ import {
 } from "@/lib/amazon-ads/create-calc";
 import { budgetCapStatus, capCheck, subcapCheck, subcapStatus } from "@/lib/amazon-ads/cap";
 import type { ExtraGroup } from "@/lib/amazon-ads/create-calc";
+import type { PickListing } from "@/lib/amazon-ads/listing-picks-calc";
 import { query, withActor, type Actor } from "@/lib/db";
 import { todayJst } from "@/lib/format";
 
@@ -58,12 +59,13 @@ import { todayJst } from "@/lib/format";
 //   ・キャンペーン → 広告グループ → 広告 → キーワード の順。作れた ID をそのつど残し、失敗したら続きからやり直せる
 //   ・作れたキャンペーンは写し（ad_campaigns）にも入れる。中身の細かいところは次の読み込みで Amazon から読み直す
 
-export type ListingOption = { id: number; skuCode: string; skuName: string; sellerSku: string; asin: string; fulfillment: string };
-
-/** 広告できる出品（登録してある・有効なもの） */
-export async function listAdListings(): Promise<ListingOption[]> {
-  return query<ListingOption>(
-    `SELECT l.id::int AS id, s.code AS "skuCode", s.name AS "skuName", l.seller_sku AS "sellerSku", l.asin, l.fulfillment
+/** 広告できる出品（登録してある・有効なもの）。シリーズは出品台帳から（機種・セラー SKU・ASIN のどれかが合うもの） */
+export async function listAdListings(): Promise<PickListing[]> {
+  return query<PickListing>(
+    `SELECT l.id::int AS id, s.code AS "skuCode", s.name AS "skuName", l.seller_sku AS "sellerSku", l.asin, l.fulfillment, s.kind,
+            (SELECT r.name FROM core.listing_children c JOIN core.listing_series r ON r.id = c.series_id
+              WHERE c.sku_id = s.id OR c.sku = l.seller_sku OR c.asin = l.asin
+              ORDER BY (c.sku_id = s.id) DESC NULLS LAST, (c.sku = l.seller_sku) DESC, c.id LIMIT 1) AS "seriesName"
        FROM core.amazon_listings l JOIN core.skus s ON s.id = l.sku_id
       WHERE l.active ORDER BY s.code, l.fulfillment`,
   );
