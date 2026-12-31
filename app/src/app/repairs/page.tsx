@@ -6,6 +6,8 @@ import { requireInbox } from "@/lib/auth/session";
 import { getCompanyProfile } from "@/lib/company";
 import { todayJst, ymdHm, yen } from "@/lib/format";
 import { carrierLabel, label, repairCoverageLabel, repairStatusLabel } from "@/lib/labels";
+import { returnAddresses } from "@/lib/pii/customer-address";
+import type { ReturnAddress } from "@/lib/pii/customer-address-calc";
 import { customerEmails } from "@/lib/pii/customer-login";
 import { repairSteps } from "@/lib/repair-calc";
 import { listRepairs, repairDefaults, type RepairRow } from "@/lib/repairs";
@@ -29,7 +31,8 @@ export default function RepairsPage() {
 async function Repairs() {
   const viewer = await requireInbox("/repairs");
   const [open, closed, base, company] = await Promise.all([listRepairs("open"), listRepairs("closed"), repairDefaults(), getCompanyProfile()]);
-  const emails = await customerEmails([...new Set(open.flatMap((r) => (r.customerId ? [r.customerId] : [])))]);
+  const customers = [...new Set(open.flatMap((r) => (r.customerId ? [r.customerId] : [])))];
+  const [emails, addresses] = await Promise.all([customerEmails(customers), returnAddresses(customers)]);
   const address = [company?.postalCode && `〒${company.postalCode}`, company?.address, company?.name].filter(Boolean).join("\n");
   const defaults = (r: RepairRow): StepDefaults => ({
     instructions: base.instructions ?? `次の住所へお送りください。\n\n${address || "（送り先の住所を書く）"}\n\n・送る前に、大切なデータの控えをお取りください。\n・製品が動かないように、緩衝材を入れて箱に詰めてください。`,
@@ -54,7 +57,7 @@ async function Repairs() {
       {open.map((r) => (
         <Card key={r.id} title={`${r.mgmtNo}　${r.symptom}`} aside={<Tag tone="amber">{label(repairStatusLabel, r.status)}</Tag>}>
           <div className="flex flex-col gap-4 px-5 py-4">
-            <Facts r={r} email={r.customerId ? (emails.get(r.customerId) ?? null) : null} />
+            <Facts r={r} email={r.customerId ? (emails.get(r.customerId) ?? null) : null} to={r.customerId ? (addresses.get(r.customerId) ?? null) : null} />
             <Steps version={`${r.status}-${r.approved}-${r.paid}-${r.amount}`} id={r.id} steps={repairSteps(r)} diagnosing={r.status === "diagnosing"} canNotify={r.customerId !== null && emails.has(r.customerId)} defaults={defaults(r)} />
           </div>
         </Card>
@@ -82,7 +85,7 @@ async function Repairs() {
   );
 }
 
-function Facts({ r, email }: { r: RepairRow; email: string | null }) {
+function Facts({ r, email, to }: { r: RepairRow; email: string | null; to: ReturnAddress | null }) {
   const inWarranty = r.warrantyEnd !== null && r.warrantyEnd >= todayJst(r.receivedAt);
   return (
     <>
@@ -122,6 +125,12 @@ function Facts({ r, email }: { r: RepairRow; email: string | null }) {
           <dt>受付</dt>
           <dd>{ymdHm(r.receivedAt)}</dd>
         </div>
+        {r.status !== "received" && (
+          <div>
+            <dt>返送先</dt>
+            <dd>{to ? `〒${to.postalCode} ${to.address}　${to.name} 様　${to.phone}` : email ? "まだ届いていない（お客様のページで聞いています）" : "届いた荷物の送り状を見る"}</dd>
+          </div>
+        )}
       </dl>
       {(r.approved || r.declined) && (
         <p className="text-sm">

@@ -35,6 +35,12 @@ describe("個人情報の取り扱い", () => {
       expect(all(privacyText(b, operator))).toContain("保管期間を経過した後は、速やかに削除"); // 期間が過ぎた分の約束は残す
     }
   });
+  it("修理で預かる返送先と、お問い合わせの内容を書いてある", () => {
+    for (const b of ["Zero-Craft", "LUXARC"]) {
+      expect(all(privacyText(b, operator))).toContain("お名前・ご住所・お電話番号（修理のお申し込み時のみ）");
+      expect(all(privacyText(b, operator))).toContain("お問い合わせおよび修理のお申し込みの内容");
+    }
+  });
   it("Cookie の日数は、実際の日数と同じ", () => {
     for (const b of ["Zero-Craft", "LUXARC"]) expect(all(privacyText(b, operator))).toContain(`Cookieの有効期間は${SESSION_DAYS}日間`);
   });

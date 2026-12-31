@@ -5,11 +5,12 @@ import { Card } from "@/components/ui";
 import { yen } from "@/lib/format";
 import { carrierLabel, label } from "@/lib/labels";
 import { customerStatus, repairSteps, SYMPTOMS } from "@/lib/repair-calc";
-import { answerEstimateAction, cancelRepairAction, repairAction, requestRepairAction, type RepairView } from "./actions";
+import { answerEstimateAction, cancelRepairAction, repairAction, requestRepairAction, saveAddressAction, type RepairView } from "./actions";
+import { AddressForm } from "./address";
 import { EmailLogin } from "./login";
 import { FAILED, input, plain, primary } from "./style";
 
-type Run = (act: () => Promise<{ ok: true } | { ok: false; message: string }>) => void;
+type Run = (act: () => Promise<{ ok: true } | { ok: false; message: string }>) => Promise<boolean>;
 
 /** 修理：メールアドレスを確かめた方が申し込み、返送までの様子を見る。見積への返事もここで受ける */
 export function RepairCard({ mgmtNo, serial, signedIn, reload }: { mgmtNo: string; serial: string | null; signedIn: boolean; reload: () => void }) {
@@ -47,19 +48,23 @@ function Repair({ mgmtNo, serial }: { mgmtNo: string; serial: string | null }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const run: Run = (act) =>
-    start(async () => {
-      try {
-        const r = await act();
-        setError(r.ok ? "" : r.message);
-        if (r.ok) await load();
-      } catch {
-        setError(FAILED);
-      }
-    });
+    new Promise((resolve) =>
+      start(async () => {
+        try {
+          const r = await act();
+          setError(r.ok ? "" : r.message);
+          if (r.ok) await load();
+          resolve(r.ok);
+        } catch {
+          setError(FAILED);
+          resolve(false);
+        }
+      }),
+    );
 
   return (
     <>
-      {view?.repair && <Status mgmtNo={mgmtNo} serial={serial} r={view.repair} pending={pending} run={run} />}
+      {view?.repair && <Status mgmtNo={mgmtNo} serial={serial} r={view.repair} address={view.address} pending={pending} run={run} />}
       {view && view.refusal === null && <Request mgmtNo={mgmtNo} serial={serial} pending={pending} run={run} again={view.repair !== null} />}
       {view && !view.repair && view.refusal && <p>{view.refusal}</p>}
       {!view && !error && <p className="text-sm text-stone-600">読み込んでいます…</p>}
@@ -79,7 +84,7 @@ const Box = ({ title, children }: { title: string; children: ReactNode }) => (
   </section>
 );
 
-function Status({ mgmtNo, serial, r, pending, run }: { mgmtNo: string; serial: string | null; r: NonNullable<RepairView["repair"]>; pending: boolean; run: Run }) {
+function Status({ mgmtNo, serial, r, address, pending, run }: { mgmtNo: string; serial: string | null; r: NonNullable<RepairView["repair"]>; address: RepairView["address"]; pending: boolean; run: Run }) {
   const s = customerStatus(r);
   const steps = repairSteps(r);
   const [sure, setSure] = useState<"agree" | "decline" | "cancel" | null>(null);
@@ -93,6 +98,7 @@ function Status({ mgmtNo, serial, r, pending, run }: { mgmtNo: string; serial: s
         <p className="text-sm text-stone-600">症状：{r.symptom}</p>
       </div>
       {r.status === "awaiting_arrival" && r.instructions && <Box title="送り先と送り方">{r.instructions}</Box>}
+      {!["received", "returned", "cancelled"].includes(r.status) && <AddressForm saved={address} pending={pending} onSave={(a) => run(() => saveAddressAction(mgmtNo, serial, a))} />}
       {r.estimate && r.amount !== null && r.status !== "cancelled" && (
         <Box title="お見積もり">
           <span className="block text-xl font-bold">{yen(r.amount)}（税込）</span>

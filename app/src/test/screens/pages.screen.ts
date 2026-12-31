@@ -320,6 +320,12 @@ describe("お客様が、シールの QR から開くページ", () => {
       ).toEqual([]);
       expect(
         await phone(`/r/${old}`, async (page) => {
+          await page.getByLabel("お名前").fill("ダミー 太郎");
+          await page.getByLabel("郵便番号").fill("0000000");
+          await page.getByLabel(/^ご住所/).fill("ダミー県ダミー市1-2-3");
+          await page.getByLabel("お電話番号").fill("00000000000");
+          await page.getByRole("button", { name: "返送先を送る" }).click();
+          await page.getByRole("region", { name: "返送先" }).getByText("ダミー県ダミー市1-2-3").waitFor();
           await page.getByRole("region", { name: "お見積もり" }).getByText("11,000円").waitFor();
           await page.getByRole("button", { name: "この内容で修理を依頼する" }).click();
           await page.getByRole("button", { name: "はい" }).click();
@@ -328,6 +334,7 @@ describe("お客様が、シールの QR から開くページ", () => {
       ).toEqual([]);
       expect(
         await staffStep(async (card, page) => {
+          await card.getByText("〒000-0000 ダミー県ダミー市1-2-3").waitFor();
           await card.getByRole("button", { name: "入金を確かめた" }).click();
           await card.getByRole("button", { name: "修理を始める" }).click();
           await card.getByLabel("直した内容").fill("ダミー：電源を交換しました。");
