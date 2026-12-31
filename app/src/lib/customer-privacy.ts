@@ -6,8 +6,8 @@ export type PrivacySection = { title: string; body: (string | string[])[] };
 export type PrivacyText = { intro: string; sections: PrivacySection[] };
 export type Operator = { name: string; representative: string | null } | null;
 
-const COLLECTED = ["メールアドレス", "注文番号", "製品情報（管理番号・製造番号・機種名）", "製品登録日時およびログイン日時", "お名前・ご住所・お電話番号（修理のお申し込み時のみ）", "お問い合わせおよび修理のお申し込みの内容"];
-const PURPOSES = ["ご本人の確認および認証", "製品登録情報および保証期間の管理", "お問い合わせ、修理その他のアフターサポートへの対応およびこれらに伴うご連絡"];
+const COLLECTED = ["メールアドレス", "注文番号", "ご注文の内容、配送の追跡番号", "製品情報（管理番号・製造番号・機種名）", "製品登録日時およびログイン日時", "お名前・ご住所・お電話番号（修理のお申し込み時のみ）", "お問い合わせおよび修理のお申し込みの内容"];
+const PURPOSES = ["ご本人の確認および認証", "ご注文の確認、制作状況および発送のご案内", "製品登録情報および保証期間の管理", "お問い合わせ、修理その他のアフターサポートへの対応およびこれらに伴うご連絡"];
 const CONTACTS = ["本サービス内のお問い合わせフォーム", "製品をご購入いただいた販売店のお問い合わせ窓口"];
 const NO_ADS = "なお、広告宣伝や販売促進を目的としたメールの配信には利用いたしません。";
 const GOOGLE = "また、データの保管およびメールの送信にあたり、Googleが提供するクラウドサービスを利用しています。";
@@ -18,7 +18,7 @@ const COOKIE = "本サービスでは、ログイン状態の維持を目的と�
 export function privacyText(brand: string, operator: Operator): PrivacyText | null {
   if (brand === "Zero-Craft") {
     return {
-      intro: "Zero-Craftは、製品登録に際して取得するお客様の個人情報を、以下のとおり適切に取り扱います。",
+      intro: "Zero-Craftは、ご注文および製品登録に際して取得するお客様の個人情報を、以下のとおり適切に取り扱います。",
       sections: [
         { title: "1. 取得する個人情報", body: ["製品登録および本サービスのご利用に際し、以下の情報を取得します。", COLLECTED] },
         { title: "2. 個人情報の利用目的", body: ["取得した個人情報は、以下の目的に限り利用します。", PURPOSES, NO_ADS] },
@@ -38,7 +38,7 @@ export function privacyText(brand: string, operator: Operator): PrivacyText | nu
   }
   if (!operator?.representative) return null;
   return {
-    intro: `${brand}を運営する${operator.name}（以下「当社」といいます。）は、お客様の個人情報の保護を重要な責務と認識し、個人情報の保護に関する法律その他の関係法令を遵守するとともに、製品登録に際して取得する個人情報を以下のとおり適切に取り扱います。`,
+    intro: `${brand}を運営する${operator.name}（以下「当社」といいます。）は、お客様の個人情報の保護を重要な責務と認識し、個人情報の保護に関する法律その他の関係法令を遵守するとともに、ご注文および製品登録に際して取得する個人情報を以下のとおり適切に取り扱います。`,
     sections: [
       { title: "1. 取得する個人情報", body: ["当社は、製品登録および本サービスのご利用に際し、以下の情報を取得します。", COLLECTED] },
       { title: "2. 個人情報の利用目的", body: ["当社は、取得した個人情報を以下の目的に限り利用します。", PURPOSES, NO_ADS] },

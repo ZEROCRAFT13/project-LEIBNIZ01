@@ -197,7 +197,7 @@ describe("お客様が、シールの QR から開くページ", () => {
   });
 
   it("受付を始めると、本人確認のあと、注文番号で登録できる。個人情報の取り扱いも開ける（スマホの幅）", async () => {
-    expect(await guest("/r/privacy", ["Zero-Craftは、製品登録に際して", "7. お問い合わせ窓口"])).toMatchObject({ headings: ["個人情報の取り扱いについて"], overflow: 0, problems: [] });
+    expect(await guest("/r/privacy", ["Zero-Craftは、ご注文および製品登録に際して", "ご注文の内容、配送の追跡番号", "ご注文の確認、制作状況および発送のご案内", "7. お問い合わせ窓口"])).toMatchObject({ headings: ["個人情報の取り扱いについて"], overflow: 0, problems: [] });
     const setOpen = (v: string) => withActor({ kind: "system" }, (c) => c.query(`UPDATE core.settings SET value = $1::jsonb WHERE key = 'registration_open_date'`, [v]));
     await setOpen(`"${todayJst()}"`);
     const orderNo = "503-0000000-0000777";
