@@ -1,0 +1,9 @@
+/* お客様に渡す紙（納品書・検査成績書）の書体。article に customer-paper を付ける。
+   番号・金額も本文と同じ書体にする（等幅の IBM Plex Mono は太字を同梱していないので、太字にするとにじむ） */
+@import "@fontsource/noto-sans-jp/400.css";
+@import "@fontsource/noto-sans-jp/700.css";
+
+.customer-paper,
+.customer-paper .font-mono {
+  font-family: "Noto Sans JP", "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif;
+}
