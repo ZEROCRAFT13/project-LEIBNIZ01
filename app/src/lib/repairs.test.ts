@@ -1,10 +1,14 @@
 // 修理の受付から返送まで（テスト用 DB。お客様はすべて作ったダミー）
+import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getPool, query, withActor } from "@/lib/db";
+import { gmailConfigFromEnv } from "@/lib/gmail/client";
+import { saveGmailConnection } from "@/lib/gmail/connection";
 import { eraseCustomerOf } from "@/lib/pii/customer-erase";
 import { findCustomer } from "@/lib/pii/customer-login";
 import { endPiiPool } from "@/lib/pii/db";
 import { postInquiry } from "@/lib/pii/page-inquiry";
+import { sendRepairNotice } from "@/lib/pii/repair-notice";
 import { customerTokenForTest } from "@/lib/pii/test-login";
 import { customerStatus, parseAmount, repairNotice, repairSteps, type RepairState } from "@/lib/repair-calc";
 import { answerEstimate, cancelMyRepair, checkStalledRepairs, createRepair, myRepair, repairRefusal, requestRepair, stepRepair } from "@/lib/repairs";
@@ -100,6 +104,27 @@ describe("修理の受付から返送まで", () => {
     expect(await go("ship", ship)).toBe(true);
     expect(await unitStatus()).toBe(before);
     expect(await myRepair(me, unit)).toMatchObject({ status: "returned", amount: 12000, result: "電源を交換しました。", carrier: "yamato" });
+  });
+
+  it("知らせるメールは、人が進めたときだけ。送れない設定なら false", async () => {
+    const none = { config: null, inboxAddresses: null };
+    expect(await sendRepairNotice({ kind: "system" }, (await ticket()).id, none, "https://app.dummy.test")).toBe(false);
+    expect(await sendRepairNotice(staff, (await ticket()).id, none, "https://app.dummy.test")).toBe(false);
+    const config = gmailConfigFromEnv({ GOOGLE_CLIENT_ID: "cid", GOOGLE_CLIENT_SECRET: "cs", GMAIL_TOKEN_KEY: randomBytes(32).toString("base64"), AUTH_ALLOWED_DOMAIN: "zerobit.example" })!;
+    await saveGmailConnection(staff.userId, config, "RT", "support@zerobit.example", true);
+    const sent: string[] = [];
+    const f = (async (url: string | URL, init?: RequestInit) => {
+      if (String(url).includes("/messages/send")) sent.push(Buffer.from((JSON.parse(String(init?.body)) as { raw: string }).raw, "base64url").toString("utf8"));
+      return new Response(JSON.stringify({ access_token: "AT", id: "5e00000000000001", sendAs: [{ sendAsEmail: "support@zerobit.example", verificationStatus: "accepted" }] }));
+    }) as unknown as typeof fetch;
+    const deps = { config, inboxAddresses: ["support@zerobit.example"], f };
+    expect(await sendRepairNotice({ kind: "system" }, (await ticket()).id, deps, "https://app.dummy.test")).toBe(false);
+    expect(sent).toHaveLength(0);
+    expect(await sendRepairNotice(staff, (await ticket()).id, deps, "https://app.dummy.test")).toBe(true);
+    expect(sent[0]).toContain("To: dummy.one@example.com");
+    const body = Buffer.from(sent[0].split("\r\n\r\n")[1], "base64").toString("utf8");
+    expect(body).toContain("いまの状況：お返ししました");
+    expect(body).not.toMatch(/12000|0000-1111/); // 金額と送り状番号は入れない
   });
 
   it("見積を断られたら、修理をせずに返す。人が受けた修理は、登録した人だけに見える", async () => {

@@ -7,6 +7,7 @@ import { buildReplyMime, canSendAs, newMessageId } from "@/lib/pii/reply-calc";
 
 // お客様への新しいメールを1通送る。呼んでよいのは、CLAUDE.md ルール4で許したものだけ：
 //   ・お客様が自分で頼んだ確認コード（customer-login） ・人が「承認して送る」を押した返信のお知らせ（page-inquiry）
+//   ・人が「メールで知らせる」に印を付けて進めた、修理の状況のお知らせ（repair-notice）
 // アドレスと本文は、ログ・エラーの文に出さない
 
 export type MailDeps = { config: GmailConfig | null; inboxAddresses: string[] | null; f?: Fetch };
