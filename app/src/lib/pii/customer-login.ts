@@ -1,12 +1,12 @@
 import "server-only";
 import { createHash, createHmac, randomBytes, randomInt } from "node:crypto";
 import { customerBrandName } from "@/lib/brand";
-import { getGmailConnection, getGmailAccess } from "@/lib/gmail/connection";
-import { gmailGet, gmailSend, type Fetch, type GmailConfig } from "@/lib/gmail/client";
+import type { GmailConfig } from "@/lib/gmail/client";
+import { getGmailConnection } from "@/lib/gmail/connection";
 import { decryptPii, encryptPii, hashPii, type PiiKeys } from "@/lib/pii/crypto";
+import { mailToCustomer, type MailDeps as Mail } from "@/lib/pii/customer-mail";
 import { CODE_ATTEMPTS, CODE_MINUTES, codeMail, parseCode, parseCustomerEmail, SEND_LIMITS, SESSION_DAYS } from "@/lib/pii/customer-login-calc";
 import { piiKeys, piiQuery, piiReady, withPiiActor } from "@/lib/pii/db";
-import { buildReplyMime, canSendAs, newMessageId } from "@/lib/pii/reply-calc";
 
 // お客様の本人確認（仕様書 F4）。メールに届く6桁のコードで確かめ、お客様用のログインを作る。
 //   ・確認コードのメールは、CLAUDE.md ルール4の例外（代表が承認した定型文だけを自動で送る）
@@ -15,7 +15,7 @@ import { buildReplyMime, canSendAs, newMessageId } from "@/lib/pii/reply-calc";
 
 const SYSTEM = { kind: "system" } as const;
 type Result = { ok: true } | { ok: false; message: string };
-export type MailDeps = { config: GmailConfig | null; inboxAddresses: string[] | null; f?: Fetch; code?: string };
+type MailDeps = Mail & { code?: string };
 
 const codeHash = (keys: PiiKeys, emailHash: Buffer, code: string) =>
   createHmac("sha256", keys.hash).update("customer-code:").update(emailHash).update(code).digest();
@@ -30,12 +30,8 @@ export async function customerLoginReady(config: GmailConfig | null): Promise<bo
 export async function requestCode(unitId: number, rawEmail: unknown, deps: MailDeps): Promise<Result> {
   const email = parseCustomerEmail(rawEmail);
   if (!email) return { ok: false, message: "メールアドレスの形を確かめてください。" };
-  const { config, inboxAddresses } = deps;
-  const f = deps.f ?? fetch;
   const failed = { ok: false as const, message: "確認コードを送れませんでした。時間をおいて、もう一度お試しください。" };
-  const conn = config && piiReady() && (await getGmailConnection());
-  if (!config || !conn || !conn.canSend) return failed;
-  const from = inboxAddresses?.[0] ?? conn.email;
+  if (!(await customerLoginReady(deps.config))) return failed;
 
   const keys = piiKeys();
   const emailHash = hashPii(keys, email);
@@ -68,27 +64,7 @@ export async function requestCode(unitId: number, rawEmail: unknown, deps: MailD
   if (made.limited !== undefined) return { ok: false, message: made.limited };
 
   // 送れなかったコードも行は残す（送れない間に、何度も頼まれ続けないように回数に数える）
-  try {
-    const access = await getGmailAccess(config, SYSTEM, f);
-    if (!access.ok) return failed;
-    if (!canSendAs(await gmailGet(access.accessToken, "/settings/sendAs", {}, f), from)) return failed;
-    const now = new Date();
-    const mail = codeMail(customerBrandName(), code);
-    const raw = buildReplyMime({
-      from,
-      to: email,
-      subject: mail.subject,
-      messageId: newMessageId(config.domain, randomBytes(12).toString("hex"), now),
-      inReplyTo: null,
-      references: null,
-      date: now,
-      body: mail.body,
-    });
-    const sent = await gmailSend(access.accessToken, raw, null, f);
-    return sent.sent ? { ok: true } : failed;
-  } catch {
-    return failed; // エラーの中身（アドレスが入るかもしれない）は出さない
-  }
+  return (await mailToCustomer(SYSTEM, deps, email, codeMail(customerBrandName(), code))) ? { ok: true } : failed;
 }
 
 /** 確認コードを確かめ、合えばお客様用のログインを作る。初めてのアドレスなら、お客様の記録も作る */

@@ -105,10 +105,11 @@ async function Dashboard({ searchParams }: { searchParams: PageProps<"/">["searc
 /** 返信待ち（受信箱）。件数だけで、件名・相手は出さない */
 async function InboxWaiting() {
   const c = await inboxCounts();
-  const total = c.needsReply.amazon + c.needsReply.gmail + c.needsReply.line;
+  const total = Object.values(c.needsReply).reduce((a, b) => a + b, 0);
   const parts = [
     c.needsReply.amazon > 0 ? `Amazon ${c.needsReply.amazon}` : null,
     c.needsReply.gmail > 0 ? `Gmail ${c.needsReply.gmail}` : null,
+    c.needsReply.page > 0 ? `製品ページ ${c.needsReply.page}` : null,
     c.needsReply.line > 0 ? `LINE ${c.needsReply.line}` : null,
   ].filter(Boolean);
   return (
@@ -122,7 +123,7 @@ async function InboxWaiting() {
           {c.overdue > 0 && <span className="ml-2 font-bold text-[#8a1c12]">期限切れ {c.overdue}件</span>}
         </div>
       </div>
-      <Link href={c.needsReply.amazon > 0 || c.needsReply.gmail === 0 ? "/inbox?ch=amazon" : "/inbox?ch=gmail"} className="text-sm">
+      <Link href={`/inbox?ch=${(["amazon", "gmail", "page"] as const).find((x) => c.needsReply[x] > 0) ?? "amazon"}`} className="text-sm">
         受信箱を開く
       </Link>
     </section>

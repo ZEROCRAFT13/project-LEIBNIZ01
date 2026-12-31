@@ -17,7 +17,7 @@ export async function SideNav() {
   const tasks = viewer.kind === "worker" ? null : await countOpenTasks(viewer.roles);
   const inbox = canInbox(viewer) ? await inboxCounts() : null;
   const requests = inbox ? await countOpenRequests() : 0;
-  const inboxOpen = inbox ? inbox.needsReply.amazon + inbox.needsReply.gmail + inbox.needsReply.line : 0;
+  const inboxOpen = inbox ? Object.values(inbox.needsReply).reduce((a, b) => a + b, 0) : 0;
   const adProposals = canAds(viewer) ? await countOpenProposals() : null;
   const groups: NavGroup[] =
     viewer.kind === "worker"
