@@ -2,6 +2,7 @@
 //   代表：エラーにならず、決まった見出しが出て、PC の幅で横にはみ出さない
 //   組立担当：組立とシールだけを開ける。ほかの画面は開けず、組立に回る。スマホで使う組立は、スマホの幅で開く（シールは事務所の PC で刷る）
 // 画面を足したら、SCREENS に足す。落ちたときに名前で分かるよう、1画面を1件にする
+import type { Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getPool, query, withActor } from "@/lib/db";
 import { todayJst } from "@/lib/format";
@@ -203,6 +204,68 @@ describe("お客様が、シールの QR から開くページ", () => {
       expect(problems).toEqual([]);
     } finally {
       await setOpen("null");
+    }
+  });
+
+  it("注文番号が分からない方・古いシールの方は、申し込んで、社内で認めると登録される（スマホの幅）", async () => {
+    const sys = (sql: string, params: unknown[] = []) => withActor({ kind: "system" }, (c) => c.query(sql, params));
+    const [gift, old] = ["ZB-2703-0001", "ZB-2703-0002"];
+    await sys(
+      `INSERT INTO core.units (mgmt_no, sku_id, status, shipped_at, ship_destination, label_printed_at)
+       SELECT n, k.id, 'at_fba', now() - interval '20 days', 'fba', now() - interval '21 days' FROM unnest($1::text[]) n, core.skus k WHERE k.code = 'ZB-G5070-R7'`,
+      [[gift, old]],
+    );
+    await sys(`UPDATE core.units SET label_printed_serial = product_serial WHERE mgmt_no = $1`, [gift]);
+    await sys(`UPDATE core.settings SET value = $1::jsonb WHERE key = 'registration_open_date'`, [JSON.stringify(todayJst())]);
+    try {
+      const [u] = await query<{ id: number; s: string }>("SELECT id, product_serial AS s FROM core.units WHERE mgmt_no = $1", [gift]);
+      const [o] = await query<{ id: number }>("SELECT id FROM core.users WHERE email = 'owner@zerobit.example'");
+      const token = await customerTokenForTest(o.id, u.id, "dummy.gift@example.com");
+      const phone = (path: string, act: (page: Page) => Promise<void>) =>
+        screens.operate(
+          screens.visitor,
+          path,
+          async (page) => {
+            await page.context().addCookies([{ name: "zb_customer", value: token, url: `${new URL(page.url()).origin}/r` }]);
+            await page.reload({ waitUntil: "networkidle" });
+            await act(page);
+          },
+          { width: 390 },
+        );
+      const apply = async (page: Page) => {
+        await page.getByRole("button", { name: "確かめてもらう" }).click();
+        await page.getByText("申し込みを受けました").waitFor();
+      };
+      expect(
+        await phone(`/r/${gift}#k=${u.s}`, async (page) => {
+          await page.getByRole("button", { name: /^注文番号が分からない方/ }).click();
+          await page.getByLabel("理由").selectOption("gift");
+          await apply(page);
+        }),
+      ).toEqual([]);
+      expect(
+        await phone(`/r/${old}`, async (page) => {
+          await page.getByText("シールに「S/N」がない方の製品登録").click();
+          await apply(page);
+        }),
+      ).toEqual([]);
+      expect(
+        await screens.operate(screens.owner, "/registrations", async (page) => {
+          await page.getByText("dummy.gift@example.com").first().waitFor();
+          for (let left = 2; left > 0; left--) {
+            await page.getByLabel("または、確かめた発送日").first().fill(todayJst(new Date(Date.now() - 5 * 86_400_000)));
+            await page.getByLabel(/^確かめたこと/).first().fill("ダミーの写真で確認");
+            await page.getByRole("button", { name: "認める" }).first().click();
+            await page.getByRole("button", { name: "認める" }).nth(left - 1).waitFor({ state: "detached" });
+          }
+          await page.getByText("確かめる申し込みはありません").waitFor();
+        }),
+      ).toEqual([]);
+      // 登録した本人は、製品シリアルのない古いシールでも中身が見られる
+      expect(await phone(`/r/${old}`, (page) => page.getByText("製品登録済み").waitFor())).toEqual([]);
+    } finally {
+      await sys(`UPDATE core.settings SET value = 'null' WHERE key = 'registration_open_date'`);
+      await screens.visitor.clearCookies();
     }
   });
 

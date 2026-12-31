@@ -37,7 +37,11 @@ export async function productUnitId(rawMgmtNo: unknown, rawSerial: unknown): Pro
 /** 管理番号と製品シリアルの両方が合うときだけ返す。どちらがちがうかは区別しない */
 export async function productDetail(rawMgmtNo: unknown, rawSerial: unknown, today: string = todayJst()): Promise<ProductDetail | null> {
   const id = await productUnitId(rawMgmtNo, rawSerial);
-  if (id === null) return null;
+  return id === null ? null : unitDetail(id, today);
+}
+
+/** 個体の中身。呼ぶ側で、製品シリアルが合うか、登録した本人かを確かめてから使う */
+export async function unitDetail(id: number, today: string = todayJst()): Promise<ProductDetail | null> {
   const [u] = await query<{ id: number; name: string; end: string | null; via_fba: boolean; registered: boolean; registration: "pending" | "failed" | null; open: boolean; extension: string | null }>(
     `SELECT u.id, s.name, w.warranty_end AS "end",
             (u.ship_destination IS NOT DISTINCT FROM 'fba' OR coalesce(o.is_fba, false)) AS via_fba,
