@@ -129,6 +129,11 @@ async function InspectionUnit({ params }: { params: PageProps<"/inspection/[mgmt
         </>
       )}
 
+      {view.passed.includes("software") && (
+        <Link href={`/inspection/${view.mgmtNo}/report`} className="flex h-11 items-center justify-center rounded-md border border-blue-800 bg-white text-sm font-bold text-blue-800">
+          検査成績書を刷る（箱に入れる紙）
+        </Link>
+      )}
       {current.length > 0 && <Records title="今回の検品の記録" records={current} />}
       {older.length > 0 && <Records title="前の回（組立に戻す前）の記録" records={older} collapsed />}
       {viewer.kind === "user" && (

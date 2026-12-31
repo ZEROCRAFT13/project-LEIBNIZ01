@@ -8,6 +8,7 @@ import { startUnit } from "@/lib/assembly";
 import { MAX_CODE_FAILURES, currentBenchmark, startBenchmark } from "@/lib/benchmark";
 import { getPool, query } from "@/lib/db";
 import { getInspection, getInspectionSettings, recordInspection } from "@/lib/inspection";
+import { getInspectionReport } from "@/lib/inspection-report";
 
 let sato: number;
 let takahashi: number;
@@ -146,8 +147,30 @@ describe("②の記録に使う", () => {
   });
 });
 
-it("コードのまちがいが続いたら、正しいコードも止める", async () => {
-  const code = await start();
+it("検査成績書は②に合格してから。検品した人・メモ・上限超えの理由は載らない。組立に戻したら刷れない", async () => {
+  expect(await getInspectionReport(unit)).toBeNull();
+  await result(post({ parts: {}, results: [{ metric: "cpu_max_c", value: 95 }, { metric: "ssd_seq_read", value: 7000, toolVersion: "DiskSpd 2.2", conditions: "1MiB" }, { metric: "stress_minutes", value: 60 }] }, await token()));
+  const { checklist } = await getInspectionSettings();
+  const r = await recordInspection(takahashi, unit, "software", {
+    result: "pass",
+    checks: checklist.software.map((i) => (i.na ? "na" : "ok")),
+    benchmarkRunId: String((await currentBenchmark(unit))!.id),
+    warningReason: "ひみつの理由",
+    note: "ひみつのメモ",
+  });
+  expect(r).toMatchObject({ ok: true });
+  const report = await getInspectionReport(unit.toLowerCase());
+  expect(report).toMatchObject({
+    mgmtNo: unit,
+    checks: [{ label: "メモリテスト" }, { label: "SSD の健康状態" }, { value: "60分 完了" }, { value: "95.0 ℃" }],
+    scores: [{ label: "SSD 連続読み込み", value: "7,000 MB/s", note: "DiskSpd 2.2・1MiB" }],
+  });
+  expect(JSON.stringify(report)).not.toMatch(/ひみつ|高橋|上限/);
+  await query("UPDATE core.units SET status = 'assembling' WHERE mgmt_no = $1", [unit]);
+  expect(await getInspectionReport(unit)).toBeNull();
+});
+
+it("コードのまちがいが続いたら、正しいかを見ずに止める", async () => {
   await query("INSERT INTO core.benchmark_code_failures (at) SELECT now() FROM generate_series(1, $1::int)", [MAX_CODE_FAILURES]);
-  expect((await claim(post({ code, version: "1.0.0" }))).status).toBe(429);
+  expect((await claim(post({ code: "ABCD2345", version: "1.0.0" }))).status).toBe(429);
 });

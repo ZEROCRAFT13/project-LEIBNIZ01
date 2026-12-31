@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { benchToken, comparePartWarnings, cpuModel, formatBenchCode, gpuModel, mergeAutoResults, metricText, parseBenchCode, parseBenchReport, type RegisteredPart } from "@/lib/benchmark-calc";
+import { benchToken, comparePartWarnings, cpuModel, formatBenchCode, gpuModel, mergeAutoResults, metricText, parseBenchCode, parseBenchReport, reportChecks, reportScores, type RegisteredPart } from "@/lib/benchmark-calc";
 
 const report = (results: unknown, parts: unknown = {}) => parseBenchReport({ parts, results });
 
@@ -105,5 +105,18 @@ describe("検品の記録に入れる", () => {
         { metric: "ssd_seq_read", value: null },
       ]),
     ).toEqual({ result: "pass", stressTestMinutes: "60", maxCpuTempC: "81.5", maxGpuTempC: "70", noiseDb: "38", benchNames: ["Cinebench マルチ", "3DMark"], benchScores: ["1200", "5"] });
+  });
+});
+
+describe("検査成績書の行", () => {
+  it("OK を付けた項目と、測った値だけを出す", () => {
+    const rows = reportChecks({ checklist: { "メモリテストでエラーなし": true, "SSD の健康状態が正常（CrystalDiskInfo など）": "na" }, stressTestMinutes: 60, maxCpuTempC: 81.5, maxGpuTempC: null });
+    expect(rows.map((r) => `${r.label} ${r.value}`)).toEqual(["メモリテスト エラーなし", "負荷試験 60分 完了", "検査中の CPU 最高温度 81.5 ℃"]);
+    expect(reportChecks({ checklist: { "メモリテストでエラーなし": false }, stressTestMinutes: null, maxCpuTempC: null, maxGpuTempC: null })).toEqual([]);
+  });
+  it("自動の点数には単位と条件、手の点数はそのまま", () => {
+    expect(
+      reportScores([{ name: "SSD 連続読み込み", score: 7012 }, { name: "3DMark", score: 22000 }], [{ metric: "ssd_seq_read", toolVersion: "DiskSpd 2.2", conditions: "1MiB Q8T1" }]),
+    ).toEqual([{ label: "SSD 連続読み込み", value: "7,012 MB/s", note: "DiskSpd 2.2・1MiB Q8T1" }, { label: "3DMark", value: "22,000", note: null }]);
   });
 });

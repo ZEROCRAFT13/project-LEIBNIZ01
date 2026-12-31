@@ -1,5 +1,5 @@
 import { normalizeCode } from "@/lib/codes";
-import type { InspectionRaw } from "@/lib/inspection-calc";
+import type { Benchmark, InspectionRaw } from "@/lib/inspection-calc";
 
 // 出荷前の自動検査（仕様書 F6）の、項目の一覧・コードの扱い・送られてきた結果の確かめ・部品の比べ方。DB は使わない。
 // 検査アプリ（bench/）が送る形は、ここで決める。決めていない項目や、おかしな値は受け取らない。
@@ -192,4 +192,41 @@ export function mergeAutoResults(raw: InspectionRaw, results: MetricValue[]): In
     benchNames: [...scores.map((s) => s.name), ...(raw.benchNames ?? [])],
     benchScores: [...scores.map((s) => s.score), ...(raw.benchScores ?? [])],
   };
+}
+
+// ---------------------------------------------------------------------
+// 検査成績書（お客様に渡す紙。仕様書 F13）
+// ---------------------------------------------------------------------
+
+export type ReportRow = { label: string; value: string; note: string | null };
+
+/** 「メモリテストでエラーなし」のような項目に OK を付けたか（項目の言葉は設定で変わるので、含む文字で探す） */
+const okItem = (checklist: Record<string, boolean | "na">, word: string) => Object.entries(checklist).some(([k, v]) => v === true && k.includes(word));
+
+/** 検査の結果の行。確かめていない・測っていないものは、行ごと出さない */
+export function reportChecks(r: {
+  checklist: Record<string, boolean | "na">;
+  stressTestMinutes: number | null;
+  maxCpuTempC: number | null;
+  maxGpuTempC: number | null;
+}): ReportRow[] {
+  const rows: ReportRow[] = [];
+  if (okItem(r.checklist, "メモリテスト")) rows.push({ label: "メモリテスト", value: "エラーなし", note: null });
+  if (okItem(r.checklist, "SSD の健康状態")) rows.push({ label: "SSD の健康状態", value: "正常", note: null });
+  if (r.stressTestMinutes !== null) rows.push({ label: "負荷試験", value: `${r.stressTestMinutes}分 完了`, note: null });
+  if (r.maxCpuTempC !== null) rows.push({ label: "検査中の CPU 最高温度", value: metricText("cpu_max_c", r.maxCpuTempC), note: null });
+  if (r.maxGpuTempC !== null) rows.push({ label: "検査中の GPU 最高温度", value: metricText("gpu_max_c", r.maxGpuTempC), note: null });
+  return rows;
+}
+
+/** 点数・速度の行。自動で測った項目には、単位と測った条件を付ける */
+export function reportScores(benchmarks: Benchmark[], results: { metric: string; toolVersion: string | null; conditions: string | null }[]): ReportRow[] {
+  return benchmarks.map(({ name, score }) => {
+    const auto = results.find((r) => METRICS[r.metric as Metric]?.label === name);
+    return {
+      label: name,
+      value: auto ? metricText(auto.metric as Metric, score) : score.toLocaleString("ja-JP"),
+      note: auto ? [auto.toolVersion, auto.conditions].filter(Boolean).join("・") || null : null,
+    };
+  });
 }

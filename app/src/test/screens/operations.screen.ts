@@ -220,6 +220,8 @@ it("②の検品で自動検査のコードを出し、結果が届くと、測�
     await page.getByLabel(/理由|メモ/).last().fill("画面のテスト");
     await page.getByRole("button", { name: /記録/ }).click();
     await page.getByRole("listitem").filter({ hasText: "自動検査" }).filter({ hasText: "CPU 81.5℃" }).waitFor();
+    await page.goto(new URL(`/inspection/${no}/report`, page.url()).href);
+    await page.getByRole("alert").filter({ hasText: "に合格すると刷れます" }).waitFor();
   });
 
   expect(problems).toEqual([]);
