@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Tag } from "@/components/ui";
 import type { DraftRow } from "@/lib/amazon-ads/create";
-import { MATCH_LABEL, SB_FORMAT_LABEL, SD_TACTIC_LABEL, SP_MATCH_LABEL, SP_SOURCE_LABEL, SP_TARGETING_NAME, sdTargetKey, sdTargetText, spTargetKey } from "@/lib/amazon-ads/create-calc";
+import { MATCH_LABEL, SB_FORMAT_LABEL, SD_TACTIC_LABEL, SP_MATCH_LABEL, SP_SOURCE_LABEL, SP_TARGETING_NAME, refineParts, sdTargetKey, sdTargetText, spTargetKey } from "@/lib/amazon-ads/create-calc";
 import { mainGroupListings } from "@/lib/amazon-ads/policy-calc";
 import { DraftButtons } from "../forms";
 import { yen } from "./yen";
@@ -137,7 +137,10 @@ export function DraftsSection({ drafts }: { drafts: { open: DraftRow[] } }) {
                             ・{SP_MATCH_LABEL[t.matchType]}
                           </>
                         ) : (
-                          <>カテゴリ {t.label || t.id}</>
+                          <>
+                            カテゴリ {t.label || t.id}
+                            {t.refine && `（${refineParts(t.refine).join("・")}）`}
+                          </>
                         )}
                         ・{yen(t.bid ?? d.defaultBid)}
                         {t.type === "asin" && t.label && <span className="ml-1 text-stone-500">{t.label}</span>}

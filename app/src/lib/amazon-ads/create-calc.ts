@@ -289,7 +289,9 @@ export type SpTargetSource = "amazon" | "own" | "competitor" | "manual";
 export const SP_SOURCE_LABEL: Record<SpTargetSource, string> = { amazon: "おすすめ", own: "自社", competitor: "競合", manual: "手入力" };
 export type SpTarget =
   | { type: "asin"; id: string; matchType: SpProductMatch; label: string; source: SpTargetSource; bid: number | null }
-  | { type: "category"; id: string; label: string; source: SpTargetSource; bid: number | null };
+  | { type: "category"; id: string; label: string; source: SpTargetSource; bid: number | null; refine?: CategoryRefine };
+/** カテゴリの絞り込み：価格帯（円）と、星の評価の下限（1〜4） */
+export type CategoryRefine = { priceMin?: number; priceMax?: number; ratingMin?: number };
 export const SP_TARGET_LIMITS = { max: 200, labelMax: 100 } as const;
 
 const SP_ASIN_RE = /^B0[0-9A-Z]{8}$/;
@@ -298,13 +300,37 @@ const SIMILAR_WORDS = new Set(["広げる", "拡張", "似た商品", "similar",
 const EXACT_WORDS = new Set(["その商品だけ", "完全", "exact"]);
 
 /** 同じ狙う先かを見分ける鍵（やり直しで二重に作らないため） */
-export const spTargetKey = (t: SpTarget) => (t.type === "asin" ? `asin:${t.matchType}:${t.id}` : `category:${t.id}`);
+export const spTargetKey = (t: SpTarget) => (t.type === "asin" ? `asin:${t.matchType}:${t.id}` : `category:${t.id}${t.refine ? `:${t.refine.priceMin ?? ""}-${t.refine.priceMax ?? ""}:${t.refine.ratingMin ?? ""}` : ""}`);
+
+/** 絞り込みの書き方（欄の1行と画面の表示で同じ）。例「価格100000-250000」「評価4以上」 */
+export function refineParts(r: CategoryRefine | undefined): string[] {
+  if (!r) return [];
+  return [
+    ...(r.priceMin !== undefined || r.priceMax !== undefined ? [`価格${r.priceMin ?? ""}-${r.priceMax ?? ""}`] : []),
+    ...(r.ratingMin !== undefined ? [`評価${r.ratingMin}以上`] : []),
+  ];
+}
+
+/** 絞り込みの1つ（「価格…」「評価…」）を読む。絞り込みの書き方でなければ null、値がおかしければ "bad" */
+function parseRefine(p: string): CategoryRefine | "bad" | null {
+  const price = /^価格\s*(\d*)円?\s*[-~〜]\s*(\d*)円?$/.exec(p);
+  if (price) {
+    const min = price[1] === "" ? undefined : Number(price[1]);
+    const max = price[2] === "" ? undefined : Number(price[2]);
+    if ((min === undefined && max === undefined) || (min ?? 0) > 10_000_000 || (max ?? 0) > 10_000_000 || (min !== undefined && max !== undefined && min >= max) || max === 0) return "bad";
+    return { ...(min !== undefined ? { priceMin: min } : {}), ...(max !== undefined ? { priceMax: max } : {}) };
+  }
+  const rating = /^評価\s*([0-9.]+)\s*以上$/.exec(p);
+  if (rating) return /^[1-4]$/.test(rating[1]) ? { ratingMin: Number(rating[1]) } : "bad";
+  return null;
+}
 
 /** 狙う先の1行の書き方（画面がおすすめから入れるときにも使う） */
 export function spTargetLine(t: SpTarget): string {
   const head = t.type === "asin" ? t.id : `カテゴリ:${t.id}`;
   const parts = [head];
   if (t.type === "asin" && t.matchType === "PRODUCT_SIMILAR") parts.push("広げる");
+  if (t.type === "category") parts.push(...refineParts(t.refine));
   if (t.bid !== null) parts.push(String(t.bid));
   const label = `[${SP_SOURCE_LABEL[t.source]}] ${t.label}`.trim();
   parts.push(label.replace(/[,，\t]/g, " "));
@@ -314,7 +340,7 @@ export function spTargetLine(t: SpTarget): string {
 /**
  * 狙う先の欄を読む。1行に1つ：
  *   「B0XXXXXXXX, 広げる（なくてよい）, 入札（なくてよい）, [おすすめ] メモ（なくてよい）」
- *   「カテゴリ:123456789, 入札（なくてよい）, [おすすめ] カテゴリ名（なくてよい）」
+ *   「カテゴリ:123456789, 価格100000-250000（なくてよい）, 評価4以上（なくてよい）, 入札（なくてよい）, [おすすめ] カテゴリ名（なくてよい）」
  * 「広げる」を書くと似た商品まで、書かなければその商品だけ。メモの頭の [おすすめ]・[自社]・[競合] はどこから来たか
  */
 export function parseSpTargetLines(text: string): { ok: true; targets: SpTarget[] } | { ok: false; message: string } {
@@ -329,8 +355,16 @@ export function parseSpTargetLines(text: string): { ok: true; targets: SpTarget[
     let matchType: SpProductMatch = "PRODUCT_EXACT";
     let bid: number | null = null;
     let label = "";
+    let refine: CategoryRefine | undefined;
     for (const p of parts.slice(1)) {
       if (!p) continue;
+      const rf = parseRefine(p);
+      if (rf === "bad") return { ok: false, message: `${i + 1}行目：絞り込みは「価格100000-250000」（片方だけでもよい）か「評価4以上」（1〜4）の形にしてください。` };
+      if (rf) {
+        if (!cat) return { ok: false, message: `${i + 1}行目：価格・評価の絞り込みは、カテゴリにだけ付けられます。` };
+        refine = { ...refine, ...rf };
+        continue;
+      }
       const low = p.toLowerCase();
       if (/^\d+$/.test(p.replace(/[円\s]/g, ""))) {
         bid = intIn(p, LIMITS.bidMin, LIMITS.bidMax);
@@ -349,7 +383,7 @@ export function parseSpTargetLines(text: string): { ok: true; targets: SpTarget[
       label = label.slice(m[0].length);
     }
     label = label.replace(/\s+/g, " ").trim().slice(0, SP_TARGET_LIMITS.labelMax);
-    const t: SpTarget = cat ? { type: "category", id: cat[1], label, source, bid } : { type: "asin", id: asin, matchType, label, source, bid };
+    const t: SpTarget = cat ? { type: "category", id: cat[1], label, source, bid, ...(refine ? { refine } : {}) } : { type: "asin", id: asin, matchType, label, source, bid };
     if (out.some((x) => spTargetKey(x) === spTargetKey(t))) return { ok: false, message: `${i + 1}行目：同じ狙う先が重なっています。` };
     out.push(t);
   }
@@ -367,6 +401,12 @@ export function selfTargets(targets: SpTarget[], advertisedAsins: string[]): str
   return targets.filter((t) => t.type === "asin" && own.has(t.id)).map((t) => t.id);
 }
 
+const refineBody = (r: CategoryRefine | undefined) => ({
+  ...(r?.priceMin !== undefined ? { productPriceGreaterThan: r.priceMin } : {}),
+  ...(r?.priceMax !== undefined ? { productPriceLessThan: r.priceMax } : {}),
+  ...(r?.ratingMin !== undefined ? { productRatingGreaterThan: r.ratingMin } : {}),
+});
+
 export function createProductTargetsBody(adGroupId: string, targets: SpTarget[], defaultBid: number) {
   return {
     targets: targets.map((t) => ({
@@ -379,7 +419,7 @@ export function createProductTargetsBody(adGroupId: string, targets: SpTarget[],
       targetDetails:
         t.type === "asin"
           ? { productTarget: { matchType: t.matchType, product: { productId: t.id }, productIdType: "ASIN" } }
-          : { productCategoryTarget: { productCategoryRefinement: { productCategoryRefinement: { productCategoryId: t.id } } } },
+          : { productCategoryTarget: { productCategoryRefinement: { productCategoryRefinement: { productCategoryId: t.id, ...refineBody(t.refine) } } } },
     })),
   };
 }

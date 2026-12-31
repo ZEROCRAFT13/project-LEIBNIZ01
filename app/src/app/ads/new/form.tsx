@@ -17,7 +17,7 @@ import { MainRoleField } from "./main-role-field";
 import { ListingPicker } from "./listing-picker";
 import { ProductTargetsSection } from "./product-targets";
 
-type Kind = "auto" | "manual" | "product" | "T00020" | "T00030" | "sb_video" | "sb_brand_video" | "sb_collection_manual" | "sb_collection_auto" | "sb_spotlight";
+export type Kind = "auto" | "manual" | "product" | "T00020" | "T00030" | "sb_video" | "sb_brand_video" | "sb_collection_manual" | "sb_collection_auto" | "sb_spotlight";
 const SB_NAME: Partial<Record<Kind, string>> = {
   sb_video: "SB動画",
   sb_brand_video: "SBブランド動画",
@@ -34,6 +34,7 @@ export function NewCampaignForm({
   month,
   capRoom,
   initial,
+  initialKind,
   sale,
 }: {
   listings: PickListing[];
@@ -41,11 +42,13 @@ export function NewCampaignForm({
   capRoom: number | null;
   /** 「マニュアルを作る」案から来たとき：マニュアル・出品・キーワードを入れておく */
   initial?: { listingIds: string[]; keywords: string } | null;
+  /** 種類を選んで開いたとき（「自社商品と想定敵の広告」から） */
+  initialKind?: Kind | null;
   /** 機種を選ぶセールから来たとき：終わる日時を目立たせる */
   sale?: boolean;
 }) {
   const [state, action, pending] = useActionState(saveDraftAction, null);
-  const [kind, setKind] = useState<Kind>(initial ? "manual" : "auto");
+  const [kind, setKind] = useState<Kind>(initialKind ?? (initial ? "manual" : "auto"));
   const targeting = kind === "auto" ? "auto" : kind === "product" ? "product" : "manual";
   const [targets, setTargets] = useState("");
   const isSd = kind === "T00020" || kind === "T00030";

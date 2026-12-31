@@ -397,6 +397,27 @@ describe("SP の商品ターゲティング（決め方）", () => {
 });
 
 
+describe("カテゴリの絞り込み", () => {
+  it("価格帯と評価を読み、書き戻し、Amazon に送る形にする", async () => {
+    const { parseSpTargetLines, spTargetLine, spTargetKey, createProductTargetsBody } = await import("./create-calc");
+    const line = "カテゴリ:123, 価格100000-250000, 評価4以上, 60, [おすすめ] デスクトップ";
+    const r = parseSpTargetLines(`${line}\nカテゴリ:123, 価格-90000`);
+    if (!r.ok) throw new Error(r.message);
+    expect(r.targets[0]).toEqual({ type: "category", id: "123", label: "デスクトップ", source: "amazon", bid: 60, refine: { priceMin: 100000, priceMax: 250000, ratingMin: 4 } });
+    expect(spTargetLine(r.targets[0])).toBe(line);
+    expect(new Set(r.targets.map(spTargetKey)).size).toBe(2);
+    expect(createProductTargetsBody("1", r.targets, 50).targets.map((t) => t.targetDetails)).toEqual([
+      { productCategoryTarget: { productCategoryRefinement: { productCategoryRefinement: { productCategoryId: "123", productPriceGreaterThan: 100000, productPriceLessThan: 250000, productRatingGreaterThan: 4 } } } },
+      { productCategoryTarget: { productCategoryRefinement: { productCategoryRefinement: { productCategoryId: "123", productPriceLessThan: 90000 } } } },
+    ]);
+  });
+
+  it("おかしな値・ASIN への絞り込みは断る", async () => {
+    const { parseSpTargetLines } = await import("./create-calc");
+    for (const l of ["カテゴリ:1, 価格200-100", "カテゴリ:1, 価格-", "カテゴリ:1, 評価5以上", "B0ZZRIVAL1, 評価4以上"]) expect(parseSpTargetLines(l).ok).toBe(false);
+  });
+});
+
 describe("手で足す広告グループ（追加設計書 6章）", () => {
   it("名前・出品（キャンペーンの出品の中から）・キーワードを確かめ、g1・g2… の順にする。空の欄は飛ばす", () => {
     const r = parseExtraGroupsForm(

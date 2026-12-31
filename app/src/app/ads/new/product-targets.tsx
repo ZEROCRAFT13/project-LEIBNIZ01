@@ -2,7 +2,7 @@
 
 import { startTransition, useActionState, useState } from "react";
 import { productRecAction } from "../actions";
-import { SP_MATCH_LABEL, spTargetLine, type SpProductMatch, type SpTarget } from "@/lib/amazon-ads/create-calc";
+import { SP_MATCH_LABEL, spTargetLine, type CategoryRefine, type SpProductMatch, type SpTarget } from "@/lib/amazon-ads/create-calc";
 
 // SP の商品ターゲティングの狙う先。欄に1行ずつ書く（候補から選んで入れられる）
 
@@ -12,6 +12,8 @@ export function ProductTargetsSection({ chosen, value, onChange }: { chosen: str
   const [rec, recRun, recPending] = useActionState(productRecAction, null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [match, setMatch] = useState<SpProductMatch>("PRODUCT_EXACT");
+  const [price, setPrice] = useState({ min: "", max: "" });
+  const [rating, setRating] = useState("");
   const toggle = (key: string, on: boolean) =>
     setPicked((cur) => {
       const next = new Set(cur);
@@ -21,8 +23,14 @@ export function ProductTargetsSection({ chosen, value, onChange }: { chosen: str
     });
   const addPicked = () => {
     if (!rec?.ok) return;
+    // 絞り込みは、欄に入れたカテゴリの行に書く（値の確かめは保存のとき）
+    const refine: CategoryRefine = {
+      ...(price.min ? { priceMin: Number(price.min) } : {}),
+      ...(price.max ? { priceMax: Number(price.max) } : {}),
+      ...(rating ? { ratingMin: Number(rating) } : {}),
+    };
     const targets: SpTarget[] = [
-      ...rec.categories.filter((c) => picked.has(`c:${c.id}`)).map((c): SpTarget => ({ type: "category", id: c.id, label: c.name, source: "amazon", bid: null })),
+      ...rec.categories.filter((c) => picked.has(`c:${c.id}`)).map((c): SpTarget => ({ type: "category", id: c.id, label: c.name, source: "amazon", bid: null, ...(Object.keys(refine).length > 0 ? { refine } : {}) })),
       ...rec.products.filter((p) => picked.has(`a:${p.asin}`)).map((p): SpTarget => ({ type: "asin", id: p.asin, matchType: match, label: p.theme, source: "amazon", bid: null })),
       ...rec.own.filter((o) => picked.has(`o:${o.asin}`)).map((o): SpTarget => ({ type: "asin", id: o.asin, matchType: match, label: `${o.skuCode} ${o.name}`, source: "own", bid: null })),
     ];
@@ -43,10 +51,10 @@ export function ProductTargetsSection({ chosen, value, onChange }: { chosen: str
           value={value}
           onChange={(e) => onChange(e.target.value)}
           className={`${input} font-mono text-xs leading-5`}
-          placeholder={"B0XXXXXXXX, [競合] メモ\nB0XXXXXXXX, 広げる, 40\nカテゴリ:123456789, [おすすめ] デスクトップパソコン"}
+          placeholder={"B0XXXXXXXX, [競合] メモ\nB0XXXXXXXX, 広げる, 40\nカテゴリ:123456789, 価格100000-250000, 評価4以上, [おすすめ] デスクトップパソコン"}
         />
         <span className="text-xs leading-5 text-stone-600">
-          ASIN か「カテゴリ:番号」。ASIN に「広げる」を付けると似た商品にも出します（付けなければその商品だけ）。数字は入札（円。なければ上の入札）。広告する商品が1つだけのときは、その商品そのものは狙えません。
+          ASIN か「カテゴリ:番号」。カテゴリには「価格100000-250000」「評価4以上」を付けて絞り込めます。ASIN に「広げる」を付けると似た商品にも出します（付けなければその商品だけ）。数字は入札（円。なければ上の入札）。広告する商品が1つだけのときは、その商品そのものは狙えません。
         </span>
       </label>
       <div className="flex flex-wrap items-center gap-3">
@@ -86,6 +94,22 @@ export function ProductTargetsSection({ chosen, value, onChange }: { chosen: str
           {rec.categories.length > 0 && (
             <fieldset className="flex flex-col gap-1">
               <legend className="font-bold">おすすめのカテゴリ</legend>
+              <div className="flex flex-wrap items-center gap-2">
+                価格
+                <input type="number" min={0} aria-label="価格の下限（円）" value={price.min} onChange={(e) => setPrice({ ...price, min: e.target.value })} className={`${input} w-28 text-right font-mono`} />
+                〜
+                <input type="number" min={1} aria-label="価格の上限（円）" value={price.max} onChange={(e) => setPrice({ ...price, max: e.target.value })} className={`${input} w-28 text-right font-mono`} />
+                円
+                <select aria-label="評価" value={rating} onChange={(e) => setRating(e.target.value)} className={input}>
+                  <option value="">評価は問わない</option>
+                  {[4, 3, 2, 1].map((n) => (
+                    <option key={n} value={n}>
+                      評価{n}以上
+                    </option>
+                  ))}
+                </select>
+                <span className="text-xs text-stone-600">の商品だけに絞って入れる（空なら絞らない）</span>
+              </div>
               <ul className="flex max-h-48 flex-col gap-1 overflow-y-auto">
                 {rec.categories.map((c) => (
                   <li key={c.id}>

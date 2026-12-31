@@ -12,7 +12,10 @@ export const metadata: Metadata = { title: "新しい広告" };
 
 // 新しい広告キャンペーンの下書き（仕様書 F14）。SP のオート・マニュアル、SD、SB（動画・コレクション・ストアスポットライト）。保存しても、承認するまで Amazon には何も作らない。
 
-type Search = Promise<{ listing?: string | string[]; kw?: string; sale?: string }>;
+// 種類を選んで開けるもの（「自社商品と想定敵の広告」のリンクから）
+const OPEN_KINDS = ["product", "T00030", "sb_video"] as const;
+
+type Search = Promise<{ listing?: string | string[]; kw?: string; sale?: string; kind?: string }>;
 
 export default function NewAdPage({ searchParams }: { searchParams: Search }) {
   return (
@@ -31,7 +34,8 @@ async function NewAd({ searchParams }: { searchParams: Search }) {
   const known = new Set(listings.map((l) => String(l.id)));
   const ids = (Array.isArray(sp.listing) ? sp.listing : sp.listing ? [sp.listing] : []).filter((id) => known.has(id)).slice(0, 50);
   const kw = typeof sp.kw === "string" ? sp.kw.slice(0, 20000).split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 200).join("\n") : "";
-  const initial = ids.length > 0 ? { listingIds: ids, keywords: kw } : null;
+  const initial = ids.length > 0 || kw !== "" ? { listingIds: ids, keywords: kw } : null;
+  const kind = OPEN_KINDS.find((k) => k === sp.kind) ?? null;
   return (
     <>
       <header className="flex flex-col gap-2">
@@ -48,7 +52,7 @@ async function NewAd({ searchParams }: { searchParams: Search }) {
           広告できる出品がありません。先に「設定 → Amazon の出品」で、読み込んだセラー SKU と ASIN を機種にひもづけてください。
         </p>
       ) : (
-        <NewCampaignForm listings={listings} month={todayJst().slice(0, 7)} capRoom={cs.cap === null ? null : Math.max(0, cs.cap - cs.used - cs.drafts)} initial={initial} sale={sp.sale === "1"} />
+        <NewCampaignForm listings={listings} month={todayJst().slice(0, 7)} capRoom={cs.cap === null ? null : Math.max(0, cs.cap - cs.used - cs.drafts)} initial={initial} initialKind={kind} sale={sp.sale === "1"} />
       )}
     </>
   );
