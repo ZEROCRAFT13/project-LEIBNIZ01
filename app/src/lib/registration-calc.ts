@@ -25,3 +25,14 @@ export function oneMonthLater(day: string): string {
 export function registrationDeadline(shippedOn: string, openedOn: string): string {
   return oneMonthLater(shippedOn < openedOn ? openedOn : shippedOn);
 }
+
+/** 人が確かめる登録の理由 */
+export const REQUEST_REASONS = ["gift", "no_order_no", "old_label", "transfer", "other"] as const;
+export type RequestReason = (typeof REQUEST_REASONS)[number];
+export const REQUEST_REASON_LABEL: Record<RequestReason, string> = {
+  gift: "ギフトでもらった",
+  no_order_no: "注文番号が分からない",
+  old_label: "シールに製品シリアル（S/N）がない",
+  transfer: "中古で買った・譲り受けた",
+  other: "そのほか",
+};

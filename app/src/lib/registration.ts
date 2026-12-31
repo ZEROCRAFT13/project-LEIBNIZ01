@@ -32,11 +32,12 @@ export type RegisterResult =
   /** 受付を始めていない */
   | "closed";
 
-type Unit = { id: number; skuId: number; status: string; destination: string | null; shippedAt: Date | null };
-type Link = { orderId: number; orderNo: string; isFba: boolean; status: string };
+/** 個体の行（registration-requests.ts でも使う） */
+export type Unit = { id: number; skuId: number; status: string; destination: string | null; shippedAt: Date | null };
+export type Link = { orderId: number; orderNo: string; isFba: boolean; status: string };
 type Match = { kind: "wait" } | { kind: "mismatch" } | { kind: "ok"; shippedOn: string; qty: number };
 
-const openedOn = async (c: PoolClient) => (await c.query<{ v: string | null }>(`SELECT value #>> '{}' AS v FROM core.settings WHERE key = 'registration_open_date'`)).rows[0]?.v ?? null;
+export const openedOn = async (c: PoolClient) => (await c.query<{ v: string | null }>(`SELECT value #>> '{}' AS v FROM core.settings WHERE key = 'registration_open_date'`)).rows[0]?.v ?? null;
 
 /** お客様の製品登録を受け付けているか */
 export async function registrationOpen(): Promise<boolean> {
@@ -44,7 +45,7 @@ export async function registrationOpen(): Promise<boolean> {
   return Boolean(r?.v && r.v <= todayJst()); // 今日の日付は、DB を読んだあとに見る（先に見ると、画面を前もって作るときに止まる）
 }
 
-async function linkOf(c: PoolClient, unitId: number): Promise<Link | null> {
+export async function linkOf(c: PoolClient, unitId: number): Promise<Link | null> {
   const r = await c.query<Link>(
     `SELECT o.id AS "orderId", o.external_order_no AS "orderNo", o.is_fba AS "isFba", o.status
        FROM core.order_units ou JOIN core.orders o ON o.id = ou.order_id WHERE ou.unit_id = $1 AND ou.unlinked_at IS NULL`,
@@ -54,7 +55,7 @@ async function linkOf(c: PoolClient, unitId: number): Promise<Link | null> {
 }
 
 /** FBA の個体と注文番号を、発送の記録と照らす。発送日は、保証の起算日（core.v_unit_warranty）と同じ決め方 */
-async function matchFba(c: PoolClient, unit: Unit, link: Link | null, orderNo: string): Promise<Match> {
+export async function matchFba(c: PoolClient, unit: Unit, link: Link | null, orderNo: string): Promise<Match> {
   if (link && link.orderNo !== orderNo) return { kind: "mismatch" };
   await c.query(`SELECT pg_advisory_xact_lock(hashtext('fba-order:' || $1))`, [orderNo]); // 同じ注文の2台を同時に登録しても台数を超えない
   const [o] = (
@@ -82,7 +83,7 @@ async function matchFba(c: PoolClient, unit: Unit, link: Link | null, orderNo: s
 }
 
 /** 照合できた FBA の注文と個体を結びつける。注文がまだなければ、発送の記録から作る（注文日と金額は空） */
-async function linkFba(c: PoolClient, unit: Unit, orderNo: string, qty: number): Promise<number> {
+export async function linkFba(c: PoolClient, unit: Unit, orderNo: string, qty: number): Promise<number> {
   let [o] = (await c.query<{ id: number }>(`SELECT id FROM core.orders WHERE channel = 'amazon' AND external_order_no = $1`, [orderNo])).rows;
   if (!o) {
     [o] = (
@@ -106,7 +107,45 @@ async function linkFba(c: PoolClient, unit: Unit, orderNo: string, qty: number):
   return o.id;
 }
 
-const UNIT = `id, sku_id AS "skuId", status, ship_destination AS destination, shipped_at AS "shippedAt"`;
+export const UNIT = `id, sku_id AS "skuId", status, ship_destination AS destination, shipped_at AS "shippedAt"`;
+
+type Saved = {
+  unitId: number;
+  customerId: number;
+  appliedAt: Date;
+  verification: "pending" | "verified" | "not_required";
+  orderId: number | null;
+  orderNo: string | null;
+  /** 人が確かめて認めたとき */
+  note?: string;
+  shipDate?: string | null;
+};
+
+/** 登録の行を書く（前の行が「失敗」「確認中」なら書き替える）。決まったら、同じ人の開いている申請を閉じる */
+export async function saveRegistration(c: PoolClient, r: Saved): Promise<void> {
+  await c.query(
+    `INSERT INTO core.product_registrations AS r (unit_id, customer_id, order_id, registered_at, verification, claimed_order_no, verification_note, confirmed_ship_date)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+     ON CONFLICT (unit_id) DO UPDATE SET customer_id = EXCLUDED.customer_id, order_id = EXCLUDED.order_id, registered_at = EXCLUDED.registered_at,
+       verification = EXCLUDED.verification, claimed_order_no = EXCLUDED.claimed_order_no, verification_note = EXCLUDED.verification_note,
+       confirmed_ship_date = EXCLUDED.confirmed_ship_date,
+       warranty_extension = CASE WHEN r.verification = 'failed' THEN EXCLUDED.warranty_extension ELSE r.warranty_extension END`,
+    [r.unitId, r.customerId, r.orderId, r.appliedAt, r.verification, r.orderNo, r.note ?? null, r.shipDate ?? null],
+  );
+  if (r.verification !== "pending") await closeRequests(c, r.unitId, r.customerId);
+}
+
+/** 注文番号で登録できたので、人が確かめる申請は要らなくなった */
+async function closeRequests(c: PoolClient, unitId: number, customerId: number): Promise<void> {
+  const [q] = (
+    await c.query<{ id: number }>(
+      `UPDATE core.registration_requests SET status = 'closed', decided_at = now() WHERE unit_id = $1 AND customer_id = $2 AND status = 'open' RETURNING id`,
+      [unitId, customerId],
+    )
+  ).rows;
+  const task = q && (await findOpenTask(c, "system", `registration-request:${q.id}`));
+  if (task) await completeTask(c, SYSTEM, task.id, "注文番号で登録できた");
+}
 
 export async function registerProduct(customerId: number, rawMgmtNo: unknown, rawSerial: unknown, rawOrderNo: unknown, now: Date = new Date()): Promise<RegisterResult> {
   const no = typeof rawMgmtNo === "string" ? rawMgmtNo.toUpperCase() : "";
@@ -132,14 +171,8 @@ export async function registerProduct(customerId: number, rawMgmtNo: unknown, ra
     if (!unit.shippedAt || !unit.destination) return "not_shipped";
     // 確認中のまま注文番号を入れ直しても、はじめに申し込んだ日で決める
     const appliedAt = live?.at ?? now;
-    const save = (verification: string, orderId: number | null, orderNo: string | null) =>
-      c.query(
-        `INSERT INTO core.product_registrations AS r (unit_id, customer_id, order_id, registered_at, verification, claimed_order_no) VALUES ($1, $2, $3, $4, $5, $6)
-         ON CONFLICT (unit_id) DO UPDATE SET customer_id = EXCLUDED.customer_id, order_id = EXCLUDED.order_id, registered_at = EXCLUDED.registered_at,
-           verification = EXCLUDED.verification, claimed_order_no = EXCLUDED.claimed_order_no, verification_note = NULL,
-           warranty_extension = CASE WHEN r.verification = 'failed' THEN EXCLUDED.warranty_extension ELSE r.warranty_extension END`,
-        [unit.id, customerId, orderId, appliedAt, verification, orderNo],
-      );
+    const save = (verification: Saved["verification"], orderId: number | null, orderNo: string | null) =>
+      saveRegistration(c, { unitId: unit.id, customerId, appliedAt, verification, orderId, orderNo });
 
     const link = await linkOf(c, unit.id);
     if (unit.status === "returned" || unit.status === "scrapped" || link?.status === "returned" || link?.status === "cancelled") return "needs_person";
@@ -184,8 +217,8 @@ export async function settlePendingRegistrations(now: Date = new Date()): Promis
     const done = await withActor(SYSTEM, async (c): Promise<keyof typeof sum | null> => {
       const [unit] = (await c.query<Unit & { mgmtNo: string }>(`SELECT ${UNIT}, mgmt_no AS "mgmtNo" FROM core.units WHERE id = $1 FOR UPDATE`, [unitId])).rows;
       const [r] = (
-        await c.query<{ orderNo: string; at: Date }>(
-          `SELECT claimed_order_no AS "orderNo", registered_at AS at FROM core.product_registrations WHERE id = $1 AND verification = 'pending'`,
+        await c.query<{ orderNo: string; at: Date; customerId: number }>(
+          `SELECT claimed_order_no AS "orderNo", registered_at AS at, customer_id AS "customerId" FROM core.product_registrations WHERE id = $1 AND verification = 'pending'`,
           [id],
         )
       ).rows;
@@ -210,6 +243,7 @@ export async function settlePendingRegistrations(now: Date = new Date()): Promis
       if (hit) {
         const orderId = link?.orderId ?? (await linkFba(c, unit, r.orderNo, hit.qty));
         await c.query(`UPDATE core.product_registrations SET verification = 'verified', order_id = $2 WHERE id = $1`, [id, orderId]);
+        await closeRequests(c, unitId, r.customerId);
       } else {
         await c.query(`UPDATE core.product_registrations SET verification = 'failed', verification_note = $2 WHERE id = $1`, [
           id,
