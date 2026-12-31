@@ -46,7 +46,7 @@ export function ProductTargetsSection({ chosen, value, onChange }: { chosen: str
           placeholder={"B0XXXXXXXX, [競合] メモ\nB0XXXXXXXX, 広げる, 40\nカテゴリ:123456789, [おすすめ] デスクトップパソコン"}
         />
         <span className="text-xs leading-5 text-stone-600">
-          ASIN か「カテゴリ:番号」。ASIN に「広げる」を付けると似た商品にも出します（付けなければその商品だけ）。数字は入札（円。なければ上の入札）。広告する商品そのものは狙えません。
+          ASIN か「カテゴリ:番号」。ASIN に「広げる」を付けると似た商品にも出します（付けなければその商品だけ）。数字は入札（円。なければ上の入札）。広告する商品が1つだけのときは、その商品そのものは狙えません。
         </span>
       </label>
       <div className="flex flex-wrap items-center gap-3">
