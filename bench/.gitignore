@@ -1,0 +1,8 @@
+bin/
+obj/
+publish/
+# 実行するPCに置く設定と道具（配布物は git に入れない）
+bench.json
+tools/
+unsent-*.json
+logs/

@@ -1,0 +1,1 @@
+{"parts":{"cpu":"AMD Ryzen 7 9700X 8-Core Processor","gpus":["NVIDIA GeForce RTX 5070"],"disks":[{"model":"NVMe SSD 1TB","serial":"S7X1ABC12345"}]},"results":[{"metric":"cpu_max_c","value":81.5,"toolVersion":"LibreHardwareMonitor 0.9.6"},{"metric":"gpu_max_c","error":"読めませんでした"},{"metric":"ssd_seq_read","value":7012.4,"toolVersion":"DiskSpd 2.2","conditions":"1MiB・キュー8・10秒"}]}
