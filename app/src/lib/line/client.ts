@@ -17,3 +17,40 @@ export async function lineDisplayName(config: LineConfig, userId: string, f: Fet
     return null;
   }
 }
+
+/** sent：LINE が受け付けた（前に受け付けていたものも含む）。refused：送っていない。unknown：送れたか分からない（同じ retryKey で送り直せる） */
+export type LinePush = { result: "sent"; id: string | null } | { result: "refused" | "unknown"; message: string };
+
+/**
+ * 1人に文字を送る（人が「承認して送る」を押したときだけ呼ぶ。ルール4）。月の通数に数える。
+ * retryKey が同じなら、24時間のあいだは何度頼んでも1回しか届かない（X-Line-Retry-Key。もう受け付けていれば 409）
+ */
+export async function linePush(config: LineConfig, userId: string, text: string, retryKey: string, f: Fetch = fetch): Promise<LinePush> {
+  let res: Response;
+  try {
+    res = await f(`${API}/message/push`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${config.token}`, "Content-Type": "application/json", "X-Line-Retry-Key": retryKey },
+      body: JSON.stringify({ to: userId, messages: [{ type: "text", text }] }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch {
+    return { result: "unknown", message: "LINE につながりませんでした（送れたか分かりません）。" };
+  }
+  if (res.ok || res.status === 409) {
+    const b = (await res.json().catch(() => ({}))) as { sentMessages?: { id?: unknown }[] };
+    const id = b.sentMessages?.[0]?.id;
+    return { result: "sent", id: typeof id === "string" && /^\d{1,32}$/.test(id) ? id : null };
+  }
+  if (res.status >= 500) return { result: "unknown", message: `LINE から ${res.status} が返りました（送れたか分かりません）。` };
+  return {
+    result: "refused",
+    message:
+      res.status === 429
+        ? "LINE に断られました（今月の無料の通数を使い切ったか、続けて送りすぎています）。LINE 公式アカウントの画面で、今月の通数を確かめてください。"
+        : res.status === 401 || res.status === 403
+          ? "LINE に断られました（チャネルアクセストークンが正しくないか、切れています）。"
+          : `LINE が送信を受け付けませんでした（${res.status}）。`,
+  };
+}

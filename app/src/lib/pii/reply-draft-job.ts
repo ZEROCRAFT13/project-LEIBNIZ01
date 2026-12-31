@@ -28,7 +28,7 @@ async function draftContext(conversationId: number): Promise<DraftContext | { er
     [conversationId],
   );
   if (!c) return { error: "その会話はありません" };
-  if (c.channel !== "amazon" && c.channel !== "gmail" && c.channel !== "page") return { error: "この会話の下書きはまだ作れません" };
+  if (c.channel !== "amazon" && c.channel !== "gmail" && c.channel !== "page" && c.channel !== "line") return { error: "この会話の下書きはまだ作れません" };
   if (c.status !== "needs_reply") return { error: "返信待ちではない会話です" };
   if (c.open_reply) return { error: "もう返信の下書きがあります" };
   const msgs = await query<{ id: number; direction: "in" | "out"; created_at: Date; sent_at: Date | null }>(

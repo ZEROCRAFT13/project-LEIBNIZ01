@@ -27,7 +27,7 @@ import { ReplyBox } from "./reply";
 export const metadata: Metadata = { title: "受信箱" };
 
 // 受信箱（仕様書 F2）。LINE・Amazon の購入者メッセージ・Gmail（問い合わせ用のアドレス）をまとめて見る。
-// 件名・相手・本文は個人情報の窓口から読む。返信は「承認して送る」を押したときだけ Gmail で送る（ルール4）。
+// 件名・相手・本文は個人情報の窓口から読む。返信は「承認して送る」を押したときだけ、届いたところ（Gmail・LINE・ページ）に送る（ルール4）。
 // 返信の下書きはローカルLLMが作る（新しく届いた会話は自動で頼む）。下書きは人が確かめて直してから送る。
 
 const TABS: { ch: InboxChannel; label: string }[] = [
@@ -285,15 +285,15 @@ function ConversationView({
         })}
       </div>
       <div className="flex flex-col gap-3 border-t border-stone-300 px-5 py-3.5">
-        {c.status !== "spam" && c.channel !== "line" && (c.mailbox || (c.channel === "page" && c.counterpart !== null)) && (
+        {c.status !== "spam" && (c.mailbox || c.channel === "line" || (c.channel === "page" && c.counterpart !== null)) && (
           <ReplyBox
             key={`${c.id}-${c.messages.length}-${c.draft?.byAi ? c.draft.id : 0}`}
             id={c.id}
             from={c.mailbox}
-            page={c.channel === "page"}
+            via={c.channel === "page" || c.channel === "line" ? c.channel : "mail"}
             toLabel={c.channel === "amazon" ? "購入者（Amazon の中継アドレス）" : "お客様（届いたメールの返信先）"}
             draft={c.draft}
-            canSend={canSend || c.channel === "page"}
+            canSend={c.channel === "line" ? lineConfigFromEnv() !== null : canSend || c.channel === "page"}
             canAskAi={c.status === "needs_reply"}
             signature={c.channel === "amazon" ? signatures.amazon : c.channel === "gmail" ? signatures.gmail : ""}
             aiJob={aiJob ? { status: aiJob.status, error: aiJob.error, stale: aiJob.status === "queued" && now.getTime() - aiJob.at.getTime() > 3 * 60_000 } : null}

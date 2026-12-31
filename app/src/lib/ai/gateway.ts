@@ -394,7 +394,6 @@ export async function enqueueReplyDraft(actor: Actor, conversationId: number): P
       )
     ).rows;
     if (!cv) return { ok: false, message: "会話が見つかりません。" };
-    if (cv.channel === "line") return { ok: false, message: "LINE の下書きはまだ作れません。" };
     if (cv.status !== "needs_reply") return { ok: false, message: "返信待ちの会話だけ、下書きを頼めます。" };
     if (cv.open_reply) return { ok: false, message: "もう返信の下書きがあります（作り直すときは、先に破棄してください）。" };
     const open = await c.query(

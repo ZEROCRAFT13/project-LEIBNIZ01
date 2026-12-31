@@ -40,6 +40,8 @@ const NOT_TEXT: Record<string, string> = {
 };
 
 export const LINE_IN_MAX_CHARS = 10_000;
+/** 1通の文字の上限（LINE の決まり） */
+export const LINE_OUT_MAX_CHARS = 5000;
 
 /**
  * 1対1のトークのメッセージと、その送信の取り消しだけを読む。グループ・友だち追加・ブロックなどは読まない。
