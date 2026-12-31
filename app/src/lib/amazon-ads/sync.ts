@@ -106,10 +106,13 @@ export async function syncAds(config: AdsConfig, actor: Actor, mode: "manual" | 
       const { rows, skipped } = parseCampaignReport(await downloadReport(st.url, f), p.ad_product);
       await withActor(actor, async (c) => {
         for (const r of rows) {
+          // レポートの名前・状態・予算は、レポートを頼んだときのもの。あとで止めた・予算を変えた分を古い値に戻さないよう、
+          // 広告の中身を読めている（synced_at がある）か、この画面で作ったキャンペーンには上書きしない
           await c.query(
             `INSERT INTO core.ad_campaigns (campaign_id, ad_product, name, state, daily_budget) VALUES ($1, $5, $2, $3, $4)
              ON CONFLICT (campaign_id) DO UPDATE SET name = $2, state = coalesce($3, core.ad_campaigns.state),
-                    daily_budget = coalesce($4, core.ad_campaigns.daily_budget), ad_product = $5, updated_at = now()`,
+                    daily_budget = coalesce($4, core.ad_campaigns.daily_budget), ad_product = $5, updated_at = now()
+              WHERE core.ad_campaigns.synced_at IS NULL AND NOT EXISTS (SELECT 1 FROM core.ad_campaign_drafts d WHERE d.campaign_id = core.ad_campaigns.campaign_id)`,
             [r.campaignId, r.name, r.state, r.dailyBudget, p.ad_product],
           );
           await c.query(

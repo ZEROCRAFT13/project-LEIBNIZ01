@@ -120,6 +120,24 @@ describe("Amazon 広告の実績の読み込み", () => {
     expect((await adMonths(["2026-12"]))[0].cost).toBe(15000);
   });
 
+  it("止めた・予算を変えたあとに古いレポートを取り込んでも、状態・予算・名前は戻さない。実績は入れる", async () => {
+    const get = async () =>
+      (await query<{ id: string; name: string; state: string; budget: number }>(`SELECT campaign_id AS id, name, state, daily_budget::int AS budget FROM core.ad_campaigns WHERE campaign_id IN ('9001', '9002') ORDER BY 1`)).map((r) => ({ ...r }));
+    const before = await get();
+    // 9001 は広告の中身を読めている（synced_at がある）。9002 は読めていないので、レポートの値を使う
+    await getPool().query(`UPDATE core.ad_campaigns SET name = '新しい名前', state = 'PAUSED', daily_budget = 500, synced_at = now() WHERE campaign_id = '9001'`);
+    await getPool().query(`UPDATE core.ad_campaigns SET state = 'ENABLED', daily_budget = 700 WHERE campaign_id = '9002'`);
+    await getPool().query(`UPDATE core.ad_campaign_daily SET clicks = 0 WHERE campaign_id = '9001'`);
+    reportState = "COMPLETED";
+    expect(await syncAds(config, { kind: "system" }, "scheduled", "2026-12-11", fakeAmazon)).toMatchObject({ ok: true, summary: { downloaded: 2 } });
+    expect(await get()).toEqual([
+      { id: "9001", name: "新しい名前", state: "PAUSED", budget: 500 },
+      { id: "9002", name: "テスト 手動", state: "PAUSED", budget: 1000 },
+    ]);
+    expect((await query<{ clicks: number }>(`SELECT clicks::int AS clicks FROM core.ad_campaign_daily WHERE campaign_id = '9001'`)).map((r) => r.clicks)).toEqual([50, 50]);
+    await getPool().query(`UPDATE core.ad_campaigns SET name = $1, state = $2, daily_budget = $3, synced_at = NULL WHERE campaign_id = '9001'`, [before[0].name, before[0].state, before[0].budget]);
+  });
+
   it("レポートが失敗したら記録して頼み直す。トークンが無効なら「つなぎ直しが要る」にして ToDo（代表）", async () => {
     reportState = "FAILURE";
     expect(await syncAds(config, { kind: "system" }, "scheduled", "2026-12-11", fakeAmazon)).toMatchObject({ ok: true, summary: { requested: true } });
