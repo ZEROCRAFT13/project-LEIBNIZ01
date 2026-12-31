@@ -47,8 +47,8 @@ export async function freezeEstCost(client: PoolClient, unitId: number, skuId: n
   }
 }
 
-const ACTUAL_SQL = `(SELECT coalesce(sum(pi.cost_excl_tax + pi.alloc_cost), 0)::bigint FROM core.unit_parts up JOIN core.part_items pi ON pi.id = up.part_item_id
-                      WHERE up.unit_id = u.id AND up.removed_at IS NULL)`;
+const ACTUAL_SQL = `(SELECT coalesce(sum(pi.cost_excl_tax + pi.alloc_cost), 0)::bigint FROM core.v_unit_sale_parts up JOIN core.part_items pi ON pi.id = up.part_item_id
+                      WHERE up.unit_id = u.id)`;
 
 export async function getVariance(month: string) {
   const range = monthRange(month);

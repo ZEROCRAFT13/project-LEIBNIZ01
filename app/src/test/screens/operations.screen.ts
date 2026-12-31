@@ -227,3 +227,36 @@ it("②の検品で自動検査のコードを出し、結果が届くと、測�
   expect(problems).toEqual([]);
   expect(await query(`SELECT max_cpu_temp_c AS cpu, stress_test_minutes AS min FROM core.inspections WHERE unit_id = $1 AND benchmark_run_id IS NOT NULL`, [id])).toEqual([{ cpu: 81.5, min: 60 }]);
 });
+
+it("修理の画面で部品を交換すると、在庫から出て、取り消すと元に戻る", async () => {
+  const no = "ZB-2609-0118"; // 受付待ちの修理がある
+  const [p] = await query<{ up: number; code: string }>(
+    `SELECT up.id AS up, x.serial_no AS code FROM core.unit_parts up JOIN core.units u ON u.id = up.unit_id JOIN core.part_items p ON p.id = up.part_item_id JOIN core.part_models pm ON pm.id = p.part_model_id
+       JOIN core.part_models xm ON xm.category = pm.category JOIN core.part_items x ON x.part_model_id = xm.id AND x.status = 'in_stock' AND x.asset_class = 'parts_inventory' AND x.serial_no IS NOT NULL
+      WHERE u.mgmt_no = $1 AND up.removed_at IS NULL ORDER BY up.id, x.id LIMIT 1`,
+    [no],
+  );
+  const status = async () => (await query<{ s: string }>("SELECT status AS s FROM core.part_items WHERE serial_no = $1", [p.code]))[0].s;
+  const problems = await screens.operate(screens.owner, "/repairs", async (page) => {
+    const card = page.locator("section").filter({ hasText: no }).first();
+    await card.getByLabel("無償か有償かの見込み").selectOption("warranty");
+    await card.getByLabel("送り先と送り方の案内").fill("ダミーの送り先");
+    await card.getByRole("button", { name: "受付を認める" }).click();
+    await card.getByLabel("届いた本体の管理番号").fill(no);
+    await card.getByRole("button", { name: "到着を記録する" }).click();
+    await card.getByLabel("無償で直す理由").selectOption("warranty");
+    await card.getByRole("button", { name: "無償で修理を始める" }).click();
+    await card.getByText("部品を交換した", { exact: true }).click();
+    await card.getByLabel(/^外した部品(?!を)/).selectOption(String(p.up));
+    await card.getByLabel("外した部品をどうするか").selectOption("in_rma");
+    await card.getByLabel("付けた部品のバーコード（シリアル）").fill(p.code);
+    await card.getByLabel("交換した理由").fill("ダミーの故障");
+    await card.getByRole("button", { name: "交換を記録する" }).click();
+    await card.getByText("外した部品はメーカー保証に出す").waitFor();
+    expect(await status()).toBe("installed");
+    await card.getByRole("button", { name: "取り消して元の部品に戻す" }).click();
+    await card.getByText("まだありません。").waitFor();
+  });
+  expect(problems).toEqual([]);
+  expect(await status()).toBe("in_stock");
+});
