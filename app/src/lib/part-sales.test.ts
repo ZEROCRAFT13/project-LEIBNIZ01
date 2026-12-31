@@ -123,7 +123,7 @@ describe("部品の販売", () => {
   it("自社の情報は1つだけ。保存し直すと上書きされ、空にした項目は消える（変えた記録はデータベースのテストで確かめる）", async () => {
     expect(await saveCompanyProfile(owner, { name: "" })).toMatchObject({ ok: false });
     expect(await saveCompanyProfile(owner, { name: "テスト商会", postalCode: "1000001", invoiceRegNo: "T1234567890123" })).toMatchObject({ ok: true });
-    expect(await saveCompanyProfile(owner, { name: "テスト商会", paymentTermsDays: "45", bankAccount: "テスト銀行 本店 普通 0000000" })).toMatchObject({ ok: true });
+    expect(await saveCompanyProfile(owner, { name: "テスト商会", representative: "代表 テスト 太郎", paymentTermsDays: "45", bankAccount: "テスト銀行 本店 普通 0000000" })).toMatchObject({ ok: true });
     expect(await getCompanyProfile()).toMatchObject({ name: "テスト商会", postalCode: null, invoiceRegNo: null, paymentTermsDays: 45, bankAccount: "テスト銀行 本店 普通 0000000" });
   });
 

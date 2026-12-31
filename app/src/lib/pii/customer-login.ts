@@ -1,6 +1,6 @@
 import "server-only";
 import { createHash, createHmac, randomBytes, randomInt } from "node:crypto";
-import { brandName } from "@/lib/brand";
+import { customerBrandName } from "@/lib/brand";
 import { getGmailConnection, getGmailAccess } from "@/lib/gmail/connection";
 import { gmailGet, gmailSend, type Fetch, type GmailConfig } from "@/lib/gmail/client";
 import { decryptPii, encryptPii, hashPii, type PiiKeys } from "@/lib/pii/crypto";
@@ -73,7 +73,7 @@ export async function requestCode(unitId: number, rawEmail: unknown, deps: MailD
     if (!access.ok) return failed;
     if (!canSendAs(await gmailGet(access.accessToken, "/settings/sendAs", {}, f), from)) return failed;
     const now = new Date();
-    const mail = codeMail(brandName(), code);
+    const mail = codeMail(customerBrandName(), code);
     const raw = buildReplyMime({
       from,
       to: email,

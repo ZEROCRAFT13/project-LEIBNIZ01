@@ -1,5 +1,8 @@
 import "server-only";
 import { query, withActor, type Actor } from "@/lib/db";
+import { customerBrandName } from "@/lib/brand";
+import { getCompanyProfile } from "@/lib/company";
+import { privacyText } from "@/lib/customer-privacy";
 import { parseExtension } from "@/lib/warranty-calc";
 
 // 製品登録で延びる保証の長さの設定（標準とシリーズごと。仕様書 F4）。計算は core.v_unit_warranty が行う
@@ -39,6 +42,9 @@ export async function saveOpenDate(actor: Actor, raw: unknown, ready: boolean): 
     const t = /^\d{4}-\d{2}-\d{2}$/.test(day) ? new Date(`${day}T00:00:00Z`) : null;
     if (!t || Number.isNaN(t.getTime()) || t.toISOString().slice(0, 10) !== day) return { ok: false, message: "日付を選んでください。" };
     if (!ready) return { ok: false, message: "確認コードのメールを送れないので、受付を始められません。「設定 → Gmail」で、送信も許してつないでください。" };
+    if (!privacyText(customerBrandName(), await getCompanyProfile())) {
+      return { ok: false, message: "個人情報の取り扱いのページがまだ出せないので、受付を始められません。「設定 → 自社の情報」で、会社の名前と代表者を入れてください。" };
+    }
   }
   await withActor(actor, (c) => c.query(`UPDATE core.settings SET value = $1::jsonb WHERE key = 'registration_open_date'`, [JSON.stringify(day || null)]));
   return { ok: true, message: day ? `${day} から製品登録を受け付けます。` : "製品登録の受付を止めました。" };

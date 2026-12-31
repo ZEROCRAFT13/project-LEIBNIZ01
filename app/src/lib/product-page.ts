@@ -6,20 +6,9 @@ import { extensionLabel } from "@/lib/warranty-calc";
 import { groupParts, parseProductSerial, warrantyView, type PagePart, type WarrantyView } from "@/lib/product-page-calc";
 
 // お客様が本体のシールの QR から開くページ（仕様書 F4）。ログインなしで見せるものだけを、ここで選んで返す。
-//   ・管理番号だけの人：機種名だけ
+//   ・管理番号だけの人：何も見せない（連番なので、順に開いて機種と台数を推測されないように）
 //   ・製品シリアルも合う人：機種名、部品の種類と型番、保証の期限と残り日数、登録済みかどうか
 //   ・部品のシリアル・仕入れ・注文番号・組み立てた人・お客様のことは、返さない（SELECT にも書かない）
-
-/** 管理番号だけで見せる機種名。番号がなければ null */
-export async function productName(rawMgmtNo: string): Promise<string | null> {
-  const no = rawMgmtNo.toUpperCase();
-  if (!isMgmtNo(no)) return null;
-  const [r] = await query<{ name: string }>(
-    `SELECT s.name FROM core.units u JOIN core.skus s ON s.id = u.sku_id WHERE u.mgmt_no = $1 AND u.asset_class = 'product'`,
-    [no],
-  );
-  return r?.name ?? null;
-}
 
 /** 製品登録の案内。受付を始めていない・まだ出荷していない・登録済みなら null */
 export type RegistrationView = { state: "none" | "pending" | "failed"; needsOrderNo: boolean; extension: string | null };

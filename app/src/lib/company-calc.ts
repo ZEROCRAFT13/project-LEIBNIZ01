@@ -2,6 +2,8 @@
 
 export type CompanyProfile = {
   name: string;
+  /** 肩書と氏名。個人情報の取り扱いのページに載せる（載せないブランドでは空） */
+  representative: string | null;
   postalCode: string | null;
   address: string | null;
   phone: string | null;
@@ -17,6 +19,8 @@ const text = (v: unknown) => (typeof v === "string" ? v.normalize("NFKC").replac
 export function parseCompanyProfile(input: Record<string, unknown>): { ok: true; value: CompanyProfile } | { ok: false; message: string } {
   const name = text(input.name);
   if (name.length < 1 || name.length > 100) return { ok: false, message: "会社（屋号）の名前を100文字までで入れてください。" };
+  const representative = text(input.representative) || null;
+  if (representative && representative.length > 100) return { ok: false, message: "代表者は100文字までです。" };
   const postalRaw = text(input.postalCode).replace(/[ー－−]/g, "-");
   const postalCode = postalRaw === "" ? null : /^\d{7}$/.test(postalRaw) ? `${postalRaw.slice(0, 3)}-${postalRaw.slice(3)}` : postalRaw;
   if (postalCode && !/^\d{3}-\d{4}$/.test(postalCode)) return { ok: false, message: "郵便番号は 123-4567 の形で入れてください。" };
@@ -32,7 +36,7 @@ export function parseCompanyProfile(input: Record<string, unknown>): { ok: true;
   if (bankAccount && bankAccount.length > 200) return { ok: false, message: "振込先は200文字までです。" };
   const days = Number(text(input.paymentTermsDays) || "30");
   if (!Number.isInteger(days) || days < 0 || days > 120) return { ok: false, message: "支払期限（請求日から何日）は0〜120で入れてください。" };
-  return { ok: true, value: { name, postalCode, address, phone, email, invoiceRegNo: reg, bankAccount, paymentTermsDays: days } };
+  return { ok: true, value: { name, representative, postalCode, address, phone, email, invoiceRegNo: reg, bankAccount, paymentTermsDays: days } };
 }
 
 /** YYYY-MM-DD に日数を足す */

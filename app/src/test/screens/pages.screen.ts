@@ -161,19 +161,30 @@ describe("シールの印刷", () => {
 describe("お客様が、シールの QR から開くページ", () => {
   const guest = (path: string, contains: string[]) => screens.open(screens.visitor, path, { width: 390, contains });
 
-  it("管理番号だけなら、機種名と製品シリアルの入力欄だけ（スマホの幅）", async () => {
-    const path = "/r/ZB-2609-0118";
-    expect(await guest(path, ["製品シリアル", "製品登録は準備中です"])).toEqual({ at: path, headings: ["ゲーミングPC RTX 5070 / Ryzen 7"], overflow: 0, problems: [] });
+  it("管理番号だけなら、製品シリアルの入力欄だけ。番号があってもなくても同じ（スマホの幅）", async () => {
+    for (const path of ["/r/ZB-2609-0118", "/r/ZB-9999-9999"])
+      expect(await guest(path, ["製品シリアル", "製品登録は準備中です"])).toEqual({ at: path, headings: ["製品のページ"], overflow: 0, problems: [] });
+    // 画面に出さないだけでなく、届いた中身にも機種名を入れない
+    const problems = await screens.operate(
+      screens.visitor,
+      "/r/ZB-2609-0118",
+      async (page) => {
+        await page.getByLabel("製品シリアル").waitFor();
+        expect(await page.content()).not.toContain("RTX 5070");
+      },
+      { width: 390 },
+    );
+    expect(problems).toEqual([]);
   });
 
   it("本体の QR（製品シリアル入り）なら、搭載パーツと保証の残り日数が出る", async () => {
     const [u] = await query<{ s: string }>("SELECT product_serial AS s FROM core.units WHERE mgmt_no = 'ZB-2609-0118'");
     const path = `/r/ZB-2609-0118#k=${u.s}`;
-    expect(await guest(path, ["搭載パーツ", "残り ", "2028-03-22 まで", "製品登録済み"])).toMatchObject({ overflow: 0, problems: [] });
+    expect(await guest(path, ["ゲーミングPC RTX 5070 / Ryzen 7", "搭載パーツ", "残り ", "2028-03-22 まで", "製品登録済み"])).toMatchObject({ overflow: 0, problems: [] });
   });
 
   it("受付を始めると、本人確認のあと、注文番号で登録できる。個人情報の取り扱いも開ける（スマホの幅）", async () => {
-    expect(await guest("/r/privacy", ["お預かりするもの", "広告や販売促進のメールには使いません"])).toMatchObject({ headings: ["個人情報の取り扱い"], overflow: 0, problems: [] });
+    expect(await guest("/r/privacy", ["Zero-Craftは、製品登録に際して", "7. お問い合わせ窓口"])).toMatchObject({ headings: ["個人情報の取り扱いについて"], overflow: 0, problems: [] });
     const setOpen = (v: string) => withActor({ kind: "system" }, (c) => c.query(`UPDATE core.settings SET value = $1::jsonb WHERE key = 'registration_open_date'`, [v]));
     await setOpen(`"${todayJst()}"`);
     const orderNo = "503-0000000-0000777";
