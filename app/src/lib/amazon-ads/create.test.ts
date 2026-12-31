@@ -200,6 +200,18 @@ describe("新しい広告の作成", () => {
     expect(r).toMatchObject({ ok: false, message: expect.stringContaining("混ぜられません") });
   });
 
+  it("SD も、PC と小物は1つの広告に混ぜられない。小物だけなら保存できる", async () => {
+    const { saveSdDraft } = await import("@/lib/amazon-ads/create");
+    const parts = await withActor({ kind: "user", userId: owner }, async (c) => {
+      const k = (await c.query<{ id: number }>("INSERT INTO core.skus (code, name, kind) VALUES ('ZB-T-SDPARTS', 'テスト SD 小物', 'parts') RETURNING id::int AS id")).rows[0].id;
+      return (await c.query<{ id: number }>("INSERT INTO core.amazon_listings (sku_id, fulfillment, seller_sku, asin) VALUES ($1, 'fba', 'ZB-T-SDPARTS', 'B0TESTSDP1') RETURNING id::int AS id", [k])).rows[0].id;
+    });
+    const d = { name: "テスト SD 混ぜる", dailyBudget: 500, defaultBid: 40, tactic: "T00020" as const, targets: [{ kind: "similar_product" as const }] };
+    expect(await saveSdDraft(owner, { ...d, listingId: listing, listingIds: [listing, parts] })).toMatchObject({ ok: false, message: expect.stringContaining("混ぜられません") });
+    expect(await query("SELECT 1 FROM core.ad_campaign_drafts WHERE name = 'テスト SD 混ぜる'")).toEqual([]);
+    expect(await saveSdDraft(owner, { ...d, listingId: parts })).toMatchObject({ ok: true });
+  });
+
   it("下書きは破棄できる。破棄・作成したものは書き換えられない", async () => {
     const d = (await saveDraft(owner, { targeting: "auto", name: "テスト 破棄", listingId: listing, dailyBudget: 500, defaultBid: 30, keywords: [] })) as { id: number };
     expect(await discardDraft(owner, d.id)).toMatchObject({ ok: true });
