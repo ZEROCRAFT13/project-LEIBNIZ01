@@ -288,7 +288,7 @@ export function proposalChangeText(p: {
   if (p.kind === "budget") return `1日の予算 ${y(p.currentValue)} → ${y(p.proposedValue)}`;
   if (p.kind === "pause") return "キャンペーンを止める";
   if (p.kind === "resume") return "キャンペーンを再開する";
-  if (p.kind === "bid") return `入札 ${y(p.currentValue)} → ${y(p.proposedValue)}（${p.targetText ?? "ターゲット"}${p.targetMatch ? ` ${p.targetMatch}` : ""}）`;
+  if (p.kind === "bid") return `入札 ${y(p.currentValue)} → ${y(p.proposedValue)}（${p.targetText ?? p.adGroupName ?? "ターゲット"}${p.targetMatch ? ` ${p.targetMatch}` : ""}）`;
   if (p.kind === "keyword_add") return `キーワード「${p.keyword}」を完全一致で追加（入札 ${y(p.proposedValue)}${p.adGroupName ? `・${p.adGroupName}` : ""}）`;
   if (p.kind === "keyword_negative") return `検索語句「${p.keyword}」を完全一致で除外${p.adGroupName ? `（${p.adGroupName}）` : ""}`;
   return PROPOSAL_KIND_LABEL[p.kind];
