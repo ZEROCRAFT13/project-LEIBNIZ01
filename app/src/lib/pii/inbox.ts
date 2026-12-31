@@ -65,6 +65,7 @@ type HeaderRow = { conversation_id: number; subject_enc: Buffer | null; counterp
 /** 相手の表示名：名前があれば名前、なければアドレス。Amazon は購入者（中継アドレスは出さない） */
 function displayName(channel: InboxChannel, counterpart: string | null): string {
   if (channel === "amazon") return "Amazon の購入者";
+  if (channel === "line") return /^(.+?)\s*<U[0-9a-f]{32}>$/.exec(counterpart ?? "")?.[1] ?? "LINE のお客様"; // ユーザー ID は出さない
   if (!counterpart) return "（不明）";
   const m = /^(.*?)\s*<([^>]+)>$/.exec(counterpart);
   return m ? m[1] || m[2] : counterpart;
@@ -180,8 +181,8 @@ export async function getConversation(id: number): Promise<ConversationDetail | 
   );
   if (!c) return null;
   const [msgs, unit, order] = await Promise.all([
-    query<{ id: number; direction: "in" | "out"; author_kind: string; status: string; created_at: Date; sent_at: Date | null; send_error: string | null }>(
-      `SELECT id, direction, author_kind, status, created_at, sent_at, send_error FROM core.messages
+    query<{ id: number; direction: "in" | "out"; author_kind: string; status: string; created_at: Date; sent_at: Date | null; send_error: string | null; unsent_at: Date | null }>(
+      `SELECT id, direction, author_kind, status, created_at, sent_at, send_error, unsent_at FROM core.messages
         WHERE conversation_id = $1 AND status <> 'discarded' ORDER BY coalesce(sent_at, created_at), id`,
       [id],
     ),
@@ -228,13 +229,13 @@ export async function getConversation(id: number): Promise<ConversationDetail | 
     spamSource: c.spam_source,
     threadId: c.external_thread_id,
     name: displayName(c.channel, counterpart),
-    counterpart: c.channel === "amazon" ? null : counterpart,
+    counterpart: c.channel === "amazon" || c.channel === "line" ? null : counterpart,
     subject: decryptPii(keys, h?.subject_enc) ?? "",
     messages: msgs.filter((m) => m.status !== "draft" && m.status !== "approved").map((m) => {
       const enc = body.get(Number(m.id));
-      const full = enc ? (decryptPii(keys, enc) ?? "（本文を読めませんでした）") : "（個人情報の保管期間が過ぎたか、お客様の求めで消しました）";
+      const full = m.unsent_at ? "（お客様が送信を取り消しました）" : enc ? (decryptPii(keys, enc) ?? "（本文を読めませんでした）") : "（個人情報の保管期間が過ぎたか、お客様の求めで消しました）";
       // 送った返信は引用を付けないので、そのまま出す
-      const text = m.direction === "out" ? full : stripQuoted(full);
+      const text = m.direction === "out" || c.channel === "line" ? full : stripQuoted(full);
       return { id: Number(m.id), direction: m.direction, authorKind: m.author_kind, status: m.status, at: m.sent_at ?? m.created_at, text, fullText: full };
     }),
     draft: (() => {

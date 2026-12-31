@@ -15,6 +15,7 @@ import {
   type InboxCounts,
   type InboxRow,
 } from "@/lib/pii/inbox";
+import { lineConfigFromEnv } from "@/lib/line/calc";
 import { gmailThreadUrl, STATUS_ACTIONS, statusView, type ConversationStatus } from "@/lib/pii/inbox-calc";
 import { getGmailConnection } from "@/lib/gmail/connection";
 import { replyDraftJob, type ReplyDraftJob } from "@/lib/ai/gateway";
@@ -37,7 +38,7 @@ const TABS: { ch: InboxChannel; label: string }[] = [
 ];
 
 const CH_INFO: Record<InboxChannel, { info: string; tag: string; tagClass: string }> = {
-  line: { info: "LINE 公式アカウントをつなぐと、ここに届きます", tag: "LINE", tagClass: "bg-[#dff0e3] text-[#1b5129]" },
+  line: { info: "LINE 公式アカウントの1対1のトーク · 1人につき会話は1つ", tag: "LINE", tagClass: "bg-[#dff0e3] text-[#1b5129]" },
   amazon: { info: "Amazon の通知メールから取り込み · 受け取ってから24時間以内に返信", tag: "Amazon", tagClass: "bg-[#f3e9d6] text-[#5e4210]" },
   gmail: { info: "問い合わせ用のアドレスを集約 · 返信は受け取ったアドレスから", tag: "Gmail", tagClass: "bg-[#e6ecfc] text-[#1a44b8]" },
   page: { info: "シールの QR のページと、ご注文のページから届いたお問い合わせ · 返信は同じページに出ます", tag: "ページ", tagClass: "bg-stone-200 text-stone-800" },
@@ -93,7 +94,7 @@ async function Inbox({ searchParams }: { searchParams: PageProps<"/inbox">["sear
   const counts = await inboxCounts();
   const spam = p.box === "spam";
   const mailbox = p.ch === "gmail" && !spam && p.box !== "all" ? p.box : null;
-  const list = p.ch === "line" ? [] : await listInbox({ channel: p.ch, mailbox, spam });
+  const list = await listInbox({ channel: p.ch, mailbox, spam });
   const curId = p.id ?? list[0]?.id ?? null;
   const [cur, gmail, aiJob, signatures] = await Promise.all([
     curId ? getConversation(curId) : null,
@@ -139,13 +140,13 @@ async function Inbox({ searchParams }: { searchParams: PageProps<"/inbox">["sear
         </p>
       )}
 
-      {p.ch === "line" ? (
+      {p.ch === "line" && list.length === 0 && !lineConfigFromEnv() ? (
         <p className="rounded-lg border border-stone-300 bg-white px-5 py-4 text-sm leading-7 text-stone-700">
-          LINE はまだつないでいません。LINE 公式アカウントと Messaging API を用意したら、ここに会話が届くようにします。
+          LINE はまだつないでいません。docs/deploy.md の手順24でつなぐと、ここに会話が届きます。
         </p>
       ) : list.length === 0 ? (
         <p role="status" className="rounded-md bg-green-100 px-4 py-3 text-green-950">
-          {spam ? "迷惑メールにした会話はありません。" : p.ch === "page" ? "まだお問い合わせはありません。" : "まだ会話はありません。届いたメールは5分ごとに取り込みます。"}
+          {spam ? "迷惑メールにした会話はありません。" : p.ch === "page" || p.ch === "line" ? "まだお問い合わせはありません。" : "まだ会話はありません。届いたメールは5分ごとに取り込みます。"}
         </p>
       ) : (
         <div className="flex flex-wrap items-stretch gap-4">
@@ -299,7 +300,7 @@ function ConversationView({
           />
         )}
         <div className="flex flex-wrap items-center gap-2">
-          {STATUS_ACTIONS[c.status].map((to) => (
+          {STATUS_ACTIONS[c.status].filter((to) => c.channel !== "line" || to !== "spam").map((to) => (
             <form key={to} action={setStatusAction}>
               <input type="hidden" name="id" value={c.id} />
               <input type="hidden" name="to" value={to} />

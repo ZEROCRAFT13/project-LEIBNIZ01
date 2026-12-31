@@ -16,6 +16,7 @@ export const config = {
   // 定期実行の窓口（/api/jobs/）は Cookie ではなく合言葉で確かめる（各 route.ts の jobSecretOk）。/api/health は動いているかの確認だけ
   // ローカルLLMサーバーの窓口（/api/ai/worker/）は worker ごとの合言葉で確かめる（lib/ai/gateway の authenticateWorker）
   // 出荷前の自動検査の窓口（/api/bench/）は、一度きりのコードと、それに替えた短い期限の鍵で確かめる（lib/benchmark）
+  // LINE からの知らせの受け口（/api/line/webhook）は、LINE の署名で確かめる（lib/line/calc の lineSignatureOk）
   // 製品登録のページ（/r/管理番号。本体のシールの QR から、お客様が開く）もログインなしで開ける
-  matcher: ["/((?!login|r/|sw\\.js|auth/|api/jobs/|api/ai/worker/|api/bench/|api/health|listing-images/|listing-assets/|listing-fonts/|_next/static|_next/image|favicon\\.ico).*)"],
+  matcher: ["/((?!login|r/|sw\\.js|auth/|api/jobs/|api/ai/worker/|api/bench/|api/line/|api/health|listing-images/|listing-assets/|listing-fonts/|_next/static|_next/image|favicon\\.ico).*)"],
 };
