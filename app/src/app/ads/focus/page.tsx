@@ -39,6 +39,9 @@ async function Focus() {
   ]);
   const listings = all.filter((l) => l.role !== "none");
   const mains = listings.filter((l) => l.kind === "pc" && l.role === "main").slice(0, LIMITS.listingsMax).map((l) => String(l.id));
+  const kwText = keywords.map((k) => `${k.keyword}, ${MATCH_LABEL[k.matchType]}`).join("\n");
+  const open = (kind: string, more: [string, string][]) => `/ads/new?${new URLSearchParams([["kind", kind], ...more])}`;
+  const picked = mains.map((id): [string, string] => ["listing", id]);
   const names = new Map(series.map((s) => [s.key, s.name]));
   return (
     <>
@@ -60,7 +63,7 @@ async function Focus() {
         <p className="text-sm leading-7 text-stone-700">
           選んだ出品の広告を、自社のすべての出品のページ（PC を選んだら PC だけ）と、自社の名前の検索に出します。初めは役割が「主力」の PC を選んでいます。広告がなくても買った人の分も成果に見えやすいので、入札と予算を上げる案は出しません。良し悪しはシリーズの TACoS で見てください。
         </p>
-        <FocusForm purpose="own" listings={listings} initialPicks={mains} keywords={keywords.map((k) => `${k.keyword}, ${MATCH_LABEL[k.matchType]}`).join("\n")} bid={30} />
+        <FocusForm purpose="own" listings={listings} initialPicks={mains} keywords={kwText} bid={30} />
       </section>
 
       <section aria-labelledby="rivals-h" className={box}>
@@ -92,6 +95,24 @@ async function Focus() {
         </h2>
         <p className="text-sm leading-7 text-stone-700">選んだ出品の広告を、「当てる相手」の商品ページと、ブランド名の検索に出します。商品名や画像に、ほかの会社の名前や比べる言葉を入れないでください（Amazon の決まりで止められます）。</p>
         <FocusForm purpose="rival" listings={listings} initialPicks={[]} bid={50} />
+      </section>
+
+      <section aria-labelledby="more-h" className={box}>
+        <h2 id="more-h" className="text-lg font-bold">
+          あわせて使う広告
+        </h2>
+        <p className="text-sm leading-7 text-stone-700">「新しい広告」が、種類と出品（主力の PC）などを入れた状態で開きます。中身を確かめて下書きを保存してください。</p>
+        <ul className="flex flex-col gap-2 text-sm leading-7">
+          <li>
+            <Link href={open("T00030", picked)}>商品を見た人にもう一度出す（SD）</Link>：直近30日に自分の商品を見た人に出します。
+          </li>
+          <li>
+            <Link href={open("product", picked)}>カテゴリを価格帯・評価で絞って狙う（SP）</Link>：「狙う先の候補を見る」でカテゴリを選び、価格と評価で絞ります。
+          </li>
+          <li>
+            <Link href={open("sb_video", [["kw", kwText]])}>自社の名前の検索に動画を出す（SB）</Link>：動画は、先に Amazon の「クリエイティブアセット」に登録しておきます。
+          </li>
+        </ul>
       </section>
     </>
   );
