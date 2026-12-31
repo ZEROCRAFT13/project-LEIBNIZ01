@@ -54,3 +54,19 @@ export async function linePush(config: LineConfig, userId: string, text: string,
           : `LINE が送信を受け付けませんでした（${res.status}）。`,
   };
 }
+
+/** 届いたメッセージに、1分以内に一度だけ返す（代表が決めた定型の案内だけ。月の通数に数えない）。送れなければ false */
+export async function lineReply(config: LineConfig, replyToken: string, text: string, f: Fetch = fetch): Promise<boolean> {
+  try {
+    const res = await f(`${API}/message/reply`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${config.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ replyToken, messages: [{ type: "text", text }] }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(5000),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}

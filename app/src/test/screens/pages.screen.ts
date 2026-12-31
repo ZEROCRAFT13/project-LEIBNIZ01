@@ -231,6 +231,17 @@ describe("お客様が、シールの QR から開くページ", () => {
     }
   });
 
+  it("LINE の自動の案内は、例文を入れて承認すると保存される", { timeout: 60_000 }, async () => {
+    expect(
+      await screens.operate(screens.owner, "/settings/inbox", async (page) => {
+        await page.getByRole("button", { name: "例文を入れる" }).click();
+        await page.getByRole("button", { name: "この文を承認して保存" }).click();
+        await page.getByText("この文を自動で返します").waitFor();
+      }),
+    ).toEqual([]);
+    expect(await screens.operate(screens.owner, "/inbox?ch=line", (page) => page.getByText("LINE はまだつないでいません").waitFor())).toEqual([]);
+  });
+
   it("注文番号が分からない方・古いシールの方は、申し込んで、社内で認めると登録される（スマホの幅）", async () => {
     const sys = (sql: string, params: unknown[] = []) => withActor({ kind: "system" }, (c) => c.query(sql, params));
     const [gift, old] = ["ZB-2703-0001", "ZB-2703-0002"];

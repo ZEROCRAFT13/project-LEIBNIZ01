@@ -263,7 +263,7 @@ function ConversationView({
           return (
             <div key={m.id} className={`flex max-w-[560px] flex-col gap-1 ${me ? "items-end self-end" : "items-start"}`}>
               <span className="text-[11px] text-stone-600">
-                {me ? (m.status === "sent" ? "こちら（送信済み）" : "こちら") : c.name} · <span className="font-mono">{ymdHm(m.at)}</span>
+                {m.authorKind === "auto_reply" ? "自動の案内" : me ? (m.status === "sent" ? "こちら（送信済み）" : "こちら") : c.name} · <span className="font-mono">{ymdHm(m.at)}</span>
               </span>
               <div
                 className={`whitespace-pre-line px-3.5 py-2.5 text-sm leading-7 ${

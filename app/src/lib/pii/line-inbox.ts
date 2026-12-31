@@ -1,7 +1,8 @@
 import "server-only";
 import type { PoolClient } from "pg";
 import { lineCounterpart, type LineConfig, type LineEvent } from "@/lib/line/calc";
-import { lineDisplayName, type Fetch } from "@/lib/line/client";
+import { lineDisplayName, lineReply, type Fetch } from "@/lib/line/client";
+import { getLineAck } from "@/lib/inbox-settings";
 import { decryptPii, encryptPii, hashPii } from "@/lib/pii/crypto";
 import { piiKeys, piiQuery, withPiiActor } from "@/lib/pii/db";
 import { findMailRefs } from "@/lib/pii/inbox-calc";
@@ -10,6 +11,8 @@ import { findMailRefs } from "@/lib/pii/inbox-calc";
 //   ・1人のお客様につき、会話は1つ。会話の番号にはユーザー ID を置かず、ハッシュを置く（ユーザー ID は pii に暗号化して置く）
 //   ・同じ知らせが2回届いても、メッセージは1つ（LINE は届かなかったと見ると送り直す）
 //   ・お客様が送信を取り消したら、本文を消す
+//   ・やり取りの始まり（はじめてか、前のやり取りから24時間たっている）だけ、代表・管理が設定で決めた定型の案内を自動で返す
+//     （ルール4の例外「LINE の定型の聞き取り・案内」。設定が空なら返さない）
 
 const SYSTEM = { kind: "system" } as const;
 
@@ -23,14 +26,16 @@ export async function receiveLineEvents(config: LineConfig, events: LineEvent[],
   for (const e of events) {
     if (e.kind === "unsend") await unsend(e.messageId);
     else {
-      const id = await receive(config, e, f);
-      if (id !== null) touched.add(id);
+      const r = await receive(config, e, f);
+      if (!r) continue;
+      touched.add(r.id);
+      if (r.fresh && e.replyToken) await acknowledge(config, r.id, e.replyToken, f).catch(() => undefined); // 案内が失敗しても、受けたことは変わらない
     }
   }
   return { conversationIds: [...touched] };
 }
 
-async function receive(config: LineConfig, e: Extract<LineEvent, { kind: "message" }>, f: Fetch): Promise<number | null> {
+async function receive(config: LineConfig, e: Extract<LineEvent, { kind: "message" }>, f: Fetch): Promise<{ id: number; fresh: boolean } | null> {
   const keys = piiKeys();
   const hash = hashPii(keys, e.userId);
   // 名前をまだ知らない相手だけ、表示名を聞く（DB の処理の外で）
@@ -43,7 +48,8 @@ async function receive(config: LineConfig, e: Extract<LineEvent, { kind: "messag
   return withPiiActor(SYSTEM, async (c) => {
     const thread = `line:${hash.toString("hex")}`;
     await c.query(`INSERT INTO core.conversations (channel, external_thread_id) VALUES ('line', $1) ON CONFLICT (channel, external_thread_id) DO NOTHING`, [thread]);
-    const [cv] = (await c.query<{ id: number }>(`SELECT id FROM core.conversations WHERE channel = 'line' AND external_thread_id = $1 FOR UPDATE`, [thread])).rows;
+    const [cv] = (await c.query<{ id: number; status: string }>(`SELECT id, status FROM core.conversations WHERE channel = 'line' AND external_thread_id = $1 FOR UPDATE`, [thread])).rows;
+    const recent = await c.query(`SELECT 1 FROM core.messages WHERE conversation_id = $1 AND status IN ('received', 'sent') AND coalesce(sent_at, created_at) > $2::timestamptz - interval '24 hours' LIMIT 1`, [cv.id, e.at]);
     const m = await c.query<{ id: number }>(
       `INSERT INTO core.messages (conversation_id, direction, author_kind, status, external_message_id, created_at) VALUES ($1, 'in', 'customer', 'received', $2, $3)
        ON CONFLICT (external_message_id) WHERE direction = 'in' AND external_message_id IS NOT NULL DO NOTHING RETURNING id`,
@@ -65,7 +71,19 @@ async function receive(config: LineConfig, e: Extract<LineEvent, { kind: "messag
               status = CASE WHEN status = 'spam' THEN status ELSE 'needs_reply' END WHERE id = $1`,
       [cv.id, found.unitId, found.orderId, e.at],
     );
-    return Number(cv.id);
+    return { id: Number(cv.id), fresh: recent.rowCount === 0 && cv.status !== "spam" };
+  });
+}
+
+/** 定型の案内を返し、返したものを会話に残す（届いた時刻のあとに並ぶ） */
+async function acknowledge(config: LineConfig, conversationId: number, replyToken: string, f: Fetch): Promise<void> {
+  const text = await getLineAck();
+  if (!text || !(await lineReply(config, replyToken, text, f))) return;
+  await withPiiActor(SYSTEM, async (c) => {
+    const [m] = (
+      await c.query<{ id: number }>(`INSERT INTO core.messages (conversation_id, direction, author_kind, status, sent_at) VALUES ($1, 'out', 'auto_reply', 'sent', now()) RETURNING id`, [conversationId])
+    ).rows;
+    await c.query(`INSERT INTO pii.message_bodies (message_id, body_enc) VALUES ($1, $2)`, [m.id, encryptPii(piiKeys(), text)]);
   });
 }
 

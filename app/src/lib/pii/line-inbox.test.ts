@@ -4,6 +4,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { POST } from "@/app/api/line/webhook/route";
 import { getPool, query } from "@/lib/db";
+import { saveLineAck } from "@/lib/inbox-settings";
 import { endPiiPool, piiQuery } from "@/lib/pii/db";
 import { getConversation, inboxCounts, listInbox, setConversationStatus } from "@/lib/pii/inbox";
 
@@ -85,6 +86,32 @@ describe("LINE の受信箱", () => {
     expect((await getConversation(id))!.messages.at(-1)!.text).toBe("（お客様が送信を取り消しました）");
     const [m] = await query<{ id: number }>(`SELECT id FROM core.messages WHERE external_message_id = 'line:104'`);
     expect(await piiQuery(`SELECT 1 FROM pii.message_bodies WHERE message_id = $1`, [m.id])).toEqual([]);
+  });
+
+  it("自動の案内は、設定した文を、やり取りの始まりに1回だけ返す", async () => {
+    const [o] = await query<{ id: number }>("SELECT id FROM core.users WHERE email = 'owner@zerobit.example'");
+    const replies = () => f.mock.calls.filter(([url]) => String(url).endsWith("/message/reply"));
+    const ask = (id: string, user: string, at = Date.now(), extra = {}) => post([{ ...text(id, "ダミー", `U${user.repeat(32)}`), timestamp: at, replyToken: `reply-token-${id}`, ...extra }]);
+    await ask("200", "1");
+    expect(replies()).toHaveLength(0); // はじめは空なので返さない
+    expect((await saveLineAck({ kind: "user", userId: o.id }, "あ".repeat(501))).ok).toBe(false);
+    expect((await saveLineAck({ kind: "user", userId: o.id }, "受け付けました（ダミー）")).ok).toBe(true);
+    await ask("201", "2", Date.now(), { deliveryContext: { isRedelivery: true } });
+    expect(replies()).toHaveLength(0); // 送り直された知らせには返さない
+    await ask("202", "3");
+    await ask("202", "3");
+    await ask("203", "3");
+    expect(replies()).toHaveLength(1);
+    expect(JSON.parse(String(replies()[0][1]!.body))).toEqual({ replyToken: "reply-token-202", messages: [{ type: "text", text: "受け付けました（ダミー）" }] });
+    await ask("204", "3", Date.now() + 25 * 3_600_000);
+    expect(replies()).toHaveLength(2);
+    const row = (await line()).find((r) => r.preview === "ダミー" && r.lastAt.getTime() > Date.now() + 3_600_000)!; // 一覧の1行目は、案内ではなくお客様の文
+    const c = (await getConversation(row.id))!;
+    expect(c.status).toBe("needs_reply");
+    expect(c.messages.filter((m) => m.authorKind === "auto_reply").map((m) => m.text)).toEqual(["受け付けました（ダミー）", "受け付けました（ダミー）"]);
+    await saveLineAck({ kind: "user", userId: o.id }, " ");
+    await ask("205", "4");
+    expect(replies()).toHaveLength(2);
   });
 
   it("鍵がない環境では、受け口はないことにする", async () => {
