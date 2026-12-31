@@ -14,9 +14,14 @@ export function DraftsSection({ drafts }: { drafts: { open: DraftRow[] } }) {
         <h2 id="drafts-h" className="text-lg font-bold">
           新しい広告（下書き） {drafts.open.length}件
         </h2>
-        <Link href="/ads/new" className="inline-flex min-h-9 items-center rounded-md border border-[#cfcfc8] bg-white px-3.5 text-sm font-medium text-stone-900 no-underline">
-          新しい広告を作る
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          <Link href="/ads/focus" className="inline-flex min-h-9 items-center rounded-md border border-[#cfcfc8] bg-white px-3.5 text-sm font-medium text-stone-900 no-underline">
+            自社商品・想定敵の広告を作る
+          </Link>
+          <Link href="/ads/new" className="inline-flex min-h-9 items-center rounded-md border border-[#cfcfc8] bg-white px-3.5 text-sm font-medium text-stone-900 no-underline">
+            新しい広告を作る
+          </Link>
+        </div>
       </div>
       {drafts.open.length === 0 ? (
         <p className="text-sm text-stone-600">下書きはありません。</p>

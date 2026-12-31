@@ -124,6 +124,33 @@ it("キャンペーンの ASIN の一覧から、同じ出品を選んだ新し�
   expect(problems).toEqual([]);
 });
 
+it("想定敵を登録して、想定敵への広告の下書きを作れる", async () => {
+  // 前のテストで足したキャンペーンが残っていると、広告の1日の上限を超えて下書きを作れない
+  await query("UPDATE core.ad_campaigns SET state = 'PAUSED' WHERE campaign_id LIKE '900009%'");
+  const problems = await screens.operate(screens.owner, "/ads/focus", async (page) => {
+    const add = async (stance: string, value: string) => {
+      await page.getByLabel("当てるか").selectOption(stance);
+      await page.getByLabel("ASIN・商品ページの URL・ブランド名").fill(value);
+      await page.getByRole("button", { name: "登録する" }).click();
+      await page.getByRole("button", { name: `${value} を外す` }).waitFor();
+    };
+    await add("target", "B0ZZRIVAL1");
+    await add("target", "テスト競合社");
+    await add("avoid", "B0ZZAVOID1");
+    const form = page.getByRole("region", { name: "想定敵への広告" });
+    await form.getByLabel("出品を探す").fill("B0ZBDUMMY1");
+    await form.getByRole("button", { name: "出ている1件をすべて選ぶ" }).click();
+    await form.getByLabel("合わせた1日の予算（円）").fill("200");
+    await form.getByRole("button", { name: "想定敵への広告の下書きを作る" }).click();
+    await page.waitForURL((u) => u.pathname === "/ads");
+  });
+  expect(problems).toEqual([]);
+  expect(await query("SELECT targeting, daily_budget, sp_targets->0->>'id' AS asin, jsonb_array_length(keywords) AS kw FROM core.ad_campaign_drafts WHERE purpose = 'rival' ORDER BY targeting")).toEqual([
+    { targeting: "manual", daily_budget: 100, asin: null, kw: 3 },
+    { targeting: "product", daily_budget: 100, asin: "B0ZZRIVAL1", kw: 0 },
+  ]);
+});
+
 it("組立担当がスマホで部品を読むと、個体に取り付く", async () => {
   const problems = await screens.operate(
     screens.assembler,

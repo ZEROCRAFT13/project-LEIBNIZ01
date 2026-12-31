@@ -90,6 +90,7 @@ const SCREENS: Screen[] = [
   { name: "会計：機種ごとの粗利", path: "/finance/profit", heading: "機種ごとの粗利（Amazon）" },
   { name: "広告の運用", path: "/ads", heading: "広告の運用", contains: ADS },
   { name: "新しい広告", path: "/ads/new", heading: /^新しい広告/, contains: ["FBA・ZB-G5060-R5-FBA・B0ZBDUMMY1", "広告の1日の上限の残り：1,000円"] },
+  { name: "自社商品と想定敵の広告", path: "/ads/focus", heading: "自社商品と想定敵の広告", contains: ["まだありません。"] },
   { name: "出品台帳", path: "/listing", heading: "シリーズ" },
   { name: "受信箱", path: "/inbox", heading: "受信箱" },
   { name: "製品登録の申し込み", path: "/registrations", heading: "製品登録" },
