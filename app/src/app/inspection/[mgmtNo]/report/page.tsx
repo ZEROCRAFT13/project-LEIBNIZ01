@@ -8,6 +8,7 @@ import { customerBrandName } from "@/lib/brand";
 import { ymd } from "@/lib/format";
 import { getInspectionReport } from "@/lib/inspection-report";
 import { label, partCategoryLabel } from "@/lib/labels";
+import "@/components/customer-paper.css";
 
 // 検査成績書（A4 縦1枚）。箱に入れてお客様に渡す紙なので、載せるものは lib/inspection-report で選んだものだけ。
 
@@ -53,7 +54,7 @@ async function Report({ params }: { params: PageProps<"/inspection/[mgmtNo]/repo
       </div>
 
       {report && (
-        <article className="doc mx-auto w-full max-w-[182mm] border border-stone-300 bg-white p-8 text-[10.5pt] leading-normal text-black shadow-sm">
+        <article className="doc customer-paper mx-auto w-full max-w-[182mm] border border-stone-300 bg-white p-8 text-[10.5pt] leading-normal text-black shadow-sm">
           <p className="text-center text-[11pt] font-bold">{customerBrandName()}</p>
           <h1 className="mb-3 text-center text-2xl font-bold tracking-[0.3em]">検査成績書</h1>
           <p className="mb-3">お届けするパソコンは、出荷前に1台ずつ次の検査を行い、合格したものです。</p>
