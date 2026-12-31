@@ -58,10 +58,13 @@ export const repairCoverageLabel: Record<string, string> = {
 };
 
 export const repairStatusLabel: Record<string, string> = {
-  received: "受付",
+  received: "受付待ち",
+  awaiting_arrival: "到着待ち",
   diagnosing: "診断中",
+  awaiting_reply: "見積の返事・入金待ち",
   waiting_parts: "部品待ち",
   repairing: "修理中",
+  inspecting: "検品中",
   returned: "返送済み",
   cancelled: "取消",
 };

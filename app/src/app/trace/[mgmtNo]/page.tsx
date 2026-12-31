@@ -353,7 +353,7 @@ function Repairs({ items }: { items: UnitTrace["repairs"] }) {
               <span className="flex flex-wrap items-center gap-2">
                 <Tag tone={r.status === "returned" ? "gray" : "amber"}>{label(repairStatusLabel, r.status)}</Tag>
                 <span className="font-mono">{ymd(r.receivedAt)}</span>
-                <span className="text-stone-600">{label(repairCoverageLabel, r.coverage)}</span>
+                <span className="text-stone-600">{r.coverage ? label(repairCoverageLabel, r.coverage) : "無償・有償は未定"}</span>
               </span>
               <span className="font-medium">{r.symptom}</span>
               {r.note && <span className="text-stone-600">{r.note}</span>}
