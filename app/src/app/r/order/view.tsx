@@ -41,7 +41,20 @@ function Order({ token }: { token: string }) {
         ご注文番号 <span className="font-mono font-medium">{view.orderNo}</span>
         <br />
         ご注文日 {ymd(new Date(view.orderedAt))}
+        {view.shipBy && (
+          <>
+            <br />
+            発送予定日 {view.shipBy}
+          </>
+        )}
       </p>
+      {view.notice && (
+        <section aria-label="お知らせ" className="flex flex-col gap-1 rounded-lg border-2 border-[#d97706] bg-[#fff7ed] px-4 py-3 leading-7">
+          <h2 className="font-bold">ご注文についてのお知らせ</h2>
+          <p className="whitespace-pre-line break-words">{view.notice.body}</p>
+          <p className="text-xs text-stone-600">{ymdHm(new Date(view.notice.at))}</p>
+        </section>
+      )}
       {view.closed ? (
         <p className="rounded-md bg-stone-200 px-4 py-3 leading-7">{view.closed === "cancelled" ? "このご注文は、取り消されています。" : "このご注文は、返品として扱っています。"}</p>
       ) : (

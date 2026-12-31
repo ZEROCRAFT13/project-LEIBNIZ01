@@ -1,12 +1,14 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
+import { MailTextCard } from "@/components/direct/cards";
 import { DirectOrderForm } from "@/components/direct/forms";
 import { Card, Loading, Tag } from "@/components/ui";
 import { requireManager } from "@/lib/auth/session";
 import { listDirectOrders, listDirectSkus } from "@/lib/direct";
 import { nowLocalMinute } from "@/lib/fbm";
 import { fbmStatusLabel } from "@/lib/fbm-calc";
+import { mailTextApproved } from "@/lib/order-notices";
 import { yen, ymdHm } from "@/lib/format";
 
 export const metadata: Metadata = { title: "直販の注文" };
@@ -24,8 +26,8 @@ export default function DirectPage() {
 }
 
 async function Orders() {
-  await requireManager("/direct");
-  const [orders, skus, nowLocal] = await Promise.all([listDirectOrders(), listDirectSkus(), nowLocalMinute()]);
+  const viewer = await requireManager("/direct");
+  const [orders, skus, nowLocal, approved] = await Promise.all([listDirectOrders(), listDirectSkus(), nowLocalMinute(), mailTextApproved()]);
   return (
     <>
       <Card title="注文">
@@ -47,7 +49,7 @@ async function Orders() {
                   </span>
                   <span className="font-mono text-sm">{yen(o.totalAmount)}</span>
                   <span className={`ml-auto text-xs ${o.status === "open" && o.daysLeft !== null && o.daysLeft <= 0 ? "font-bold text-red-800" : "text-stone-600"}`}>
-                    {o.status === "open" && o.shipBy ? `出荷期限 ${o.shipBy}` : o.shippedAt ? `発送 ${ymdHm(o.shippedAt)}` : `注文 ${ymdHm(o.orderedAt)}`}
+                    {o.status === "open" && o.shipBy ? `発送予定日 ${o.shipBy}` : o.shippedAt ? `発送 ${ymdHm(o.shippedAt)}` : `注文 ${ymdHm(o.orderedAt)}`}
                   </span>
                 </Link>
               </li>
@@ -63,6 +65,7 @@ async function Orders() {
           />
         </div>
       </Card>
+      <MailTextCard approved={approved} ceo={viewer.roles.includes("ceo")} />
     </>
   );
 }

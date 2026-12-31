@@ -79,7 +79,7 @@ const SCREENS: Screen[] = [
   { name: "FBA", path: "/fba", heading: "FBA" },
   { name: "自社出荷", path: "/fbm", heading: "自社出荷（Amazon）" },
   { name: "自社出荷の注文", path: "/fbm/{order}", heading: FBM_ORDER },
-  { name: "直販の注文", path: "/direct", heading: "直販の注文", contains: [DIRECT_ORDER, "確定がまだ"] },
+  { name: "直販の注文", path: "/direct", heading: "直販の注文", contains: [DIRECT_ORDER, "確定がまだ", "この文面で、お客様に送れるようにする"] },
   { name: "直販の注文の詳細", path: "/direct/{direct}", heading: DIRECT_ORDER, contains: ["注文を確定する"] },
   { name: "自社出荷の納品書（個体がそろうまでは刷れない）", path: "/fbm/{order}/print", heading: "納品書は、出荷する個体を全部結びつけると刷れます（いま 0 / 1台）。", noHeading: true },
   { name: "売上", path: "/sales", heading: "売上サマリー" },
