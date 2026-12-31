@@ -231,7 +231,8 @@ export async function getConversation(id: number): Promise<ConversationDetail | 
     counterpart: c.channel === "amazon" ? null : counterpart,
     subject: decryptPii(keys, h?.subject_enc) ?? "",
     messages: msgs.filter((m) => m.status !== "draft" && m.status !== "approved").map((m) => {
-      const full = decryptPii(keys, body.get(Number(m.id))) ?? "（本文を読めませんでした）";
+      const enc = body.get(Number(m.id));
+      const full = enc ? (decryptPii(keys, enc) ?? "（本文を読めませんでした）") : "（個人情報の保管期間が過ぎたか、お客様の求めで消しました）";
       // 送った返信は引用を付けないので、そのまま出す
       const text = m.direction === "out" ? full : stripQuoted(full);
       return { id: Number(m.id), direction: m.direction, authorKind: m.author_kind, status: m.status, at: m.sent_at ?? m.created_at, text, fullText: full };
