@@ -10,7 +10,7 @@
    - `tools\diskspd.exe` … [DiskSpd](https://github.com/microsoft/diskspd/releases) の zip の中の `amd64\diskspd.exe`
    - `tools\Cinebench\Cinebench.exe` … [Cinebench 2026](https://www.maxon.net/en/downloads) の zip の中身をそのまま
    - `tools\PawnIO_setup.exe` … [PawnIO](https://github.com/namazso/PawnIO.Setup/releases)。CPU の温度を読むための部品。アプリが検査の間だけ入れて、終わったら消す
-4. 管理者のコマンドプロンプトで `zerobit-bench.exe --check` を動かすと、基幹システムにつながずに、SSD の測定と道具がそろっているかだけを確かめられる。
+4. 管理者のコマンドプロンプトで `zerobit-bench.exe --check` を動かすと、基幹システムにつながずに、SSD の測定、PawnIO を入れて消せるか、道具がそろっているかを確かめられる。
 
 足りないソフトがあっても止まらない。その項目は「測れませんでした」として送り、②の画面で手で入れる。
 
@@ -37,5 +37,5 @@
 
 - Cinebench 2026 の出力から点数を読めるか（公式の説明に出力の形がないので、前の版と同じ `CB 点数` の行を探している）。読めないときは `logs` の `cinebench-*.txt` を見て、`Core/Cinebench.cs` を直す
 - 新しい PC で Cinebench の使用許諾の画面が出るか
-- PawnIO が画面なしで入り、消えるか。CPU・GPU の温度を正しく読めるか
+- CPU・GPU の温度を正しく読めるか
 - SSD のシリアルが、組立で読んだラベルと合うか

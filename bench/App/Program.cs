@@ -25,25 +25,30 @@ finally
     if (!checkOnly) Console.ReadLine();
 }
 
-// --check：基幹システムにつながず、部品・温度・SSD の測定だけを試して結果を出す（道具がそろっているかの確認と、CI で使う）
+// --check：基幹システムにつながず、部品・温度・SSD の測定と、PawnIO を入れて消すところだけを試して結果を出す（道具がそろっているかの確認と、CI で使う）
 async Task<int> CheckAsync()
 {
     var configFile = Path.Combine(here, "bench.json");
     var config = File.Exists(configFile) ? BenchConfig.Parse(await File.ReadAllTextAsync(configFile)) : new BenchConfig();
     var workDir = Directory.CreateTempSubdirectory("zerobit-bench-").FullName;
+    var installed = !Tools.PawnIoInstalled && await Tools.InstallPawnIoAsync(Path.Combine(here, config.PawnIo));
+    var removed = true;
+    List<Result> results;
     try
     {
         using var temperature = new TemperatureRecorder();
-        var results = await Tools.DiskSpdAsync(Path.Combine(here, config.DiskSpd), workDir);
-        results.AddRange(temperature.Log.Results(TemperatureRecorder.Version, Tools.PawnIoInstalled ? null : "温度を読む部品（PawnIO）が入っていません（検査のときは自動で入れます）"));
+        results = await Tools.DiskSpdAsync(Path.Combine(here, config.DiskSpd), workDir);
+        results.AddRange(temperature.Log.Results(TemperatureRecorder.Version, Tools.PawnIoInstalled ? null : "温度を読む部品（PawnIO）がありません"));
         Console.WriteLine(new Report(Hardware.Read(), results).ToJson());
-        foreach (var (name, path) in new[] { ("Cinebench", config.Cinebench), ("PawnIO", config.PawnIo) }) Console.WriteLine($"{name}：{(File.Exists(Path.Combine(here, path)) ? "あります" : $"ありません（{path}）")}");
-        return results.All(r => !r.Metric.StartsWith("ssd_", StringComparison.Ordinal) || r.Error is null) ? 0 : 1;
     }
     finally
     {
         Directory.Delete(workDir, recursive: true);
+        if (installed) removed = await Tools.UninstallPawnIoAsync();
     }
+    Console.WriteLine($"Cinebench：{(File.Exists(Path.Combine(here, config.Cinebench)) ? "あります" : "ありません")}");
+    Console.WriteLine($"PawnIO：{(!installed ? "入れていません（もう入っているか、ファイルがありません）" : removed ? "入れて、消せました" : "入れましたが、消せませんでした")}");
+    return removed && results.All(r => !r.Metric.StartsWith("ssd_", StringComparison.Ordinal) || r.Error is null) ? 0 : 1;
 }
 
 async Task<int> RunAsync()
