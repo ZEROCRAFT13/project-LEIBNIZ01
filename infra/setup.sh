@@ -279,6 +279,25 @@ if [[ "$ENV_NAME" == prod ]]; then
     fi
   fi
 fi
+# LINE 公式アカウント（受信箱）。環境ごとに別のチャネルをつなぐ（1つのチャネルの知らせの送り先は1つだけなので）。空のまま Enter で飛ばせる
+LINE_READY=false
+if secret_exists line-channel-secret && secret_exists line-channel-token; then
+  ok "line-channel-secret・line-channel-token（もうある。変えるときは gcloud secrets versions add）"
+  LINE_READY=true
+else
+  read -r -s -p "  LINE のチャネルシークレット（画面には出ません。まだなら空のまま Enter）： " LINE_SECRET; echo
+  if [[ -n "$LINE_SECRET" ]]; then
+    [[ "$LINE_SECRET" =~ ^[0-9a-f]{32}$ ]] || { echo "  チャネルシークレットは、0〜9 と a〜f の32文字です"; exit 1; }
+    read -r -s -p "  LINE のチャネルアクセストークン（長期）： " LINE_TOKEN; echo
+    [[ ${#LINE_TOKEN} -ge 40 && "$LINE_TOKEN" =~ ^[A-Za-z0-9+/=_.-]+$ ]] || { echo "  チャネルアクセストークンの形がちがいます（コピーし直してください）"; exit 1; }
+    put_secret line-channel-secret "$LINE_SECRET"; put_secret line-channel-token "$LINE_TOKEN"
+    unset LINE_SECRET LINE_TOKEN
+    ok "line-channel-secret・line-channel-token"
+    LINE_READY=true
+  else
+    ok "LINE は飛ばしました（あとで setup.sh をもう一度動かせば聞かれます）"
+  fi
+fi
 # Gmail（仕入れ用のアドレスの注文確認メールを読む）のトークンを暗号化する鍵。いつも作っておく（使うのは GMAIL_ENABLED のとき）
 secret_exists gmail-token-key || put_secret gmail-token-key "$(openssl rand -base64 32)"
 ok "gmail-token-key（Gmail のトークンを暗号化する鍵。自動で作った）"
@@ -408,6 +427,7 @@ RUN_SECRETS=(database-url database-url-pii pii-enc-key pii-hash-key google-clien
 [[ "$FREEE_READY" == true ]] && RUN_SECRETS+=(freee-client-id freee-client-secret freee-token-key)
 [[ "$ADS_READY" == true ]] && RUN_SECRETS+=(ads-client-id ads-client-secret ads-token-key)
 [[ "$CLAUDE_READY" == true ]] && RUN_SECRETS+=(anthropic-api-key)
+[[ "$LINE_READY" == true ]] && RUN_SECRETS+=(line-channel-secret line-channel-token)
 for s in "${RUN_SECRETS[@]}"; do
   gcloud secrets add-iam-policy-binding "$s" --member="serviceAccount:$RUN_SA" --role=roles/secretmanager.secretAccessor >/dev/null
 done
