@@ -1,0 +1,46 @@
+# 検査アプリ（bench/）のテストとビルド。Windows の機械で本物の DiskSpd を動かし、結果を読めるところまで確かめる
+#   できた exe は、この実行の Artifacts から取る（秘密は入っていない）。基幹システムの反映（deploy.yml）とは別
+name: 検査アプリ
+
+on:
+  push:
+    branches: [main]
+    paths: ["bench/**", ".github/workflows/bench.yml"]
+  pull_request:
+    paths: ["bench/**", ".github/workflows/bench.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: テストとビルド
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet test bench/Tests
+      - run: dotnet publish bench/App -c Release -o bench/publish
+      - name: 本物の DiskSpd で試す
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo microsoft/diskspd --pattern 'DiskSpd.zip' --dir "$env:RUNNER_TEMP/diskspd"
+          Expand-Archive "$env:RUNNER_TEMP/diskspd/DiskSpd.zip" "$env:RUNNER_TEMP/diskspd/x"
+          Copy-Item bench/publish "$env:RUNNER_TEMP/try" -Recurse
+          New-Item -ItemType Directory "$env:RUNNER_TEMP/try/tools" | Out-Null
+          Copy-Item "$env:RUNNER_TEMP/diskspd/x/amd64/diskspd.exe" "$env:RUNNER_TEMP/try/tools/"
+          & "$env:RUNNER_TEMP/try/zerobit-bench.exe" --check
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zerobit-bench
+          path: |
+            bench/publish/zerobit-bench.exe
+            bench/publish/bench.example.json
+          if-no-files-found: error
