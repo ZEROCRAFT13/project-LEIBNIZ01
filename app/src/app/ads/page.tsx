@@ -3,7 +3,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { Loading } from "@/components/ui";
 import { getTargetRatioPct, listManualNeeded, listOpenProposals, listRecentDecisions } from "@/lib/amazon-ads/proposals";
-import { listCampaigns } from "@/lib/amazon-ads/campaigns";
+import { listCampaignListings, listCampaigns } from "@/lib/amazon-ads/campaigns";
 import { topSearchTerms } from "@/lib/amazon-ads/summary";
 import { seriesSummary } from "@/lib/amazon-ads/series";
 import { getSeriesPolicies, listMainCampaigns, listSkuRoles, partsViability, sellableBySeries } from "@/lib/amazon-ads/policy";
@@ -59,7 +59,7 @@ async function Ads() {
     listDrafts(),
     budgetCapStatus(),
   ]);
-  const [pacing, campaigns, s30, s90] = await Promise.all([pacingView(), listCampaigns(), seriesSummary(30), seriesSummary(90)]);
+  const [pacing, campaigns, campaignListings, s30, s90] = await Promise.all([pacingView(), listCampaigns(), listCampaignListings(), seriesSummary(30), seriesSummary(90)]);
   const [policies, roles, diagnosis, sales, subcaps, sellable, mains] = await Promise.all([getSeriesPolicies(), listSkuRoles(), latestDiagnosis(), listSales(), subcapStatus(), sellableBySeries(), listMainCampaigns()]);
   const [componentTerms, manualNeeded, pushDevices, relevanceRate] = await Promise.all([
     componentTermCandidates(),
@@ -88,7 +88,7 @@ async function Ads() {
       )}
       <CapSection cs={cs} subcaps={subcaps} />
 
-      <CampaignsSection campaigns={campaigns} />
+      <CampaignsSection campaigns={campaigns} listings={campaignListings} />
 
       <PacingSection v={pacing} capSet={cs.cap !== null} nowHour={nowHour} />
 

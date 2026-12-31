@@ -53,15 +53,29 @@ export function groupListings(listings: PickListing[]): PickGroup[] {
 
 const norm = (s: string) => s.normalize("NFKC").toLowerCase();
 
-/** シリーズと言葉（空白で区切ると、すべて含むもの）で絞り込み、並べ替える */
+/** 探す欄の文字を分ける：ASIN（貼り付けた一覧。空白・改行・コンマで区切る）と、ふつうの言葉 */
+export function parseSearch(text: string): { asins: string[]; words: string[] } {
+  const all = norm(text).split(/[\s,、]+/).filter(Boolean);
+  const isAsin = (w: string) => /^b0[a-z0-9]{8}$/.test(w);
+  return { asins: [...new Set(all.filter(isAsin))], words: all.filter((w) => !isAsin(w)) };
+}
+
+/** 貼り付けた ASIN のうち、広告できる出品にないもの */
+export function unknownAsins(listings: PickListing[], text: string): string[] {
+  const have = new Set(listings.map((l) => norm(l.asin)));
+  return parseSearch(text).asins.filter((a) => !have.has(a)).map((a) => a.toUpperCase());
+}
+
+/** シリーズと言葉（空白で区切ると、すべて含むもの。ASIN は、どれかに合うもの）で絞り込み、並べ替える */
 export function filterListings<T extends PickListing>(listings: T[], o: { group: PickGroup | null; text: string; sort: PickSort; picks: string[] }): T[] {
   const ids = o.group ? new Set(o.group.ids) : null;
-  const words = norm(o.text).split(/\s+/).filter(Boolean);
+  const { asins, words } = parseSearch(o.text);
   const picked = new Set(o.picks);
   const bySku = (a: T, b: T) => a.skuCode.localeCompare(b.skuCode, "ja", { numeric: true }) || a.fulfillment.localeCompare(b.fulfillment);
   return listings
     .filter((l) => {
       if (ids && !ids.has(String(l.id))) return false;
+      if (asins.length > 0 && !asins.includes(norm(l.asin))) return false;
       const hay = norm([l.skuCode, l.sellerSku, l.asin, l.skuName, l.fulfillment, l.seriesName ?? ""].join(" "));
       return words.every((w) => hay.includes(w));
     })

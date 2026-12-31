@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { LIMITS } from "@/lib/amazon-ads/create-calc";
-import { addPicks, filterListings, groupListings, type PickListing, type PickSort } from "@/lib/amazon-ads/listing-picks-calc";
+import { addPicks, filterListings, groupListings, parseSearch, unknownAsins, type PickListing, type PickSort } from "@/lib/amazon-ads/listing-picks-calc";
 
 const btn = "inline-flex min-h-9 items-center rounded-md border border-[#cfcfc8] bg-white px-3 text-sm font-medium disabled:opacity-60";
 
@@ -15,6 +15,12 @@ export function ListingPicker({ listings, picks, onChange }: { listings: PickLis
   const groups = groupListings(listings);
   const group = groups.find((g) => g.key === groupKey) ?? null;
   const shown = filterListings(listings, { group, text, sort, picks });
+  const unknown = unknownAsins(listings, text);
+  const search = (v: string) => {
+    setText(v);
+    // ASIN を貼ったら、シリーズの絞り込みで隠れないようにする
+    if (parseSearch(v).asins.length > 0) setGroupKey(null);
+  };
   const shownIds = shown.map((l) => String(l.id));
   const picked = new Set(picks);
   const mixed = new Set(listings.filter((l) => picked.has(String(l.id))).map((l) => l.kind)).size > 1;
@@ -46,13 +52,20 @@ export function ListingPicker({ listings, picks, onChange }: { listings: PickLis
         <input
           type="search"
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => search(e.target.value)}
+          // 1行の欄に貼ると改行が消えて ASIN がつながるので、空白に直して入れる
+          onPaste={(e) => {
+            const v = e.clipboardData.getData("text");
+            if (!/[\r\n\t]/.test(v)) return;
+            e.preventDefault();
+            search(`${text} ${v.replace(/\s+/g, " ")}`.trim());
+          }}
           // 検索の欄で Enter を押しても、下書きを保存しない
           onKeyDown={(e) => {
             if (e.key === "Enter") e.preventDefault();
           }}
           aria-label="出品を探す"
-          placeholder="SKU・商品名で探す（例：5070 32GB）"
+          placeholder="SKU・商品名で探す（例：5070 32GB）。ASIN はまとめて貼れます"
           className="min-w-56 flex-1 rounded-md border border-[#cfcfc8] bg-white px-3 py-2 text-sm"
         />
         <label className="flex items-center gap-2">
@@ -91,6 +104,11 @@ export function ListingPicker({ listings, picks, onChange }: { listings: PickLis
       {mixed && (
         <p role="alert" className="text-[#8a1c12]">
           PC と小物（部品の出品）が混ざっています。別々の広告にしてください。
+        </p>
+      )}
+      {unknown.length > 0 && (
+        <p role="alert" className="break-all text-[#7a2e05]">
+          広告できる出品にない ASIN：{unknown.join("、")}
         </p>
       )}
       <ul className="flex max-h-80 flex-col gap-1 overflow-y-auto rounded-md border border-[#cfcfc8] bg-white px-3 py-2">
