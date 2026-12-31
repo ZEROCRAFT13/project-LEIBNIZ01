@@ -4,6 +4,7 @@ import { Loading } from "@/components/ui";
 import { brandName } from "@/lib/brand";
 import { productName } from "@/lib/product-page";
 import { registrationOpen } from "@/lib/registration";
+import { oldLabelUnitId } from "@/lib/registration-requests";
 import { ProductDetailView } from "./detail";
 
 // 本体のシールの QR から、お客様が開くページ（ログインなし。仕様書 F4）。
@@ -28,11 +29,11 @@ export default function ProductPage({ params }: PageProps<"/r/[mgmtNo]">) {
 
 async function Product({ params }: { params: Promise<{ mgmtNo: string }> }) {
   const { mgmtNo } = await params;
-  const [name, open] = await Promise.all([productName(mgmtNo), registrationOpen()]);
+  const [name, open, oldLabel] = await Promise.all([productName(mgmtNo), registrationOpen(), oldLabelUnitId(mgmtNo)]);
   return (
     <>
       <h1 className="text-2xl font-bold">{name ?? "製品のページ"}</h1>
-      <ProductDetailView mgmtNo={mgmtNo} />
+      <ProductDetailView mgmtNo={mgmtNo} oldLabel={open && oldLabel !== null} />
       <p className="text-sm leading-7 text-stone-600">
         {!open && "製品登録は準備中です。"}QR コードのシールは、製品登録やお問い合わせのときに使います。はがさずに、そのままお使いください。
       </p>

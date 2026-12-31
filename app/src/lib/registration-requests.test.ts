@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getPool, query, withActor } from "@/lib/db";
 import { registerProduct } from "@/lib/registration";
-import { decideRequest, listOpenRequests, oldLabelUnitId, requestRegistration } from "@/lib/registration-requests";
+import { decideRequest, listOpenRequests, myStatus, myUnitId, oldLabelUnitId, requestRegistration } from "@/lib/registration-requests";
 
 const DAY = 86_400_000;
 const jst = (ago: number) => new Date(Date.now() + 9 * 3_600_000 - ago * DAY).toISOString().slice(0, 10);
@@ -54,6 +54,8 @@ describe("人が確かめる製品登録", () => {
     expect((await decideRequest(owner, q.id, { approve: false, note: "写真がちがう" })).ok).toBe(true);
     expect((await task())[0].status).toBe("done");
     expect(await reg(u.id)).toBeUndefined();
+    expect(await myStatus(customers[0], u.id)).toEqual({ mine: false, request: "rejected" });
+    expect(await myStatus(customers[1], u.id)).toEqual({ mine: false, request: "none" }); // ほかの人の申し込みは見えない
     expect((await decideRequest(owner, q.id, { approve: true, note: "x", shipDate: jst(5) })).ok).toBe(false); // もう決まった
   });
 
@@ -94,6 +96,8 @@ describe("人が確かめる製品登録", () => {
     await ship(order(1), 5);
     expect((await approve({ orderNo: order(1) })).ok).toBe(true);
     expect(await reg(old.id)).toMatchObject({ customer: customers[2], start: jst(5) });
+    // 登録した本人だけが、製品シリアルなしで開ける
+    expect([await myUnitId(customers[2], old.no), await myUnitId(customers[0], old.no), await myUnitId(customers[2], now.no)]).toEqual([old.id, null, null]);
     expect(await query(`SELECT ou.link_method, u.status FROM core.order_units ou JOIN core.units u ON u.id = ou.unit_id WHERE ou.unit_id = $1`, [old.id])).toEqual([{ link_method: "product_registration", status: "shipped" }]);
   });
 

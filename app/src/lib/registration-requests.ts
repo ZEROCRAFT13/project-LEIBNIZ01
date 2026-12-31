@@ -74,6 +74,35 @@ export async function requestRegistration(customerId: number, rawMgmtNo: unknown
   });
 }
 
+export type MyStatus = {
+  /** 確認の済んだ登録が、この人のもの */
+  mine: boolean;
+  /** この人の、いちばん新しい申し込み */
+  request: "none" | "open" | "rejected";
+};
+
+/** ログインしているお客様から見た、この個体の登録と申し込みの様子（ほかの人のことは返さない） */
+export async function myStatus(customerId: number, unitId: number): Promise<MyStatus> {
+  const [r] = await query<{ mine: boolean; request: string | null }>(
+    `SELECT EXISTS (SELECT 1 FROM core.product_registrations WHERE unit_id = $2 AND customer_id = $1 AND verification IN ('verified', 'not_required')) AS mine,
+            (SELECT status FROM core.registration_requests WHERE unit_id = $2 AND customer_id = $1 ORDER BY id DESC LIMIT 1) AS request`,
+    [customerId, unitId],
+  );
+  return { mine: r.mine, request: r.request === "open" || r.request === "rejected" ? r.request : "none" };
+}
+
+/** 登録した本人が、製品シリアルなしで開くとき（古いシールの方）。本人のものでなければ null */
+export async function myUnitId(customerId: number, rawMgmtNo: unknown): Promise<number | null> {
+  const no = typeof rawMgmtNo === "string" ? rawMgmtNo.toUpperCase() : "";
+  if (!isMgmtNo(no)) return null;
+  const [u] = await query<{ id: number }>(
+    `SELECT u.id FROM core.units u JOIN core.product_registrations r ON r.unit_id = u.id
+      WHERE u.mgmt_no = $2 AND r.customer_id = $1 AND r.verification IN ('verified', 'not_required')`,
+    [customerId, no],
+  );
+  return u?.id ?? null;
+}
+
 export type OpenRequest = {
   id: number;
   customerId: number;

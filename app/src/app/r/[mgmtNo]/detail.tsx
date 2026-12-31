@@ -5,16 +5,17 @@ import { Card, Tag } from "@/components/ui";
 import { label, partCategoryLabel } from "@/lib/labels";
 import type { ProductDetail } from "@/lib/product-page";
 import { parseProductSerial, serialFromHash } from "@/lib/product-page-calc";
-import { lookUpProduct, type CustomerView } from "./actions";
+import { lookUpProduct, statusAction, type CustomerView, type Me } from "./actions";
 import { RegisterCard } from "./register";
 
 const NOT_FOUND = "製品シリアルが合いません。本体のシールの「S/N」の12文字を確かめて、もう一度入れてください。";
 
 /** 製品シリアルが分かったら中身を出す。本体の QR から来たときは、URL の # の後ろから読む */
-export function ProductDetailView({ mgmtNo }: { mgmtNo: string }) {
+export function ProductDetailView({ mgmtNo, oldLabel }: { mgmtNo: string; oldLabel: boolean }) {
   const [serial, setSerial] = useState("");
   const [detail, setDetail] = useState<CustomerView | null>(null);
-  const [shown, setShown] = useState("");
+  const [me, setMe] = useState<Me>(null);
+  const [shown, setShown] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [pending, start] = useTransition();
 
@@ -31,9 +32,21 @@ export function ProductDetailView({ mgmtNo }: { mgmtNo: string }) {
       }
     });
 
+  /** 登録した本人なら、製品シリアルを入れなくても中身を出す */
+  const mine = () =>
+    start(async () => {
+      try {
+        setDetail(await lookUpProduct(mgmtNo, null));
+        if (oldLabel) setMe(await statusAction(mgmtNo, null));
+      } catch {
+        // 出せないだけなので、製品シリアルの入力欄のままにする
+      }
+    });
+
   useEffect(() => {
     const s = serialFromHash(window.location.hash);
     if (s) look(s);
+    else mine();
     // 開いたときに1回だけ読む
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -41,42 +54,60 @@ export function ProductDetailView({ mgmtNo }: { mgmtNo: string }) {
   if (detail) {
     return (
       <>
-        {detail.registration && <RegisterCard mgmtNo={mgmtNo} serial={shown} view={detail.registration} signedIn={detail.signedIn} reload={() => look(shown)} />}
+        {detail.registration && <RegisterCard mode="order" mgmtNo={mgmtNo} serial={shown} view={detail.registration} me={detail.me} reload={() => look(shown)} />}
         <Detail d={detail} />
+        {detail.open && detail.registered && !detail.me?.mine && (
+          <details>
+            <summary className="cursor-pointer text-sm text-blue-800 underline">この製品を譲り受けた方・中古で買った方</summary>
+            <div className="mt-3">
+              <RegisterCard mode="transfer" mgmtNo={mgmtNo} serial={shown} view={null} me={detail.me} reload={() => look(shown)} />
+            </div>
+          </details>
+        )}
       </>
     );
   }
   return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        look(parseProductSerial(serial));
-      }}
-      className="flex flex-col gap-3"
-    >
-      <label className="flex flex-col gap-1.5">
-        <span className="font-bold">製品シリアル</span>
-        <span className="text-sm leading-6 text-stone-600">本体のシールの「S/N」の横にある12文字です。入れると、搭載パーツと保証の期限が見られます。</span>
-        <input
-          value={serial}
-          onChange={(e) => setSerial(e.target.value)}
-          maxLength={40}
-          autoComplete="off"
-          autoCapitalize="characters"
-          spellCheck={false}
-          placeholder="XXXX-XXXX-XXXX"
-          className="min-h-12 rounded-md border border-[#cfcfc8] bg-white px-3 font-mono text-lg"
-        />
-      </label>
-      <button type="submit" disabled={pending} className="inline-flex min-h-12 items-center justify-center rounded-md border border-blue-800 bg-blue-800 px-4 font-medium text-white disabled:opacity-60">
-        {pending ? "読み込んでいます…" : "見る"}
-      </button>
-      {error && (
-        <p role="alert" className="text-sm leading-6 text-[#8a1c12]">
-          {error}
-        </p>
+    <>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          look(parseProductSerial(serial));
+        }}
+        className="flex flex-col gap-3"
+      >
+        <label className="flex flex-col gap-1.5">
+          <span className="font-bold">製品シリアル</span>
+          <span className="text-sm leading-6 text-stone-600">本体のシールの「S/N」の横にある12文字です。入れると、搭載パーツと保証の期限が見られます。</span>
+          <input
+            value={serial}
+            onChange={(e) => setSerial(e.target.value)}
+            maxLength={40}
+            autoComplete="off"
+            autoCapitalize="characters"
+            spellCheck={false}
+            placeholder="XXXX-XXXX-XXXX"
+            className="min-h-12 rounded-md border border-[#cfcfc8] bg-white px-3 font-mono text-lg"
+          />
+        </label>
+        <button type="submit" disabled={pending} className="inline-flex min-h-12 items-center justify-center rounded-md border border-blue-800 bg-blue-800 px-4 font-medium text-white disabled:opacity-60">
+          {pending ? "読み込んでいます…" : "見る"}
+        </button>
+        {error && (
+          <p role="alert" className="text-sm leading-6 text-[#8a1c12]">
+            {error}
+          </p>
+        )}
+      </form>
+      {oldLabel && (
+        <details>
+          <summary className="cursor-pointer text-sm text-blue-800 underline">シールに「S/N」がない方の製品登録</summary>
+          <div className="mt-3">
+            <RegisterCard key={me ? "in" : "out"} mode="old_label" mgmtNo={mgmtNo} serial={null} view={null} me={me} reload={mine} />
+          </div>
+        </details>
       )}
-    </form>
+    </>
   );
 }
 
