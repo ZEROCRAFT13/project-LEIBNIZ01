@@ -326,7 +326,7 @@ describe("お客様が、シールの QR から開くページ", () => {
           await page.getByLabel("お電話番号").fill("00000000000");
           await page.getByRole("button", { name: "返送先を送る" }).click();
           await page.getByRole("region", { name: "返送先" }).getByText("ダミー県ダミー市1-2-3").waitFor();
-          await page.getByRole("region", { name: "お見積もり" }).getByText("11,000円").waitFor();
+          await page.getByRole("region", { name: "お見積もり" }).getByText("¥11,000").waitFor();
           await page.getByRole("button", { name: "この内容で修理を依頼する" }).click();
           await page.getByRole("button", { name: "はい" }).click();
           await page.getByText("お振り込みをお待ちしています").waitFor();
