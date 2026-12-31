@@ -6,6 +6,8 @@ import type { Locator, Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getPool, query, withActor } from "@/lib/db";
 import { confirmDirectOrder, createDirectOrder } from "@/lib/direct";
+import { linkUnit, markFbmShipped, setOrderTracking, updateFbmOrderInfo } from "@/lib/fbm";
+import { startUnit } from "@/lib/assembly";
 import { todayJst } from "@/lib/format";
 import { customerTokenForTest, orderTokenForTest } from "@/lib/pii/test-login";
 import { createDraftFromMail } from "@/lib/purchase-drafts";
@@ -419,12 +421,44 @@ describe("お客様が、注文確定メールのリンクから開くページ"
         await page.getByLabel("お問い合わせの内容").fill("ダミー：いつ届きますか。");
         await page.getByRole("button", { name: "送る" }).click();
         await page.getByText("お問い合わせを受けました").waitFor();
-        if (process.env.ZB_SHOT) await page.screenshot({ path: process.env.ZB_SHOT, fullPage: true });
         await page.context().clearCookies({ name: "zb_customer" });
       },
       { width: 390 },
     );
     expect(problems).toEqual([]);
     expect(await phone("/r/order#k=x", ["このリンクでは、ご注文を開けませんでした"])).toMatchObject({ overflow: 0, problems: [] });
+  });
+
+  it("発送したあと、届いた製品のシリアルを入れて確かめると、製品のページへ進める（スマホの幅）", async () => {
+    const [o] = await query<{ id: number }>("SELECT id FROM core.users WHERE email = 'owner@zerobit.example'");
+    const [sku] = await query<{ id: number }>("SELECT id FROM core.skus WHERE code = 'ZB-G5060-R5'");
+    const { id } = (await createDirectOrder(o.id, { orderNo: "LX-2002", orderedAt: new Date(), shipBy: null, skuId: sku.id, qty: 1, totalAmount: 199800, note: null })) as { id: number };
+    await confirmDirectOrder(o.id, id);
+    const no = await startUnit(o.id, sku.id);
+    const [{ serial }] = await query<{ serial: string }>("UPDATE core.units SET status = 'ready', assembled_at = now(), inspected_at = now() WHERE mgmt_no = $1 RETURNING product_serial AS serial", [no]);
+    await linkUnit(o.id, id, no);
+    await setOrderTracking(o.id, id, no, "1234-5678-9012");
+    await updateFbmOrderInfo(o.id, id, { carrier: "yamato", note: null });
+    expect(await markFbmShipped(o.id, id)).toMatchObject({ ok: true });
+    const problems = await screens.operate(
+      screens.visitor,
+      `/r/order#k=${await orderTokenForTest(o.id, id, "dummy.order2@example.com")}`,
+      async (page) => {
+        await page.getByText("届いた製品の確認").waitFor();
+        const html = await page.content();
+        expect(html).not.toContain(serial);
+        expect(html).not.toContain(no);
+        await page.getByLabel("製品シリアル").fill("222222222222");
+        await page.getByRole("button", { name: "確かめる" }).click();
+        await page.getByText("製品のシリアルと合いませんでした").waitFor();
+        await page.getByLabel("製品シリアル").fill(serial.toLowerCase());
+        await page.getByRole("button", { name: "確かめる" }).click();
+        await page.getByRole("link", { name: "製品のページを開く" }).click();
+        await page.waitForURL(`**/r/${no}**`);
+        await page.getByText("保証").first().waitFor();
+      },
+      { width: 390 },
+    );
+    expect(problems).toEqual([]);
   });
 });

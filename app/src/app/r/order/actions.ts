@@ -11,6 +11,7 @@ import { mailTextApproved } from "@/lib/order-notices";
 import { customerLoginReady, findCustomer, requestCode, verifyCode } from "@/lib/pii/customer-login";
 import { inboxAddressesFromEnv } from "@/lib/pii/inbox-calc";
 import { getOrderContact } from "@/lib/pii/order-contact";
+import { confirmSerial, type SerialResult } from "@/lib/order-serial";
 import { findOrder, orderView } from "@/lib/pii/order-page";
 import { myInquiry, postInquiry, type InquiryMessage } from "@/lib/pii/page-inquiry";
 
@@ -40,6 +41,12 @@ export async function orderAction(token: string): Promise<OrderPage | null> {
   if (!view || !contact) return null;
   const signedIn = (await mine(token)) !== null;
   return { ...view, inquiry: signedIn || (await inquiryOpen()) ? { signedIn, sendTo: maskEmail(contact.email) } : null };
+}
+
+/** 届いた製品のシリアルを確かめる。合えば、製品のページ（保証・製品登録）を開く管理番号を返す */
+export async function confirmSerialAction(token: string, serial: string): Promise<SerialResult> {
+  const o = await findOrder(token);
+  return o ? confirmSerial(o.orderId, serial) : { ok: false, message: "ページを開き直してください。" };
 }
 
 /** 確認コードを、注文に登録されたアドレスに送る（あて先は画面から受け取らない） */

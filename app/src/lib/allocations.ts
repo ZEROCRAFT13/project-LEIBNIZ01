@@ -22,6 +22,8 @@ export type OrderUnitProgress = {
   unitStatus: string | null;
   stage: Stage;
   trackingNo: string | null;
+  /** お客様が、届いた製品のシリアルを入れて確かめた日時 */
+  confirmedAt: Date | null;
   /** 引き当てがある（外せる） */
   allocated: boolean;
   /** まだ付いていない、確保した部品の数 */
@@ -36,8 +38,8 @@ export async function orderProgress(orderId: number): Promise<OrderUnitProgress[
          FROM core.order_lines l JOIN core.orders o ON o.id = l.order_id JOIN core.skus k ON k.id = l.sku_id WHERE l.order_id = $1 ORDER BY l.id`,
       [orderId],
     ),
-    query<{ skuId: number; mgmtNo: string; unitStatus: string; inspected: boolean; softwarePassed: boolean; trackingNo: string | null; allocated: boolean; held: number }>(
-      `SELECT u.sku_id AS "skuId", u.mgmt_no AS "mgmtNo", u.status AS "unitStatus", ou.tracking_no AS "trackingNo", a.id IS NOT NULL AS allocated,
+    query<{ skuId: number; mgmtNo: string; unitStatus: string; inspected: boolean; softwarePassed: boolean; trackingNo: string | null; confirmedAt: Date | null; allocated: boolean; held: number }>(
+      `SELECT u.sku_id AS "skuId", u.mgmt_no AS "mgmtNo", u.status AS "unitStatus", ou.tracking_no AS "trackingNo", ou.customer_confirmed_at AS "confirmedAt", a.id IS NOT NULL AS allocated,
               EXISTS (SELECT 1 FROM core.inspections i WHERE i.unit_id = u.id) AS inspected,
               EXISTS (SELECT 1 FROM core.inspections i WHERE i.unit_id = u.id AND i.stage = 'software' AND i.result = 'pass') AS "softwarePassed",
               (SELECT coalesce(sum(h.qty), 0) FROM core.v_part_holds h WHERE h.unit_id = u.id)::int AS held
@@ -52,10 +54,10 @@ export async function orderProgress(orderId: number): Promise<OrderUnitProgress[
   return lines.flatMap((l) => {
     const mine = units.filter((u) => u.skuId === l.skuId).map((u) => ({ ...u, skuName: l.skuName, stage: stageOf({ ...u, shipped: l.shipped }) }));
     const rest = Array.from({ length: Math.max(0, l.qty - mine.length) }, () => ({
-      skuName: l.skuName, mgmtNo: null, unitStatus: null, trackingNo: null, allocated: false, held: 0,
+      skuName: l.skuName, mgmtNo: null, unitStatus: null, trackingNo: null, confirmedAt: null, allocated: false, held: 0,
       stage: stageOf({ unitStatus: null, inspected: false, softwarePassed: false, shipped: l.shipped }),
     }));
-    return [...mine, ...rest].map(({ skuName, mgmtNo, unitStatus, stage, trackingNo, allocated, held }) => ({ skuName, mgmtNo, unitStatus, stage, trackingNo, allocated, held }));
+    return [...mine, ...rest].map(({ skuName, mgmtNo, unitStatus, stage, trackingNo, confirmedAt, allocated, held }) => ({ skuName, mgmtNo, unitStatus, stage, trackingNo, confirmedAt, allocated, held }));
   });
 }
 

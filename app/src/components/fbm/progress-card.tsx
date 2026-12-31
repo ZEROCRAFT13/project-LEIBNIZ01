@@ -2,6 +2,7 @@ import Link from "next/link";
 import { AllocateForms, ReleaseButton } from "@/components/fbm/allocation-forms";
 import { Card, Tag } from "@/components/ui";
 import { allocatableUnits, orderProgress } from "@/lib/allocations";
+import { ymdHm } from "@/lib/format";
 import { label, unitStatusLabel } from "@/lib/labels";
 import { stageLabel } from "@/lib/progress-calc";
 
@@ -23,6 +24,7 @@ export async function ProgressCard({ orderId, open, aside }: { orderId: number; 
               </Link>
             )}
             {u.unitStatus && u.stage !== "shipped" && <span className="text-stone-600">今の状態：{label(unitStatusLabel, u.unitStatus)}</span>}
+            {u.confirmedAt && <Tag tone="green">お客様がシリアルを確認 {ymdHm(u.confirmedAt)}</Tag>}
             {u.held > 0 && <span className="text-stone-600">確保した部品 {u.held}点</span>}
             {open && u.allocated && u.mgmtNo && (
               <span className="ml-auto">
