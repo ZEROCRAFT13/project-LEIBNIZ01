@@ -90,6 +90,7 @@ const SCREENS: Screen[] = [
   { name: "出品台帳", path: "/listing", heading: "シリーズ" },
   { name: "受信箱", path: "/inbox", heading: "受信箱" },
   { name: "製品登録の申し込み", path: "/registrations", heading: "製品登録" },
+  { name: "修理", path: "/repairs", heading: "修理", contains: ["受付待ち", "電源が入らない。ファンも回らない"] },
   { name: "自社用の部品", path: "/internal", heading: "自社用の部品と機器" },
   { name: "書類", path: "/documents", heading: "書類" },
   { name: "設定", path: "/settings", heading: "設定" },

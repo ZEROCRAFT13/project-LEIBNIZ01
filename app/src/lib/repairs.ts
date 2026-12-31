@@ -249,3 +249,54 @@ export async function checkStalledRepairs(): Promise<number> {
     return rows.length;
   });
 }
+
+export type RepairRow = RepairState & {
+  id: number;
+  mgmtNo: string;
+  productName: string;
+  symptom: string;
+  customerId: number | null;
+  conversationId: number | null;
+  onPage: boolean;
+  receivedAt: Date;
+  changedAt: Date;
+  /** お客様への発送日と、保証の終わり（分からなければ null） */
+  warrantyStart: string | null;
+  warrantyEnd: string | null;
+  instructions: string | null;
+  amount: number | null;
+  estimate: string | null;
+  replyNote: string | null;
+  repairedBy: number | null;
+  result: string | null;
+  carrier: string | null;
+  trackingNo: string | null;
+  returnedAt: Date | null;
+  note: string | null;
+};
+
+/** 進んでいる修理（古い順）か、終わった修理（新しい30件） */
+export async function listRepairs(kind: "open" | "closed"): Promise<RepairRow[]> {
+  return query<RepairRow>(
+    `SELECT t.id, ${STATE}, u.mgmt_no AS "mgmtNo", s.name AS "productName", t.symptom, t.customer_id AS "customerId", t.conversation_id AS "conversationId", t.requested_on_page AS "onPage",
+            t.received_at AS "receivedAt", t.status_changed_at AS "changedAt", w.warranty_start AS "warrantyStart", w.warranty_end AS "warrantyEnd", t.instructions, t.estimate_amount::float8 AS amount,
+            t.estimate_detail AS estimate, t.reply_note AS "replyNote", t.repaired_by AS "repairedBy", t.result_note AS result, t.carrier, t.tracking_no AS "trackingNo", t.returned_at AS "returnedAt", t.note
+       FROM core.repair_tickets t JOIN core.units u ON u.id = t.unit_id JOIN core.skus s ON s.id = u.sku_id JOIN core.v_unit_warranty w ON w.unit_id = u.id
+      WHERE (t.status IN ('returned', 'cancelled')) = ($1 = 'closed')
+      ORDER BY CASE WHEN $1 = 'closed' THEN t.status_changed_at END DESC, t.received_at, t.id LIMIT CASE WHEN $1 = 'closed' THEN 30 ELSE 200 END`,
+    [kind],
+  );
+}
+
+export async function countOpenRepairs(): Promise<number> {
+  return (await query<{ n: number }>(`SELECT count(*)::int AS n FROM core.repair_tickets WHERE status NOT IN ('returned', 'cancelled')`))[0].n;
+}
+
+/** 入力欄の初めの値：前に使った案内と、修理・検品をした人の候補 */
+export async function repairDefaults(): Promise<{ instructions: string | null; staff: { id: number; name: string }[] }> {
+  const [[last], staff] = await Promise.all([
+    query<{ v: string }>(`SELECT instructions AS v FROM core.repair_tickets WHERE instructions IS NOT NULL ORDER BY id DESC LIMIT 1`),
+    query<{ id: number; name: string }>(`SELECT id, display_name AS name FROM core.users WHERE active ORDER BY id`),
+  ]);
+  return { instructions: last?.v ?? null, staff };
+}

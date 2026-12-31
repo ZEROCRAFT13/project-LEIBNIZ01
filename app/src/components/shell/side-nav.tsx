@@ -5,6 +5,7 @@ import { canAds, canAssemble, canDocuments, canFinance, canInbox, canInspect, ca
 import { countOpenProposals } from "@/lib/amazon-ads/proposals";
 import { inboxCounts } from "@/lib/pii/inbox";
 import { countOpenRequests } from "@/lib/registration-requests";
+import { countOpenRepairs } from "@/lib/repairs";
 import { countOpenTasks } from "@/lib/tasks";
 import { brandName } from "@/lib/brand";
 
@@ -17,6 +18,7 @@ export async function SideNav() {
   const tasks = viewer.kind === "worker" ? null : await countOpenTasks(viewer.roles);
   const inbox = canInbox(viewer) ? await inboxCounts() : null;
   const requests = inbox ? await countOpenRequests() : 0;
+  const repairs = inbox ? await countOpenRepairs() : 0;
   const inboxOpen = inbox ? Object.values(inbox.needsReply).reduce((a, b) => a + b, 0) : 0;
   const adProposals = canAds(viewer) ? await countOpenProposals() : null;
   const groups: NavGroup[] =
@@ -25,7 +27,7 @@ export async function SideNav() {
       : [
           [
             { href: "/", label: "ホーム" },
-            ...(inbox ? [{ href: "/inbox", label: "受信箱", badge: inboxOpen, urgent: inbox.overdue > 0 }, { href: "/registrations", label: "製品登録", badge: requests }] : []),
+            ...(inbox ? [{ href: "/inbox", label: "受信箱", badge: inboxOpen, urgent: inbox.overdue > 0 }, { href: "/registrations", label: "製品登録", badge: requests }, { href: "/repairs", label: "修理", badge: repairs }] : []),
             { href: "/todo", label: "ToDo", badge: tasks?.open, urgent: (tasks?.overdue ?? 0) > 0 },
             { href: "/trace", label: "個体トレース" },
           ],
