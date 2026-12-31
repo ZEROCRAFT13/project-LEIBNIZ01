@@ -1,7 +1,7 @@
 // 仕入れの記録がない部品を在庫に入れる（テスト用 DB。部品はダミー）
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getPool, query, withActor } from "@/lib/db";
-import { getValuation } from "@/lib/inventory";
+import { closeMonth, getValuation, lateStock } from "@/lib/inventory";
 import { addManualStock, cancelManualStock, getStockModel, listManualStock, lookupModel } from "@/lib/manual-stock";
 import { createPurchase } from "@/lib/purchasing";
 
@@ -85,12 +85,48 @@ describe("在庫に入れる", () => {
   });
 });
 
+describe("月を締めたあとに入れる", () => {
+  const close = async (month: string) => expect(await closeMonth({ kind: "system" }, month, "2099-01-01")).toMatchObject({ ok: true });
+  const late = async (month: string) => (await lateStock()).find((x) => x.month === month);
+
+  it("月の末にあった分だけを、締めた額とは別に足す。締める前に入れた分・取り消した分は足さない", async () => {
+    const id = await model("MS-LATE", false, null);
+    // 10月末までの直近の仕入れは税抜 900円。11月の 2,000円 は、10月の評価には使わない
+    for (const [orderedOn, unitPrice] of [["2026-10-20", 990], ["2026-11-20", 2200]] as const) {
+      await createPurchase(owner, {
+        supplierId: 1, orderNo: `MS-LATE-${orderedOn}`, orderedOn, paymentMethod: "card", total: unitPrice, tax: unitPrice / 11,
+        lines: [{ partModelId: id, description: "手持ち", qty: 1, unitPrice }],
+      });
+    }
+    const put = (x: Record<string, unknown>) => add(id, { qty: "2", cost: "500", separate: "on", ...x });
+    await close("2026-09-01");
+    expect(await put({})).toMatchObject({ ok: false }); // 選んでいない
+    expect(await put({ held: "2026-08-01" })).toMatchObject({ ok: false }); // 締めていない月
+    expect(await put({ held: "2026-09-01" })).toMatchObject({ ok: true });
+    await close("2026-10-01"); // 上の2個は、締めた額に入っている
+    expect(await late("2026-10-01")).toBeUndefined();
+    expect(await put({ held: "none" })).toMatchObject({ ok: true });
+    expect(await late("2026-10-01")).toBeUndefined();
+    expect(await put({ held: "2026-10-01", qty: "3" })).toMatchObject({ ok: true });
+    expect(await late("2026-10-01")).toEqual({ month: "2026-10-01", count: 3, actual: 1500, lastCost: 2700 });
+    // 9月の末には、9月の印の2個だけ。9月末までの仕入れはないので、入れた原価で数える
+    expect(await late("2026-09-01")).toEqual({ month: "2026-09-01", count: 2, actual: 1000, lastCost: 1000 });
+    // 9月の末にあったと、10月を締めたあとで入れた分は、両方の月に足す
+    expect(await put({ held: "2026-09-01", qty: "1" })).toMatchObject({ ok: true });
+    expect([await late("2026-09-01"), await late("2026-10-01")]).toMatchObject([{ count: 3 }, { count: 4, actual: 2000 }]);
+    const [e] = await listManualStock();
+    expect(e.heldFrom).toBe("2026-09-01");
+    expect(await cancelManualStock(owner, e.id)).toMatchObject({ ok: true });
+    expect([await late("2026-09-01"), await late("2026-10-01")]).toMatchObject([{ count: 2 }, { count: 3 }]);
+  });
+});
+
 describe("取り消す", () => {
   it("全部が在庫に残っていれば、在庫から外れて記録は残る。2回は取り消せない", async () => {
-    const [e] = await listManualStock();
+    const e = (await listManualStock()).find((x) => x.modelNo === "MS-FAN")!;
     expect(await cancelManualStock(owner, e.id)).toMatchObject({ ok: true });
     expect(await itemsOf(fan)).toHaveLength(4);
-    expect((await listManualStock())[0]).toMatchObject({ id: e.id, cancelled: true });
+    expect((await listManualStock()).find((x) => x.id === e.id)).toMatchObject({ cancelled: true });
     expect(await cancelManualStock(owner, e.id)).toMatchObject({ ok: false });
   });
 

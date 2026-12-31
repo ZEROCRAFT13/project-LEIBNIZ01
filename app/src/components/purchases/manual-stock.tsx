@@ -25,9 +25,11 @@ export function StockForm(p: {
   lastCost: number | null;
   hasOpen: boolean;
   reasons: [string, string][];
+  /** 「この月の末にはもうあった」と選べる月（YYYY-MM-01）。空なら出さない */
+  months: string[];
 }) {
   const [state, action, pending] = useActionState<StockState, FormData>(manualStockAction, null);
-  const [v, setV] = useState({ cost: p.lastCost === null ? "" : String(p.lastCost), reason: "", note: "", box: "", code: "", separate: false });
+  const [v, setV] = useState({ cost: p.lastCost === null ? "" : String(p.lastCost), reason: "", note: "", box: "", code: "", held: "", separate: false });
   const set = (patch: Partial<typeof v>) => setV((x) => ({ ...x, ...patch }));
   const codeRef = useRef<HTMLInputElement>(null);
   const [seen, setSeen] = useState(state);
@@ -71,6 +73,20 @@ export function StockForm(p: {
             ))}
           </select>
         </label>
+        {p.months.length > 0 && (
+          <label className={field}>
+            前の月の末に、もうあったか
+            <select name="held" value={v.held} onChange={(e) => set({ held: e.target.value })} className={input}>
+              <option value="">選んでください</option>
+              {p.months.map((m) => (
+                <option key={m} value={m}>
+                  {m.slice(0, 7)} の末にあった
+                </option>
+              ))}
+              <option value="none">なかった（そのあとに手に入れた）</option>
+            </select>
+          </label>
+        )}
         <label className={`${field} min-w-48 flex-1`}>
           メモ（なくてもよい）
           <input name="note" maxLength={200} autoComplete="off" value={v.note} onChange={(e) => set({ note: e.target.value })} className={input} />

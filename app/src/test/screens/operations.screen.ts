@@ -3,6 +3,7 @@
 //   計算や断り方の細かい確認は、lib のテストにある。ここでは、画面から処理までがつながっていることを見る
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { getPool, query } from "@/lib/db";
+import { closeMonth } from "@/lib/inventory";
 import { createDraftFromMail } from "@/lib/purchase-drafts";
 import { importFiles } from "@/test/import-docs-fixtures";
 import { dosparaMail } from "@/test/mail-fixtures";
@@ -113,7 +114,8 @@ it("輸入の書類を入れて、推測の行を確かめて登録すると、�
   ).toEqual([{ orderNo: "26000000002", total: 4715 }, { orderNo: "6000000001", total: 12136 }]);
 });
 
-it("登録のない JAN を読み、型番を選んで原価とシリアルを入れると、仕入れなしで在庫に入る", async () => {
+it("登録のない JAN を読み、型番を選んで原価とシリアルを入れると、仕入れなしで在庫に入る。締めた月の末にあった分は、評価に並べて出る", async () => {
+  expect(await closeMonth({ kind: "user", userId: owner }, "2026-10-01", "2026-12-01")).toMatchObject({ ok: true });
   await query(
     `INSERT INTO core.part_models (category, maker, model_no, name, serial_required) VALUES ('ssd', 'TEST', 'OLD-SSD', '画面テスト 手持ちSSD', true)`,
   );
@@ -126,6 +128,7 @@ it("登録のない JAN を読み、型番を選んで原価とシリアルを�
     await page.getByRole("link", { name: /画面テスト 手持ちSSD/ }).click();
     await page.getByLabel("1個の原価（税抜・円）").fill("3,000");
     await page.getByLabel("理由").selectOption("old_parts");
+    await page.getByLabel("前の月の末に、もうあったか").selectOption("2026-10-01");
     for (const serial of ["OLD-1", "OLD-2"]) {
       await page.getByLabel(/^シリアル/).fill(serial);
       await page.keyboard.press("Enter");
@@ -142,6 +145,12 @@ it("登録のない JAN を読み、型番を選んで原価とシリアルを�
          FROM core.part_items i JOIN core.part_models m ON m.id = i.part_model_id WHERE m.model_no = 'OLD-SSD' ORDER BY 1`,
     ),
   ).toEqual(["OLD-1", "OLD-2"].map((serial) => ({ serial, cost: 3000, line: null, jan: "4900000000986" })));
+  expect(
+    await screens.operate(screens.owner, "/finance/inventory", async (page) => {
+      await page.getByText("2026-10 の末にあって、締めたあとで在庫に入れた部品：2個").waitFor();
+      await page.getByText(/あとから ¥6,000/).first().waitFor();
+    }),
+  ).toEqual([]);
 });
 
 it("書類カメラで撮って保存すると、開いている仕入れにつき、シリアルの欄のカーソルは動かない", async () => {

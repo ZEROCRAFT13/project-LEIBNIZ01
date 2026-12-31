@@ -102,6 +102,28 @@ export async function listCloses(limit = 24): Promise<CloseRow[]> {
   );
 }
 
+export type LateRow = { month: string; count: number; actual: number; lastCost: number };
+
+/**
+ * 締めたあとで「その月の末にもうあった」と入れた部品（仕入れの記録なしの登録。取り消した分は除く）。締めた額には入っていないので、並べて出す。
+ * 締める前に入れた分は、締めた額に入っているので数えない。最終仕入原価法の単価は、その月の末までの直近の仕入れ（なければ入れた原価）
+ */
+export async function lateStock(): Promise<LateRow[]> {
+  return query<LateRow>(
+    `SELECT c.month, sum(e.qty)::int AS count, sum(e.qty * e.unit_cost)::bigint AS actual,
+            sum(e.qty * coalesce(b.unit, e.unit_cost))::bigint AS "lastCost"
+       FROM core.inventory_closes c
+       JOIN core.manual_stock_entries e ON e.held_from_month <= c.month AND e.created_at > c.closed_at AND e.cancelled_at IS NULL
+       LEFT JOIN LATERAL (
+         SELECT (l.unit_price - l.unit_tax) + l.alloc_excl_tax / greatest(l.qty - l.closed_qty, 1) AS unit
+           FROM core.purchase_lines l JOIN core.purchases p ON p.id = l.purchase_id AND p.status <> 'cancelled'
+          WHERE l.part_model_id = e.part_model_id AND p.ordered_on < c.month + interval '1 month'
+          ORDER BY p.ordered_on DESC, l.id DESC LIMIT 1
+       ) b ON true
+      GROUP BY c.month ORDER BY c.month DESC`,
+  );
+}
+
 /** 月を締める（今の評価を、その月の評価として保存する）。終わった月だけ。同じ月は1回だけ */
 export async function closeMonth(actor: { kind: "system" } | { kind: "user"; userId: number }, month: string, today: string): Promise<Result> {
   if (!canCloseMonth(month, today)) return { ok: false, message: "締められるのは、終わった月だけです。" };
