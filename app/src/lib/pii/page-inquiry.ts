@@ -1,5 +1,6 @@
 import "server-only";
 import { customerBrandName } from "@/lib/brand";
+import { isMgmtNo } from "@/lib/codes";
 import { query, type Actor } from "@/lib/db";
 import { isPlaceholderUrl, labelUrl } from "@/lib/label-calc";
 import { decryptPii, encryptPii } from "@/lib/pii/crypto";
@@ -69,6 +70,17 @@ export async function myInquiry(customerId: number, unitId: number): Promise<Inq
   const bodies = await piiQuery<{ id: number; body: Buffer }>(`SELECT message_id AS id, body_enc AS body FROM pii.message_bodies WHERE message_id = ANY($1)`, [rows.map((r) => r.id)]);
   const body = new Map(bodies.map((b) => [Number(b.id), b.body]));
   return rows.map((r) => ({ id: Number(r.id), mine: r.direction === "in", at: r.at.toISOString(), text: decryptPii(keys, body.get(Number(r.id))) ?? "" }));
+}
+
+/** 前にお問い合わせした個体（お知らせのメールのリンクには、製品シリアルが入っていないため）。なければ null */
+export async function inquiryUnitId(customerId: number, rawMgmtNo: unknown): Promise<number | null> {
+  const no = typeof rawMgmtNo === "string" ? rawMgmtNo.toUpperCase() : "";
+  if (!isMgmtNo(no)) return null;
+  const [u] = await query<{ id: number }>(
+    `SELECT u.id FROM core.units u JOIN core.conversations cv ON cv.unit_id = u.id WHERE u.mgmt_no = $2 AND cv.channel = 'page' AND cv.customer_id = $1`,
+    [customerId, no],
+  );
+  return u?.id ?? null;
 }
 
 /** 承認して送る：下書きをページに出し、返信があることをメールで知らせる。押した人が承認した人になる */

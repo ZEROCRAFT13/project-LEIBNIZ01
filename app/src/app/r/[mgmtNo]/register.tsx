@@ -1,13 +1,14 @@
 "use client";
 
-import Link from "next/link";
 import { useState, useTransition } from "react";
 import { Card } from "@/components/ui";
 import type { RegistrationView } from "@/lib/product-page";
 import { REQUEST_REASON_LABEL, type RequestReason } from "@/lib/registration-calc";
-import { registerAction, requestAction, sendCodeAction, signOutAction, statusAction, verifyCodeAction, type Me } from "./actions";
+import { registerAction, requestAction, signOutAction, type Me } from "./actions";
+import { EmailLogin } from "./login";
+import { FAILED, input, plain, primary } from "./style";
 
-// 製品登録：メールの確認コード → 注文番号（FBA で届いた分だけ） → 結果。
+// 製品登録：メールの確認コード（EmailLogin。済むと読み直して、me の入った次の段が出る） → 注文番号（FBA で届いた分だけ） → 結果。
 // 注文番号で登録できない方は、同じ本人確認のあとに申し込み、人が確かめる（mode が old_label・transfer なら、はじめから申し込み）。
 // レビューのお願い・割引・直販への誘導・販促メールの登録は、ここに足さない（仕様書 F4）。
 
@@ -21,22 +22,13 @@ const MESSAGE: Record<Exclude<Awaited<ReturnType<typeof registerAction>>, "regis
   not_found: "製品シリアルが合いません。ページを開き直してください。",
   closed: "いまは製品登録を受け付けていません。",
 };
-const FAILED = "送れませんでした。通信を確かめて、もう一度お試しください。";
-
-const input = "min-h-12 w-full rounded-md border border-[#cfcfc8] bg-white px-3 text-lg";
-const primary = "inline-flex min-h-12 items-center justify-center rounded-md border border-blue-800 bg-blue-800 px-4 font-medium text-white disabled:opacity-60";
-const plain = "self-start text-sm text-blue-800 underline disabled:opacity-60";
-
 type Props = { mode: "order" | "old_label" | "transfer"; mgmtNo: string; serial: string | null; view: RegistrationView | null; me: Me; reload: () => void };
 
 export function RegisterCard({ mode, mgmtNo, serial, view, me, reload }: Props) {
   const first = mode === "order" ? "order" : "request";
-  const [step, setStep] = useState<"email" | "code" | "order" | "request">(me ? first : "email");
+  const [step, setStep] = useState<"email" | "order" | "request">(me ? first : "email");
   const [request, setRequest] = useState(me?.request ?? "none");
   const [reason, setReason] = useState<RequestReason | "">(mode === "order" ? "" : mode);
-  const [email, setEmail] = useState("");
-  const [agreed, setAgreed] = useState(false);
-  const [code, setCode] = useState("");
   const [orderNo, setOrderNo] = useState("");
   const [error, setError] = useState("");
   const [pending, start] = useTransition();
@@ -49,24 +41,6 @@ export function RegisterCard({ mode, mgmtNo, serial, view, me, reload }: Props) 
       }
     });
 
-  const send = () =>
-    run(async () => {
-      const r = await sendCodeAction(mgmtNo, serial, email);
-      if (!r.ok) return r.message;
-      setCode("");
-      setStep("code");
-      return "";
-    });
-  const verify = () =>
-    run(async () => {
-      const r = await verifyCodeAction(mgmtNo, serial, email, code, agreed);
-      if (!r.ok) return r.message;
-      const now = await statusAction(mgmtNo, serial);
-      if (now?.mine) reload();
-      setRequest(now?.request ?? "none");
-      setStep(first);
-      return "";
-    });
   const register = () =>
     run(async () => {
       const r = await registerAction(mgmtNo, serial ?? "", orderNo);
@@ -95,6 +69,7 @@ export function RegisterCard({ mode, mgmtNo, serial, view, me, reload }: Props) 
       await signOutAction();
       setRequest("none");
       setStep("email");
+      reload();
       return "";
     });
 
@@ -103,9 +78,7 @@ export function RegisterCard({ mode, mgmtNo, serial, view, me, reload }: Props) 
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (step === "email") send();
-          else if (step === "code") verify();
-          else if (step === "order") register();
+          if (step === "order") register();
           else apply();
         }}
         className="flex flex-col gap-4 px-5 py-4 leading-7"
@@ -120,51 +93,12 @@ export function RegisterCard({ mode, mgmtNo, serial, view, me, reload }: Props) 
 
         {mode === "transfer" && <p>前の方の登録を、こちらで確かめてから移します。保証の期限は変わりません。</p>}
         {mode === "old_label" && <p>こちらで確かめてから登録します。登録できるのは、発送日から1か月以内です。</p>}
-        {request === "open" && step !== "email" && step !== "code" && (
+        {request === "open" && step !== "email" && (
           <p role="status" className="font-medium">
             申し込みを受けました。こちらで確かめています。確かめるために、メールをお送りすることがあります。結果は、このページで見られます。
           </p>
         )}
         {request === "rejected" && step === "request" && <p className="font-medium">前の申し込みでは、登録できませんでした。ご不明な点は、ご購入になった店舗の窓口へお問い合わせください。</p>}
-
-        {step === "email" && (
-          <>
-            <label className="flex flex-col gap-1.5">
-              <span className="font-bold">メールアドレス</span>
-              <span className="text-sm leading-6 text-stone-600">6桁の確認コードを送ります。</span>
-              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required maxLength={200} autoComplete="email" className={input} />
-            </label>
-            <label className="flex items-start gap-2.5 text-sm leading-6">
-              <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} required className="mt-1 size-5 shrink-0" />
-              <span>
-                <Link href="/r/privacy" target="_blank" className="text-blue-800 underline">
-                  個人情報の取り扱い
-                </Link>
-                に同意します
-              </span>
-            </label>
-            <button type="submit" disabled={pending} className={primary}>
-              {pending ? "送っています…" : "確認コードを送る"}
-            </button>
-          </>
-        )}
-
-        {step === "code" && (
-          <>
-            <label className="flex flex-col gap-1.5">
-              <span className="font-bold">確認コード</span>
-              <span className="break-words text-sm leading-6 text-stone-600">{email} に送りました。届いた6桁の数字を、10分以内に入れてください。</span>
-              <input value={code} onChange={(e) => setCode(e.target.value)} required inputMode="numeric" autoComplete="one-time-code" maxLength={10} className={`${input} font-mono tracking-widest`} />
-            </label>
-            <button type="submit" disabled={pending} className={primary}>
-              {pending ? "確かめています…" : "次へ"}
-            </button>
-            <p className="text-sm leading-6 text-stone-600">届かないときは、迷惑メールのフォルダも見てください。</p>
-            <button type="button" disabled={pending} onClick={() => setStep("email")} className={plain}>
-              アドレスを直す・もう一度送る
-            </button>
-          </>
-        )}
 
         {step === "order" && (
           <>
@@ -228,6 +162,11 @@ export function RegisterCard({ mode, mgmtNo, serial, view, me, reload }: Props) 
           </p>
         )}
       </form>
+      {step === "email" && (
+        <div className="px-5 pb-4">
+          <EmailLogin mgmtNo={mgmtNo} serial={serial} onDone={() => { setStep(first); reload(); }} />
+        </div>
+      )}
     </Card>
   );
 }

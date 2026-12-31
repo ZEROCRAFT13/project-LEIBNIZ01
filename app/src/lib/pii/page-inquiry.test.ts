@@ -7,7 +7,7 @@ import { saveGmailConnection } from "@/lib/gmail/connection";
 import { findCustomer } from "@/lib/pii/customer-login";
 import { endPiiPool, piiQuery } from "@/lib/pii/db";
 import { getConversation, inboxCounts, listInbox, setConversationStatus } from "@/lib/pii/inbox";
-import { myInquiry, postInquiry } from "@/lib/pii/page-inquiry";
+import { inquiryUnitId, myInquiry, postInquiry } from "@/lib/pii/page-inquiry";
 import { INQUIRY_LIMITS, noticeMail, parseInquiry } from "@/lib/pii/page-inquiry-calc";
 import { saveReplyDraft, sendReply } from "@/lib/pii/reply";
 import { customerTokenForTest } from "@/lib/pii/test-login";
@@ -86,6 +86,8 @@ describe("製品のページからのお問い合わせ", () => {
 
   it("同じ個体でも、ほかの人のやり取りは見えない。本文は暗号化して置く", async () => {
     expect(await myInquiry(other, unit)).toEqual([]);
+    expect(await inquiryUnitId(me, "zb-2609-0118")).toBe(unit); // お知らせのメールから開ける
+    expect(await inquiryUnitId(other, "ZB-2609-0118")).toBeNull();
     const r = await postInquiry(other, unit, "譲り受けました。");
     expect((await myInquiry(other, unit)).map((m) => m.text)).toEqual(["譲り受けました。"]);
     expect((await myInquiry(me, unit)).some((m) => m.text.includes("譲り受け"))).toBe(false);

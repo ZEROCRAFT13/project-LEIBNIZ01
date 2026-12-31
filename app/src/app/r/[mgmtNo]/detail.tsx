@@ -5,7 +5,8 @@ import { Card, Tag } from "@/components/ui";
 import { label, partCategoryLabel } from "@/lib/labels";
 import type { ProductDetail } from "@/lib/product-page";
 import { parseProductSerial, serialFromHash } from "@/lib/product-page-calc";
-import { lookUpProduct, statusAction, type CustomerView, type Me } from "./actions";
+import { inquiryAction, lookUpProduct, statusAction, type CustomerView, type Me } from "./actions";
+import { InquiryCard } from "./inquiry";
 import { RegisterCard } from "./register";
 
 const NOT_FOUND = "製品シリアルが合いません。本体のシールの「S/N」の12文字を確かめて、もう一度入れてください。";
@@ -15,6 +16,7 @@ export function ProductDetailView({ mgmtNo, oldLabel }: { mgmtNo: string; oldLab
   const [serial, setSerial] = useState("");
   const [detail, setDetail] = useState<CustomerView | null>(null);
   const [me, setMe] = useState<Me>(null);
+  const [asked, setAsked] = useState(false);
   const [shown, setShown] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [pending, start] = useTransition();
@@ -38,6 +40,7 @@ export function ProductDetailView({ mgmtNo, oldLabel }: { mgmtNo: string; oldLab
       try {
         setDetail(await lookUpProduct(mgmtNo, null));
         if (oldLabel) setMe(await statusAction(mgmtNo, null));
+        setAsked(((await inquiryAction(mgmtNo, null)) ?? []).length > 0); // お知らせのメールから開いた方に、返信を見せる
       } catch {
         // 出せないだけなので、製品シリアルの入力欄のままにする
       }
@@ -55,13 +58,14 @@ export function ProductDetailView({ mgmtNo, oldLabel }: { mgmtNo: string; oldLab
     return (
       <>
         <p className="break-words text-xl font-bold">{detail.name}</p>
-        {detail.registration && <RegisterCard mode="order" mgmtNo={mgmtNo} serial={shown} view={detail.registration} me={detail.me} reload={() => look(shown)} />}
+        {detail.registration && <RegisterCard key={detail.me ? "in" : "out"} mode="order" mgmtNo={mgmtNo} serial={shown} view={detail.registration} me={detail.me} reload={() => look(shown)} />}
         <Detail d={detail} />
+        {(detail.open || detail.me) && <InquiryCard mgmtNo={mgmtNo} serial={shown} signedIn={detail.me !== null} reload={() => look(shown)} />}
         {detail.open && detail.registered && !detail.me?.mine && (
           <details>
             <summary className="cursor-pointer text-sm text-blue-800 underline">この製品を譲り受けた方・中古で買った方</summary>
             <div className="mt-3">
-              <RegisterCard mode="transfer" mgmtNo={mgmtNo} serial={shown} view={null} me={detail.me} reload={() => look(shown)} />
+              <RegisterCard key={detail.me ? "in" : "out"} mode="transfer" mgmtNo={mgmtNo} serial={shown} view={null} me={detail.me} reload={() => look(shown)} />
             </div>
           </details>
         )}
@@ -108,6 +112,7 @@ export function ProductDetailView({ mgmtNo, oldLabel }: { mgmtNo: string; oldLab
           </div>
         </details>
       )}
+      {(oldLabel || asked) && <InquiryCard mgmtNo={mgmtNo} serial={null} signedIn={me !== null || asked} reload={mine} />}
     </>
   );
 }
