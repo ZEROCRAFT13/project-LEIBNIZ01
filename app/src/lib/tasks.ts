@@ -134,6 +134,9 @@ export type TaskRow = {
     linked: number;
     shipped: boolean;
     notified: boolean;
+    /** 直販で、まだ注文を確定していない */
+    unconfirmed: boolean;
+    channel: string;
     /** 注文の機種で、今出せる個体の数（足りなければ組立を急ぐ） */
     available: number;
   } | null;
@@ -153,7 +156,8 @@ const TASK_COLUMNS = `t.id, t.title, t.description, t.role_code AS "roleCode", r
     'linked', (SELECT count(*) FROM core.order_units ou
                 WHERE ou.order_id = o.id AND ou.unlinked_at IS NULL AND ou.link_method = 'shipping'),
     'shipped', o.status IN ('shipped', 'delivered', 'returned'),
-    'notified', o.ship_notified_at IS NOT NULL,
+    'notified', o.ship_notified_at IS NOT NULL OR o.channel = 'direct',
+    'unconfirmed', o.channel = 'direct' AND o.confirmed_at IS NULL, 'channel', o.channel,
     'available', (SELECT count(*) FROM core.units u
                    WHERE u.sku_id IN (SELECT l.sku_id FROM core.order_lines l WHERE l.order_id = o.id)
                      AND u.status = 'ready'

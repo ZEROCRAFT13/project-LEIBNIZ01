@@ -9,12 +9,13 @@ import { TaskRefused, cancelTask, completeTask, createTask, findOpenTask, startT
 // Amazon の自社出荷（FBM）。まずは手で記録する：注文番号で注文を登録し、出荷待ちの個体を結びつけ、
 // 送り状番号を入れて発送する。お客様の名前・住所はここに持たない（セラーセントラルや運送会社のシステムで扱う）。
 // Amazon への出荷通知は、この画面から承認して SP-API で送る（lib/fbm-ship.ts）か、セラーセントラルで人が行って記録する。
+// 直販（lib/direct.ts）の注文も、結びつけ・送り状番号・発送・取り消しはここの同じ処理を使う。
 // 個体の状態は DB のトリガー（0016）が注文の状態に合わせて変える。
 // actorId は、呼ぶ側（app/fbm/actions.ts）が requireManager でログインから決めたものを渡す。
 
 export type FbmResult = { ok: boolean; message: string };
 
-class Refused extends Error {}
+export class Refused extends Error {}
 
 function dbMessage(error: unknown): string | null {
   if (!(error instanceof DatabaseError)) return null;
@@ -27,7 +28,7 @@ function dbMessage(error: unknown): string | null {
   return null;
 }
 
-async function run<T extends FbmResult>(actorId: number, fn: (client: PoolClient) => Promise<T>): Promise<T | FbmResult> {
+export async function run<T extends FbmResult>(actorId: number, fn: (client: PoolClient) => Promise<T>): Promise<T | FbmResult> {
   try {
     return await withActor({ kind: "user", userId: actorId }, fn);
   } catch (error) {
@@ -38,13 +39,16 @@ async function run<T extends FbmResult>(actorId: number, fn: (client: PoolClient
   }
 }
 
-async function lockOrder(client: PoolClient, id: number): Promise<{ id: number; status: FbmStatus; external_order_no: string }> {
-  const r = await client.query<{ id: number; status: FbmStatus; external_order_no: string }>(
-    `SELECT id, status, external_order_no FROM core.orders
-      WHERE id = $1 AND channel = 'amazon' AND NOT is_fba FOR UPDATE`,
+type LockedOrder = { id: number; status: FbmStatus; external_order_no: string; channel: OrderChannel; confirmed: boolean };
+export type OrderChannel = "amazon" | "direct";
+
+export async function lockOrder(client: PoolClient, id: number): Promise<LockedOrder> {
+  const r = await client.query<LockedOrder>(
+    `SELECT id, status, external_order_no, channel, confirmed_at IS NOT NULL AS confirmed FROM core.orders
+      WHERE id = $1 AND channel IN ('amazon', 'direct') AND NOT is_fba FOR UPDATE`,
     [id],
   );
-  if (!r.rows[0]) throw new Refused("自社出荷の注文が見つかりません。");
+  if (!r.rows[0]) throw new Refused("注文が見つかりません。");
   return r.rows[0];
 }
 
@@ -86,7 +90,7 @@ export type FbmOrderRow = {
   daysLeft: number | null;
 };
 
-const ORDER_COLUMNS = `o.id, o.external_order_no AS "orderNo", o.status, o.ordered_at AS "orderedAt", o.ship_by AS "shipBy",
+export const ORDER_COLUMNS = `o.id, o.external_order_no AS "orderNo", o.status, o.ordered_at AS "orderedAt", o.ship_by AS "shipBy",
   o.total_amount AS "totalAmount", o.shipped_at AS "shippedAt", o.ship_notified_at AS "notifiedAt",
   (o.ship_by - (now() AT TIME ZONE 'Asia/Tokyo')::date) AS "daysLeft",
   (SELECT string_agg(k.code, '・' ORDER BY k.code) FROM core.order_lines l JOIN core.skus k ON k.id = l.sku_id
@@ -123,7 +127,8 @@ export type FbmOrderDetail = FbmOrderRow & {
   candidates: { mgmtNo: string; skuCode: string }[];
 };
 
-export async function getFbmOrder(id: number): Promise<FbmOrderDetail | null> {
+/** 注文1件。直販の画面は channel を渡す */
+export async function getFbmOrder(id: number, channel: OrderChannel = "amazon"): Promise<FbmOrderDetail | null> {
   if (!Number.isSafeInteger(id) || id <= 0) return null;
   const [row] = await query<
     FbmOrderRow & { carrier: FbaCarrier | null; note: string | null; cancelReason: string | null; createdBy: string | null; notifiedBy: string | null }
@@ -133,8 +138,8 @@ export async function getFbmOrder(id: number): Promise<FbmOrderDetail | null> {
        FROM core.orders o
        LEFT JOIN core.users cb ON cb.id = o.created_by
        LEFT JOIN core.users nb ON nb.id = o.ship_notified_by
-      WHERE o.id = $1 AND o.channel = 'amazon' AND NOT o.is_fba`,
-    [id],
+      WHERE o.id = $1 AND o.channel = $2 AND NOT o.is_fba`,
+    [id, channel],
   );
   if (!row) return null;
   const [lines, units] = await Promise.all([
@@ -203,7 +208,8 @@ export async function linkUnit(actorId: number, orderId: number, rawCode: string
   const mgmtNo = normalizeSearch(rawCode);
   if (!isMgmtNo(mgmtNo)) return { ok: false, message: `「${rawCode}」は管理番号ではありません。` };
   return run(actorId, async (client) => {
-    await lockOrder(client, orderId);
+    const o = await lockOrder(client, orderId);
+    if (o.channel === "direct" && !o.confirmed) throw new Refused("注文を確定してから結びつけてください。");
     const u = await client.query<{ id: number }>(`SELECT id FROM core.units WHERE mgmt_no = $1`, [mgmtNo]);
     if (!u.rows[0]) throw new Refused(`${mgmtNo} という個体はありません。`);
     await client.query(
@@ -265,12 +271,17 @@ export async function updateFbmOrderInfo(
   });
 }
 
-/** 発送した（結びついた個体は「出荷済み」になる） */
-export async function markFbmShipped(actorId: number, orderId: number): Promise<FbmResult> {
+/** 発送した（結びついた個体は「出荷済み」になる）。直販は Amazon への通知がないので、ここで ToDo も終わる */
+export async function markFbmShipped(actorId: number, orderId: number, delayReason: string | null = null): Promise<FbmResult> {
   return run(actorId, async (client) => {
     const o = await lockOrder(client, orderId);
     if (o.status !== "open") throw new Refused("この注文は、もう発送しています。");
     await client.query(`UPDATE core.orders SET status = 'shipped', shipped_at = now() WHERE id = $1`, [orderId]);
+    if (o.channel === "direct") {
+      const task = await findOpenTask(client, "system", `order:${orderId}`);
+      if (task) await completeTask(client, { kind: "user", userId: actorId }, task.id, delayReason, { orderNo: o.external_order_no });
+      return { ok: true, message: "発送しました。ToDo の「出荷する」を完了にしました。" };
+    }
     return {
       ok: true,
       message: "発送しました。下の「Amazon への出荷通知」で中身を確かめて、送ってください。",
@@ -282,6 +293,7 @@ export async function markFbmShipped(actorId: number, orderId: number): Promise<
 export async function markShipNotified(actorId: number, orderId: number, delayReason: string | null = null): Promise<FbmResult> {
   return run(actorId, async (client) => {
     const o = await lockOrder(client, orderId);
+    if (o.channel !== "amazon") throw new Refused("Amazon の注文ではありません。");
     if (o.status === "open" || o.status === "cancelled") throw new Refused("発送してから記録してください。");
     const r = await client.query(
       `UPDATE core.orders SET ship_notified_at = now(), ship_notified_by = $2, ship_notified_via = 'seller_central'

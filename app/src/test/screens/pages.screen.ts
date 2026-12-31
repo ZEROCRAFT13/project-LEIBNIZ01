@@ -5,6 +5,7 @@
 import type { Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getPool, query, withActor } from "@/lib/db";
+import { createDirectOrder } from "@/lib/direct";
 import { todayJst } from "@/lib/format";
 import { customerTokenForTest } from "@/lib/pii/test-login";
 import { createDraftFromMail } from "@/lib/purchase-drafts";
@@ -14,6 +15,7 @@ import { startScreens, type Screens } from "./start";
 const ASSEMBLING = "ZB-2610-0045";
 const AT_FBA = "ZB-2609-0119";
 const FBM_ORDER = "503-0000000-0000101";
+const DIRECT_ORDER = "LX-1001";
 const DRAFT_ORDER = "EC0000000901";
 
 type Screen = {
@@ -77,6 +79,8 @@ const SCREENS: Screen[] = [
   { name: "FBA", path: "/fba", heading: "FBA" },
   { name: "自社出荷", path: "/fbm", heading: "自社出荷（Amazon）" },
   { name: "自社出荷の注文", path: "/fbm/{order}", heading: FBM_ORDER },
+  { name: "直販の注文", path: "/direct", heading: "直販の注文", contains: [DIRECT_ORDER, "確定がまだ"] },
+  { name: "直販の注文の詳細", path: "/direct/{direct}", heading: DIRECT_ORDER, contains: ["注文を確定する"] },
   { name: "売上", path: "/sales", heading: "売上サマリー" },
   { name: "会計：売上・入金", path: "/finance", heading: "売上・入金（Amazon）" },
   { name: "会計：在庫の評価", path: "/finance/inventory", heading: "在庫の評価（棚卸）" },
@@ -119,6 +123,10 @@ const opens = async (who: "owner" | "assembler", s: Screen, width: number) => {
 beforeAll(async () => {
   const idOf = async (sql: string, value: string) => (await query<{ id: number }>(sql, [value]))[0].id;
   values.purchase = await idOf("SELECT p.id FROM core.purchases p JOIN core.suppliers s ON s.id = p.supplier_id WHERE s.name = $1 ORDER BY p.id LIMIT 1", "ドスパラ");
+  const direct = await createDirectOrder((await query<{ id: number }>("SELECT id FROM core.users WHERE email = 'owner@zerobit.example'"))[0].id, {
+    orderNo: DIRECT_ORDER, orderedAt: new Date(), shipBy: null, skuId: Number(await idOf("SELECT id FROM core.skus WHERE code = $1", "ZB-G5060-R5")), qty: 1, totalAmount: 199800, note: null,
+  });
+  values.direct = String((direct as { id: number }).id);
   values.order = await idOf("SELECT id FROM core.orders WHERE external_order_no = $1", FBM_ORDER);
   // 下書きは db/seeds にないので、作り物の注文確認メールから作る
   const owner = await idOf("SELECT id FROM core.users WHERE email = $1", "owner@zerobit.example");
