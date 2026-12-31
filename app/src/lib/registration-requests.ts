@@ -182,3 +182,9 @@ async function shipping(c: PoolClient, unit: Unit, d: Decision, appliedAt: Date)
   }
   return { ...base, shippedOn: day, shipDate: day };
 }
+
+/** 確かめるのを待っている申し込みの数（メニューの印） */
+export async function countOpenRequests(): Promise<number> {
+  const [r] = await query<{ n: number }>(`SELECT count(*) AS n FROM core.registration_requests WHERE status = 'open'`);
+  return r.n;
+}

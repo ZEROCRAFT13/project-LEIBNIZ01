@@ -84,6 +84,7 @@ const SCREENS: Screen[] = [
   { name: "新しい広告", path: "/ads/new", heading: /^新しい広告/, contains: ["FBA・ZB-G5060-R5-FBA・B0ZBDUMMY1", "広告の1日の上限の残り：1,000円"] },
   { name: "出品台帳", path: "/listing", heading: "シリーズ" },
   { name: "受信箱", path: "/inbox", heading: "受信箱" },
+  { name: "製品登録の申し込み", path: "/registrations", heading: "製品登録" },
   { name: "自社用の部品", path: "/internal", heading: "自社用の部品と機器" },
   { name: "書類", path: "/documents", heading: "書類" },
   { name: "設定", path: "/settings", heading: "設定" },
