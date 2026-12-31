@@ -27,11 +27,12 @@ jobs:
       - run: dotnet publish bench/App -c Release -o bench/publish
       - name: 本物の DiskSpd で試す
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download --repo microsoft/diskspd --pattern 'DiskSpd.zip' --dir "$env:RUNNER_TEMP/diskspd"
-          Expand-Archive "$env:RUNNER_TEMP/diskspd/DiskSpd.zip" "$env:RUNNER_TEMP/diskspd/x"
+          $ErrorActionPreference = "Stop"
+          $zip = "$env:RUNNER_TEMP/diskspd.zip"
+          Invoke-WebRequest https://github.com/microsoft/diskspd/releases/download/v2.3/DiskSpd.zip -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne "18609981e8b04b4f645f1fd182ad0541615fe71722de36a9a933c54f747218a3") { throw "DiskSpd の中身が、確かめたものとちがいます" }
+          Expand-Archive $zip "$env:RUNNER_TEMP/diskspd/x"
           Copy-Item bench/publish "$env:RUNNER_TEMP/try" -Recurse
           New-Item -ItemType Directory "$env:RUNNER_TEMP/try/tools" | Out-Null
           Copy-Item "$env:RUNNER_TEMP/diskspd/x/amd64/diskspd.exe" "$env:RUNNER_TEMP/try/tools/"
