@@ -3,6 +3,7 @@
 import { refresh } from "next/cache";
 import { createSkusFromProposals } from "@/lib/amazon/listing-skus";
 import { importListingsNow, registerReportListing, registerSuggested } from "@/lib/amazon/listings-report";
+import { isSellerSku } from "@/lib/amazon/seller-sku";
 import { createSpApi, spApiConfigFromEnv } from "@/lib/amazon/sp-api";
 import { requireManager } from "@/lib/auth/session";
 
@@ -23,7 +24,7 @@ export async function registerAction(_prev: ListingsState, formData: FormData): 
   const viewer = await requireManager("/settings/listings");
   const sellerSku = String(formData.get("sellerSku") ?? "");
   const skuId = Number(formData.get("skuId"));
-  if (!/^[!-~]{1,40}$/.test(sellerSku) || !Number.isSafeInteger(skuId) || skuId <= 0) return { ok: false, message: "機種を選んでください。" };
+  if (!isSellerSku(sellerSku) || !Number.isSafeInteger(skuId) || skuId <= 0) return { ok: false, message: "機種を選んでください。" };
   const r = await registerReportListing(viewer.user.id, sellerSku, skuId);
   if (r.ok) refresh();
   return r;
@@ -40,7 +41,7 @@ export async function registerSuggestedAction(): Promise<ListingsState> {
 export async function createSkusAction(_prev: ListingsState, formData: FormData): Promise<ListingsState> {
   const viewer = await requireManager("/settings/listings");
   const key = formData.get("key");
-  if (key !== null && (typeof key !== "string" || key.length > 500 || !/^[!-~]+$/.test(key))) return { ok: false, message: "案の指定が正しくありません。" };
+  if (key !== null && (typeof key !== "string" || key.length > 500 || /\p{Cc}/u.test(key) || key === "")) return { ok: false, message: "案の指定が正しくありません。" };
   const r = await createSkusFromProposals(viewer.user.id, key ? [key] : undefined);
   refresh();
   return r;

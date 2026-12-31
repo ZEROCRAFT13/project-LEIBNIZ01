@@ -1,5 +1,6 @@
 // 出品詳細レポートの取り込みと、機種へのひもづけ（テスト用 DB。SP-API はまねる。出品はすべて作ったダミー）
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createSkusFromProposals, listSkuProposals } from "@/lib/amazon/listing-skus";
 import { importListingsNow, listImportedListings, registerReportListing, registerSuggested, stepListingsImport } from "@/lib/amazon/listings-report";
 import type { ReportsApi } from "@/lib/amazon/sp-api";
 import { getPool, query } from "@/lib/db";
@@ -90,5 +91,16 @@ describe("出品詳細レポートの取り込み", () => {
     expect(await registerReportListing(owner, "ZB-RPT-B-NEW", skuB)).toMatchObject({ ok: false, message: expect.stringContaining("もうありません") });
     status = "IN_PROGRESS";
     expect(await importListingsNow(api, async () => {})).toMatchObject({ status: "waiting" });
+  });
+
+  it("空白・日本語のセラー SKU も読み込み、機種の案から作れる。読めなかった行は件数と ASIN を知らせる", async () => {
+    status = "DONE";
+    report = [header, "テスト小物 デスク用\t小物 A 1\t1980\t\tB0RPTTEST5\tAMAZON_JP\tActive", `長すぎ\t${"X".repeat(41)}\t1980\t\tB0RPTTEST6\tAMAZON_JP\tActive`].join("\n");
+    const r = await importListingsNow(api, async () => {});
+    expect(r).toMatchObject({ status: "imported", rows: 1, message: "出品を 1 件読み込みました。セラー SKU の形が合わず読めなかった出品が 1 件あります（B0RPTTEST6）。" });
+    const p = (await listSkuProposals()).find((x) => x.key === "小物 A 1")!;
+    expect(p).toMatchObject({ kind: "parts", fulfillment: "fba" });
+    expect(await createSkusFromProposals(owner, [p.key])).toMatchObject({ ok: true });
+    expect(await query(`SELECT asin FROM core.amazon_listings WHERE seller_sku = '小物 A 1' AND active`)).toEqual([{ asin: "B0RPTTEST5" }]);
   });
 });

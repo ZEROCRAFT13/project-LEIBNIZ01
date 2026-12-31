@@ -181,7 +181,7 @@ describe("出品数", () => {
     const { f, calls } = fakeFetch([token]);
     const api = createSpApi(config, { fetch: f, sleep: async () => {} });
     await expect(api.getListing("../x", "ZB-X")).rejects.toThrow(/出品者 ID/);
-    await expect(api.setListingQuantity("A1SELLER0TEST", "ZB X", "PC", 1)).rejects.toThrow(/セラー SKU/);
+    await expect(api.setListingQuantity("A1SELLER0TEST", "ZB\tX", "PC", 1)).rejects.toThrow(/セラー SKU/);
     await expect(api.setListingQuantity("A1SELLER0TEST", "ZB-X", "PC", -1)).rejects.toThrow(/0〜999/);
     expect(calls).toHaveLength(0);
   });

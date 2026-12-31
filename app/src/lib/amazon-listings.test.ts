@@ -37,6 +37,9 @@ describe("入力の確かめ（DBなし）", () => {
   it("全角で入れても半角にする。ASIN は大文字、セラー SKU の大文字・小文字はそのまま", () => {
     expect(normalizeAsin(" ｂ０ｚｂｄｕｍｍｙ１ ")).toBe("B0ZBDUMMY1");
     expect(normalizeSellerSku(" ＺＢ-g5070-FBA ")).toBe("ZB-g5070-FBA");
+    // 日本語が入る SKU は、Amazon に登録した通り（全角のカッコや英数字も変えない）
+    expect(normalizeSellerSku(" 小物（黒） Ａ ")).toBe("小物（黒） Ａ");
+    expect(input({ fulfillment: "fba", fbaSellerSku: "小物 A 1", fbaAsin: "B0ZBDUMMY1" })).toMatchObject({ fba: { sellerSku: "小物 A 1" } });
   });
 
   it("出品はセラー SKU と ASIN の両方か、両方空", () => {
@@ -46,11 +49,11 @@ describe("入力の確かめ（DBなし）", () => {
       fbm: null,
     });
     expect(input({ fulfillment: "none" })).toEqual({ fulfillment: null, fba: null, fbm: null });
-    const r = parseAmazonInput({ fulfillment: "both", fbaSellerSku: "ZB 1", fbmAsin: "B0" });
+    const r = parseAmazonInput({ fulfillment: "both", fbaSellerSku: "X".repeat(41), fbmAsin: "B0" });
     expect(r.ok ? [] : r.errors).toEqual([
-      "FBA 用のセラー SKU は、半角の英数字と記号（空白なし）で40文字までにしてください。",
+      "FBA 用のセラー SKU は、40文字までで入れてください（改行は使えません）。",
       "FBA 用の ASIN は、英数字10文字で入れてください（例 B0XXXXXXXX）。",
-      "自社出荷用のセラー SKU は、半角の英数字と記号（空白なし）で40文字までにしてください。",
+      "自社出荷用のセラー SKU は、40文字までで入れてください（改行は使えません）。",
       "自社出荷用の ASIN は、英数字10文字で入れてください（例 B0XXXXXXXX）。",
     ]);
   });

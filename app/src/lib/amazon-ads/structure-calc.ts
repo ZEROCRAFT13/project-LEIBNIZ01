@@ -3,6 +3,7 @@
 //   ・入札額・予算は円の整数（四捨五入）。状態は大文字（ENABLED・PAUSED・ARCHIVED）にそろえる
 //   ・形のおかしいものは数えて捨てる
 import type { AdProduct } from "@/lib/amazon-ads/calc";
+import { isSellerSku } from "@/lib/amazon/seller-sku";
 
 export type AdState = "ENABLED" | "PAUSED" | "ARCHIVED";
 
@@ -134,7 +135,7 @@ export function productsIn(creative: unknown): { asins: string[]; sellerSkus: st
     }
     const o = v as Record<string, unknown>;
     if (typeof o.productId === "string") {
-      if (o.productIdType === "SKU" && /^[!-~]{1,40}$/.test(o.productId)) skus.add(o.productId);
+      if (o.productIdType === "SKU" && isSellerSku(o.productId)) skus.add(o.productId);
       if (o.productIdType === "ASIN" && ASIN.test(o.productId)) asins.add(o.productId);
     }
     if (typeof o.resolvedProductId === "string" && o.resolvedProductIdType === "ASIN" && ASIN.test(o.resolvedProductId)) asins.add(o.resolvedProductId);
@@ -271,7 +272,7 @@ export function parseSdProductAds(list: unknown): { rows: AdInfo[]; skipped: num
       campaignId,
       state,
       asins: typeof o.asin === "string" && ASIN.test(o.asin) ? [o.asin] : [],
-      sellerSkus: typeof o.sku === "string" && /^[!-~]{1,40}$/.test(o.sku) ? [o.sku] : [],
+      sellerSkus: typeof o.sku === "string" && isSellerSku(o.sku) ? [o.sku] : [],
     });
   }
   return { rows, skipped };

@@ -12,7 +12,7 @@ SELECT pg_temp.expect_error(
   $$INSERT INTO core.amazon_listings (sku_id, fulfillment, seller_sku, asin) VALUES (2, 'fba', 'ZB-G5070-R7-FBA', 'B0TEST0002')$$,
   '同じセラー SKU を別の機種に');
 SELECT pg_temp.expect_error(
-  $$INSERT INTO core.amazon_listings (sku_id, fulfillment, seller_sku, asin) VALUES (2, 'fba', 'ZB G5060', 'B0TEST0002')$$,
+  $$INSERT INTO core.amazon_listings (sku_id, fulfillment, seller_sku, asin) VALUES (2, 'fba', ' ZB-G5060', 'B0TEST0002')$$,
   'セラー SKU に空白');
 SELECT pg_temp.expect_error(
   $$INSERT INTO core.amazon_listings (sku_id, fulfillment, seller_sku, asin) VALUES (2, 'fba', 'ZB-G5060-FBA', 'b0test')$$,
