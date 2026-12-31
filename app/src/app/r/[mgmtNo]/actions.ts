@@ -5,6 +5,8 @@ import { gmailConfigFromEnv } from "@/lib/gmail/client";
 import { inboxAddressesFromEnv } from "@/lib/pii/inbox-calc";
 import { enqueueReplyDraft } from "@/lib/ai/gateway";
 import { inquiryUnitId, myInquiry, postInquiry, type InquiryMessage } from "@/lib/pii/page-inquiry";
+import { returnAddresses, saveReturnAddress } from "@/lib/pii/customer-address";
+import type { ReturnAddress } from "@/lib/pii/customer-address-calc";
 import { findCustomer, logoutCustomer, requestCode, verifyCode } from "@/lib/pii/customer-login";
 import { productUnitId, unitDetail, type ProductDetail } from "@/lib/product-page";
 import { answerEstimate, cancelMyRepair, myRepair, repairRefusal, requestRepair, type MyRepair } from "@/lib/repairs";
@@ -96,7 +98,7 @@ export async function postInquiryAction(mgmtNo: string, serial: string | null, t
 }
 
 /** ログイン中のお客様の、この製品の修理。refusal が null なら申し込める */
-export type RepairView = { repair: MyRepair | null; refusal: string | null };
+export type RepairView = { repair: MyRepair | null; refusal: string | null; address: ReturnAddress | null };
 
 /** ログイン中のお客様と、その人が見られる個体で動かす */
 async function forUnit(mgmtNo: string, serial: string | null, act: (customerId: number, unitId: number) => Promise<{ ok: boolean; message: string }>): Promise<Result> {
@@ -111,9 +113,15 @@ async function forUnit(mgmtNo: string, serial: string | null, act: (customerId: 
 export async function repairAction(mgmtNo: string, serial: string | null): Promise<RepairView> {
   const customer = await findCustomer(await token());
   const unitId = customer && (await inquiryUnit(customer.customerId, mgmtNo, serial));
-  if (!customer || !unitId) return { repair: null, refusal: "ページを開き直してください。" };
-  const [repair, refusal] = await Promise.all([myRepair(customer.customerId, unitId), repairRefusal(customer.customerId, unitId)]);
-  return { repair, refusal };
+  if (!customer || !unitId) return { repair: null, refusal: "ページを開き直してください。", address: null };
+  const id = customer.customerId;
+  const [repair, refusal, addresses] = await Promise.all([myRepair(id, unitId), repairRefusal(id, unitId), returnAddresses([id])]);
+  return { repair, refusal, address: addresses.get(id) ?? null };
+}
+
+/** 修理した製品の返送先 */
+export async function saveAddressAction(mgmtNo: string, serial: string | null, address: ReturnAddress): Promise<Result> {
+  return forUnit(mgmtNo, serial, (customerId, unitId) => saveReturnAddress(customerId, unitId, address));
 }
 
 /** 修理の申し込み。くわしい様子は、お問い合わせの会話に入れる（個人情報の区画に暗号化して置く） */

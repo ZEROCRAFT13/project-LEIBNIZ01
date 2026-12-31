@@ -6,7 +6,7 @@ export type PrivacySection = { title: string; body: (string | string[])[] };
 export type PrivacyText = { intro: string; sections: PrivacySection[] };
 export type Operator = { name: string; representative: string | null } | null;
 
-const COLLECTED = ["メールアドレス", "注文番号", "製品情報（管理番号・製造番号・機種名）", "製品登録日時およびログイン日時"];
+const COLLECTED = ["メールアドレス", "注文番号", "製品情報（管理番号・製造番号・機種名）", "製品登録日時およびログイン日時", "お名前・ご住所・お電話番号（修理のお申し込み時のみ）", "お問い合わせおよび修理のお申し込みの内容"];
 const PURPOSES = ["ご本人の確認および認証", "製品登録情報および保証期間の管理", "お問い合わせ、修理その他のアフターサポートへの対応およびこれらに伴うご連絡"];
 const CONTACTS = ["本サービス内のお問い合わせフォーム", "製品をご購入いただいた販売店のお問い合わせ窓口"];
 const NO_ADS = "なお、広告宣伝や販売促進を目的としたメールの配信には利用いたしません。";
