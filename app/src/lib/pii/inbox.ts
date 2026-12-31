@@ -91,7 +91,7 @@ export async function listInbox(filter: InboxFilter): Promise<InboxRow[]> {
        FROM core.conversations c
        LEFT JOIN core.units u ON u.id = c.unit_id
        LEFT JOIN core.orders o ON o.id = c.order_id
-       LEFT JOIN LATERAL (SELECT m.id FROM core.messages m WHERE m.conversation_id = c.id AND m.status IN ('received', 'sent')
+       LEFT JOIN LATERAL (SELECT m.id FROM core.messages m WHERE m.conversation_id = c.id AND m.status IN ('received', 'sent') AND m.author_kind <> 'auto_reply'
                            ORDER BY coalesce(m.sent_at, m.created_at) DESC, m.id DESC LIMIT 1) lm ON true
       WHERE c.channel = $1 AND (c.status = 'spam') = $2 AND ($3::text IS NULL OR c.mailbox = $3)
       ORDER BY (c.status = 'needs_reply') DESC, c.reply_due_at ASC NULLS LAST, coalesce(c.last_inbound_at, c.created_at) DESC
