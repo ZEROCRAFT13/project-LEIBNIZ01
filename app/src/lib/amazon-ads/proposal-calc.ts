@@ -87,11 +87,15 @@ export type StockInput = {
   pausedByStockProposal: boolean;
 };
 
+const STOCK_LIST_MAX = 8;
+
 export function stockProposal(i: StockInput): { kind: "pause" | "resume"; reason: string; basis: Record<string, number | string | null> } | null {
   if (i.skus.length === 0) return null;
   const total = i.skus.reduce((s, x) => s + Math.max(0, x.sellable), 0);
-  const list = i.skus.map((x) => `${x.code} ${Math.max(0, x.sellable)}台`).join("・");
-  const basis = { sellable: total, skus: list };
+  const each = i.skus.map((x) => `${x.code} ${Math.max(0, x.sellable)}台`);
+  // 理由に出すのは8機種まで（機種が多いと、理由の500文字を超えて案を残せない）。全部は basis に残す
+  const list = each.slice(0, STOCK_LIST_MAX).join("・") + (each.length > STOCK_LIST_MAX ? ` ほか${each.length - STOCK_LIST_MAX}機種` : "");
+  const basis = { sellable: total, skus: each.join("・") };
   const state = i.state.toUpperCase();
   if (state === "ENABLED" && total === 0)
     return { kind: "pause", reason: `広告している機種の在庫がありません（${list}）。売れないのに広告費がかかるので、止める案です。`, basis };

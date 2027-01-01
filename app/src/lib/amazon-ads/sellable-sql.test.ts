@@ -50,6 +50,21 @@ describe("売れる在庫", () => {
     await report("gone_at = NULL, quantity = NULL");
     expect(await sellable()).toBe(0);
   });
+  it("代表が画面で止めた広告は、在庫があっても再開の案を出さない。在庫切れの案で止めたものだけ再開の案を出す", async () => {
+    await report("gone_at = NULL, quantity = 30");
+    const db = getPool();
+    await db.query(`UPDATE core.ad_campaigns SET state = 'PAUSED' WHERE campaign_id = '86001'`);
+    const [{ id: owner }] = await query<{ id: number }>("SELECT id FROM core.users WHERE email = 'owner@zerobit.example'");
+    const paused = (origin: string, at: string) =>
+      db.query(
+        `INSERT INTO core.ad_change_proposals (kind, ad_product, campaign_id, reason, origin, status, decided_by, decided_at, applied_at) VALUES ('pause', 'sp', '86001', 'テスト', $1, 'applied', $2, $3, $3)`,
+        [origin, owner, at],
+      );
+    await paused("rule", "2026-06-10T00:00:00Z");
+    expect(await kinds()).toEqual(["resume"]);
+    await paused("manual", "2026-06-11T00:00:00Z");
+    expect(await kinds()).toEqual([]);
+  });
   it("FBA の販売可能は足す。FBA だけの機種では、自社出荷の出品の数を数えない", async () => {
     await report("quantity = 30");
     await getPool().query(`INSERT INTO core.fba_inventory_snapshots (captured_at, sku_id, fulfillable) VALUES (clock_timestamp(), $1, 4)`, [sku]);

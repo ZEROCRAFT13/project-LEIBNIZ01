@@ -136,7 +136,7 @@ export async function generateProposals(actor: Actor = SYSTEM, now: Date = new D
                       ${SELLABLE_SQL}))
                FROM core.ad_ads a JOIN core.amazon_listings l ON l.asin = ANY(a.asins) JOIN core.skus k ON k.id = l.sku_id
               WHERE a.campaign_id = c.campaign_id AND a.state <> 'ARCHIVED') AS skus,
-            coalesce((SELECT p.kind = 'pause' FROM core.ad_change_proposals p
+            coalesce((SELECT p.kind = 'pause' AND p.origin = 'rule' FROM core.ad_change_proposals p
                        WHERE p.campaign_id = c.campaign_id AND p.kind IN ('pause', 'resume') AND p.status = 'applied'
                        ORDER BY p.applied_at DESC LIMIT 1), false) AS paused_by_stock
        FROM core.ad_campaigns c
@@ -282,7 +282,7 @@ export async function generateProposals(actor: Actor = SYSTEM, now: Date = new D
       keep.add(keyOf(w));
       await c.query(
         `INSERT INTO core.ad_change_proposals (kind, ad_product, campaign_id, ad_group_id, target_id, keyword, match_type, current_value, proposed_value, reason, basis)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, left($10, 500), $11)`, // 理由は500文字まで（長い検索語句などで、案作り全体を失敗させない）
         [w.kind, w.adProduct, w.campaignId, w.adGroupId ?? null, w.targetId ?? null, w.keyword ?? null, w.matchType ?? null, w.currentValue, w.proposedValue, w.reason, JSON.stringify(w.basis)],
       );
       out.created += 1;

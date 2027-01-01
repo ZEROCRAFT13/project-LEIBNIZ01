@@ -48,6 +48,12 @@ describe("停止・再開の案", () => {
     expect(stockProposal({ state: "paused", skus: [{ code: "A", sellable: 1 }], pausedByStockProposal: true })?.kind).toBe("resume");
     expect(stockProposal({ state: "PAUSED", skus: [{ code: "A", sellable: 1 }], pausedByStockProposal: false })).toBeNull();
     expect(stockProposal({ state: "ENABLED", skus: [], pausedByStockProposal: false })).toBeNull();
+    // 機種が多くても、理由は500文字に収まる。全部の機種は basis に残す
+    const many = Array.from({ length: 50 }, (_, i) => ({ code: `LX-MEIR5F-5060TI8-32D51P4CM${i}`.slice(0, 30), sellable: 0 }));
+    const p = stockProposal({ state: "ENABLED", skus: many, pausedByStockProposal: false })!;
+    expect(p.reason.length).toBeLessThanOrEqual(500);
+    expect(p.reason).toContain("ほか42機種");
+    expect(String(p.basis.skus).split("・")).toHaveLength(50);
   });
 });
 
