@@ -1,4 +1,5 @@
 import "server-only";
+import { SELLABLE_SQL } from "@/lib/amazon-ads/sellable-sql";
 import { hasMainWord, isRole, viability, type SkuRole, type Viability } from "@/lib/amazon-ads/policy-calc";
 import { conversionRate } from "@/lib/amazon-ads/judge-calc";
 import { getMonthProfit } from "@/lib/gross-profit";
@@ -24,19 +25,14 @@ export async function seriesKeysOfSkus(): Promise<Map<number, string>> {
   return new Map(rows.map((r) => [r.id, r.key]));
 }
 
-/** シリーズごとの売れる在庫（FBA の販売可能＋自社出荷できる個体）。在庫を数えられないシリーズは入らない */
+/** シリーズごとの売れる在庫（FBA の販売可能＋自社出荷の出品の数）。在庫を数えられないシリーズは入らない */
 export async function sellableBySeries(): Promise<Map<string, number>> {
   const [keys, rows] = await Promise.all([
     seriesKeysOfSkus(),
-    // 広告を在庫切れで止める決まりと同じ数え方：FBA の販売可能（最新）＋ 自社出荷できる出荷待ちの個体
+    // 広告を在庫切れで止める決まりと同じ数え方：sellable-sql.ts
     query<{ sku_id: number; fulfillable: number }>(
       `SELECT k.id::int AS sku_id,
-              (coalesce((SELECT s.fulfillable FROM core.fba_inventory_snapshots s WHERE s.sku_id = k.id ORDER BY s.captured_at DESC LIMIT 1), 0)
-               + (SELECT count(*) FROM core.units u
-                   WHERE u.sku_id = k.id AND u.status = 'ready' AND k.amazon_fulfillment IN ('fbm', 'both')
-                     AND NOT EXISTS (SELECT 1 FROM core.fba_shipment_units su JOIN core.fba_shipments f ON f.id = su.shipment_id
-                                      WHERE su.unit_id = u.id AND f.status <> 'cancelled')
-                     AND NOT EXISTS (SELECT 1 FROM core.order_units ou WHERE ou.unit_id = u.id AND ou.unlinked_at IS NULL)))::int AS fulfillable
+              ${SELLABLE_SQL} AS fulfillable
          FROM core.skus k
         WHERE EXISTS (SELECT 1 FROM core.fba_inventory_snapshots s WHERE s.sku_id = k.id) OR k.amazon_fulfillment IN ('fbm', 'both')`,
     ),

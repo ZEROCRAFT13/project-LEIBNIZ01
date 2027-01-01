@@ -31,6 +31,7 @@ import { unrelatedTerms } from "@/lib/amazon-ads/relevance";
 import { saleDaySet } from "@/lib/amazon-ads/sale";
 import { termNorm } from "@/lib/amazon-ads/relevance-calc";
 import { query, withActor, type Actor } from "@/lib/db";
+import { SELLABLE_SQL } from "@/lib/amazon-ads/sellable-sql";
 import { addDays } from "@/lib/fba-restock-calc";
 import { todayJst } from "@/lib/format";
 import { getMonthProfit } from "@/lib/gross-profit";
@@ -132,12 +133,7 @@ export async function generateProposals(actor: Actor = SYSTEM, now: Date = new D
             (SELECT json_agg(json_build_object('d', x.metric_date, 'cost', x.cost)) FROM core.ad_campaign_daily x
               WHERE x.campaign_id = c.campaign_id AND x.metric_date >= $2 AND x.metric_date < $3) AS last7,
             (SELECT json_agg(DISTINCT jsonb_build_object('id', k.id, 'code', k.code, 'kind', k.kind, 'price', k.list_price, 'sellable',
-                      coalesce((SELECT s.fulfillable FROM core.fba_inventory_snapshots s WHERE s.sku_id = k.id ORDER BY s.captured_at DESC LIMIT 1), 0)
-                      + (SELECT count(*) FROM core.units u
-                          WHERE u.sku_id = k.id AND u.status = 'ready' AND k.amazon_fulfillment IN ('fbm', 'both')
-                            AND NOT EXISTS (SELECT 1 FROM core.fba_shipment_units su JOIN core.fba_shipments f ON f.id = su.shipment_id
-                                             WHERE su.unit_id = u.id AND f.status <> 'cancelled')
-                            AND NOT EXISTS (SELECT 1 FROM core.order_units ou WHERE ou.unit_id = u.id AND ou.unlinked_at IS NULL))))
+                      ${SELLABLE_SQL}))
                FROM core.ad_ads a JOIN core.amazon_listings l ON l.asin = ANY(a.asins) JOIN core.skus k ON k.id = l.sku_id
               WHERE a.campaign_id = c.campaign_id AND a.state <> 'ARCHIVED') AS skus,
             coalesce((SELECT p.kind = 'pause' FROM core.ad_change_proposals p
