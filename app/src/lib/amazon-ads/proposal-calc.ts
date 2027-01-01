@@ -81,7 +81,7 @@ export function budgetProposal(i: BudgetInput): Proposal | null {
 
 export type StockInput = {
   state: string;
-  /** 広告している機種と、いま売れる在庫（FBA の販売可能＋自社出荷できる完成品） */
+  /** 広告している機種と、いま売れる在庫（FBA の販売可能＋自社出荷の出品の数。sellable-sql.ts） */
   skus: { code: string; sellable: number }[];
   /** このキャンペーンを最後に止めた・再開したのが、このシステムの案（在庫切れ）か */
   pausedByStockProposal: boolean;
